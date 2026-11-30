@@ -1,0 +1,350 @@
+/* Curva ABC: só o que é próprio dela. O tema claro (.rp), cartões, tiles,
+   tabela, chips e botões vêm de Repricing.css — as duas telas dividem o visual. */
+.rp {
+  /* Cores das três classes: os três primeiros tons da paleta categórica,
+     conferidos contra fundo claro (separação pra daltonismo e visão normal).
+     O verde tem contraste baixo no branco, por isso toda classe aparece com a
+     letra junto, nunca só pela cor. */
+  --abc-a: #2a78d6;
+  --abc-b: #eb6834;
+  --abc-c: #1baf7a;
+}
+
+.abc-controles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px 28px;
+  align-items: flex-end;
+}
+
+.abc-controle {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.abc-controle-rotulo {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--rp-secundario);
+}
+
+.abc-segmentos {
+  display: inline-flex;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--rp-borda-forte);
+  border-radius: 999px;
+  padding: 2px;
+  background: var(--rp-cartao);
+}
+
+.abc-segmentos button {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--rp-secundario);
+  background: none;
+  border: none;
+  border-radius: 999px;
+  padding: 5px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.abc-segmentos button:hover {
+  color: var(--rp-texto);
+}
+
+.abc-segmentos .abc-segmento-ativo {
+  background: var(--rp-texto);
+  color: #ffffff;
+}
+
+.abc-segmentos .abc-segmento-ativo:hover {
+  color: #ffffff;
+}
+
+.abc-datas {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--rp-mudo);
+}
+
+.abc-datas input,
+.abc-filtros-finos select {
+  font: inherit;
+  font-size: 13px;
+  color: var(--rp-texto);
+  background: var(--rp-cartao);
+  border: 1px solid var(--rp-borda-forte);
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+
+/* Selo da classe: fundo claro, letra em tinta escura e a cor numa bolinha —
+   a letra é quem identifica, a cor só reforça. */
+.abc-selo {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--rp-texto);
+  background: #f1f0ec;
+  border-radius: 6px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.abc-selo i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.abc-selo-a i {
+  background: var(--abc-a);
+}
+
+.abc-selo-b i {
+  background: var(--abc-b);
+}
+
+.abc-selo-c i {
+  background: var(--abc-c);
+}
+
+.abc-selo-fora {
+  font-weight: 600;
+  color: var(--rp-neutro);
+}
+
+.abc-classe-celula {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+/* Gráfico */
+.abc-grafico {
+  position: relative;
+  margin-top: 10px;
+  border-radius: 8px;
+  touch-action: pan-y;
+}
+
+.abc-grafico svg {
+  display: block;
+}
+
+.abc-grafico-grade {
+  stroke: var(--rp-borda);
+  stroke-width: 1;
+}
+
+.abc-grafico-eixo {
+  font-size: 11px;
+  fill: var(--rp-mudo);
+  font-variant-numeric: tabular-nums;
+}
+
+.abc-grafico-rotulo {
+  font-size: 12px;
+  font-weight: 600;
+  fill: var(--rp-secundario);
+}
+
+.abc-grafico-linha {
+  fill: none;
+  stroke: var(--rp-texto);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.abc-grafico-mira {
+  stroke: var(--rp-borda-forte);
+  stroke-width: 1;
+}
+
+.abc-grafico-ponto {
+  fill: var(--rp-texto);
+  stroke: var(--rp-cartao);
+  stroke-width: 2;
+}
+
+.abc-legenda {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 8px 0 0;
+  padding: 0 0 0 44px;
+  font-size: 12.5px;
+  color: var(--rp-secundario);
+}
+
+.abc-legenda li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.abc-legenda i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.abc-dica {
+  position: absolute;
+  top: 34px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 260px;
+  background: var(--rp-cartao);
+  border: 1px solid var(--rp-borda-forte);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(27, 30, 43, 0.12);
+  padding: 10px 12px;
+  font-size: 12.5px;
+  color: var(--rp-secundario);
+  pointer-events: none;
+}
+
+.abc-dica strong {
+  font-size: 18px;
+  color: var(--rp-texto);
+  font-variant-numeric: tabular-nums;
+}
+
+.abc-dica-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--rp-texto);
+  font-weight: 600;
+}
+
+.abc-dica-item i {
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.abc-dica-titulo {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Listas prontas pra campanha */
+.abc-titulo-secao {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 4px 0 10px;
+}
+
+.abc-listas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.abc-lista {
+  font: inherit;
+  text-align: left;
+  color: var(--rp-texto);
+  background: var(--rp-cartao);
+  border: 1px solid var(--rp-borda);
+  border-radius: 16px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.abc-lista:hover:not(:disabled) {
+  border-color: var(--rp-borda-forte);
+}
+
+.abc-lista:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.abc-lista-ativa {
+  border-color: var(--rp-coral-forte);
+  box-shadow: inset 0 0 0 1px var(--rp-coral-forte);
+}
+
+.abc-lista-nome {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--rp-secundario);
+}
+
+.abc-lista strong {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Filtros finos e tabela */
+.abc-filtros-finos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.abc-filtros-finos label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--rp-secundario);
+}
+
+.abc-ordenar {
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.abc-ordenar:hover {
+  color: var(--rp-texto);
+}
+
+.abc-rodape {
+  border-top: 1px solid var(--rp-borda);
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .abc-lista {
+    transition: none;
+  }
+}

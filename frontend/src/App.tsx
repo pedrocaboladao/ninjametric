@@ -17,6 +17,7 @@ import { FabricaOrdem } from "./components/FabricaOrdem";
 import { GeradorEan } from "./components/GeradorEan";
 import { Promocoes } from "./components/Promocoes";
 import { Repricing } from "./components/Repricing";
+import { CurvaAbc } from "./components/CurvaAbc";
 import { PesquisaMercado } from "./components/PesquisaMercado";
 import { Financeiro } from "./components/Financeiro";
 import { FinanceiroShopee } from "./components/FinanceiroShopee";
@@ -71,6 +72,7 @@ const VIEWS_VALIDAS: View[] = [
   "fabrica_ordem",
   "promocoes",
   "repricing",
+  "curva_abc",
   "pesquisa",
   "tarefas",
   "funcionarios",
@@ -139,6 +141,7 @@ function primeiraViewPermitida(usuario: Usuario): View {
   if (temPermissao(usuario, "fabricacao")) return "fabrica_ordem";
   if (temPermissao(usuario, "promocoes")) return "promocoes";
   if (temPermissao(usuario, "repricing")) return "repricing";
+  if (temPermissao(usuario, "curva_abc")) return "curva_abc";
   if (temPermissao(usuario, "pesquisa")) return "pesquisa";
   if (temPermissao(usuario, "tarefas")) return "tarefas";
   if (temPermissao(usuario, "funcionarios")) return "funcionarios";
@@ -259,6 +262,7 @@ function AppAutenticado({ usuario, onSair }: { usuario: Usuario; onSair: () => v
         {view === "fabrica_ordem" && temPermissao(usuario, "fabricacao") && <FabricaOrdem />}
         {view === "promocoes" && temPermissao(usuario, "promocoes") && <Promocoes />}
         {view === "repricing" && temPermissao(usuario, "repricing") && <Repricing />}
+        {view === "curva_abc" && temPermissao(usuario, "curva_abc") && <CurvaAbc />}
         {view === "pesquisa" && temPermissao(usuario, "pesquisa") && <PesquisaMercado />}
         {view === "tarefas" && temPermissao(usuario, "tarefas") && <Tarefas />}
         {view === "funcionarios" && temPermissao(usuario, "funcionarios") && <Funcionarios />}

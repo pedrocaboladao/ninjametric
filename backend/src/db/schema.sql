@@ -2332,3 +2332,45 @@ CREATE TABLE IF NOT EXISTS shopee_afiliado_taxas (
   pedidos_amostra INTEGER NOT NULL DEFAULT 0,
   calculado_em TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Curva ABC: vendas do Mercado Livre agregadas por dia, anúncio e SKU. É uma
+-- cópia local do que o Financeiro calcula ao vivo — a tela da Curva ABC cruza
+-- meses de venda de todas as lojas a cada filtro, e buscar isso no Mercado
+-- Livre na hora levaria minutos. Preenchida em segundo plano (ver
+-- curvaAbcService.ts); os dias recentes são regravados a cada rodada porque
+-- venda cancela e o frete de um envio novo demora a fechar.
+CREATE TABLE IF NOT EXISTS curva_abc_vendas_dia (
+  loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,
+  dia DATE NOT NULL,
+  item_id TEXT NOT NULL,
+  -- SKU normalizado (sem acento, maiúsculas); '' quando a venda não tem SKU.
+  sku TEXT NOT NULL DEFAULT '',
+  unidades INTEGER NOT NULL,
+  vendas INTEGER NOT NULL,
+  faturamento NUMERIC(14, 2) NOT NULL,
+  -- Margem só das vendas com custo cadastrado, e o faturamento dessas mesmas
+  -- vendas — a margem em % tem que dividir pelo faturamento que tem custo, não
+  -- pelo total, senão venda sem custo derruba a porcentagem.
+  margem NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  faturamento_com_custo NUMERIC(14, 2) NOT NULL DEFAULT 0,
+  PRIMARY KEY (loja_id, dia, item_id, sku)
+);
+CREATE INDEX IF NOT EXISTS idx_curva_abc_vendas_dia ON curva_abc_vendas_dia (dia);
+
+CREATE TABLE IF NOT EXISTS curva_abc_itens (
+  loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,
+  titulo TEXT NOT NULL,
+  thumbnail TEXT,
+  atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (loja_id, item_id)
+);
+
+-- Dias já lidos de cada loja, inclusive os sem nenhuma venda — sem isso não dá
+-- pra distinguir "dia sem venda" de "dia que ainda não foi buscado".
+CREATE TABLE IF NOT EXISTS curva_abc_dias_lidos (
+  loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,
+  dia DATE NOT NULL,
+  lido_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (loja_id, dia)
+);

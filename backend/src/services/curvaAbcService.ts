@@ -1,0 +1,361 @@
+import { pool } from "../db/pool";
+import { listLojas } from "./tokenStore";
+import { listarVendasFinanceiras, normalizarSku } from "./financeiroService";
+import { dataISOBR } from "./dateUtils";
+
+// Curva ABC das vendas do Mercado Livre. O número de cada venda (faturamento e
+// margem) é o mesmo do Financeiro — vem de listarVendasFinanceiras —, só que
+// guardado por dia numa tabela local (curva_abc_vendas_dia). A classificação
+// A/B/C é feita na tela, porque muda com o critério, o agrupamento e os cortes
+// que o dono escolhe; aqui só sai a soma por anúncio e SKU no período pedido
+// e no período anterior de mesmo tamanho (pra tendência).
+
+// Quanto histórico manter. 180 dias cobrem a comparação "90 dias contra os 90
+// anteriores", que é o maior período que a tela oferece.
+export const DIAS_HISTORICO = 180;
+// Toda rodada regrava os últimos dias: venda recente ainda cancela e o frete
+// de um envio novo demora a fechar. Uma vez por dia a revisão é mais longa.
+const DIAS_REVISAO_CURTA = 3;
+const DIAS_REVISAO_LONGA = 10;
+const INTERVALO_MS = 3 * 60 * 60 * 1000;
+const ATRASO_PRIMEIRA_RODADA_MS = 6 * 60 * 1000;
+// Tamanho máximo de cada busca de histórico (uma loja por vez).
+const DIAS_POR_BUSCA = 7;
+const PAUSA_ENTRE_BUSCAS_MS = 2000;
+
+const pausa = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Datas "AAAA-MM-DD" no calendário de São Paulo.
+function hojeBR(): string {
+  return dataISOBR(new Date());
+}
+
+export function somarDias(dia: string, n: number): string {
+  const [a, m, d] = dia.split("-").map(Number);
+  const data = new Date(Date.UTC(a, m - 1, d));
+  data.setUTCDate(data.getUTCDate() + n);
+  return data.toISOString().slice(0, 10);
+}
+
+function diasEntre(de: string, ate: string): number {
+  return Math.round((Date.parse(`${ate}T00:00:00Z`) - Date.parse(`${de}T00:00:00Z`)) / 86_400_000) + 1;
+}
+
+// --- Gravação (segundo plano) ---
+
+interface Acumulado {
+  dia: string;
+  itemId: string;
+  sku: string;
+  unidades: number;
+  vendas: number;
+  faturamento: number;
+  margem: number;
+  faturamentoComCusto: number;
+}
+
+// Busca as vendas de uma loja no intervalo e regrava esses dias por inteiro.
+async function gravarPeriodo(lojaId: number, de: string, ate: string): Promise<void> {
+  const { vendas, lojasComFalha } = await listarVendasFinanceiras(lojaId, undefined, de, ate, false, false);
+  // Se a busca falhou, não grava nada: marcar o dia como lido com zero venda
+  // faria um buraco parecer "dia sem venda" pra sempre.
+  if (lojasComFalha.length > 0) throw new Error(`o Mercado Livre não devolveu os pedidos da loja ${lojaId}`);
+
+  const acumulado = new Map<string, Acumulado>();
+  const itens = new Map<string, { titulo: string; thumbnail: string | null }>();
+  for (const v of vendas) {
+    const dia = dataISOBR(new Date(v.dataCriacao));
+    if (dia < de || dia > ate) continue;
+    const sku = v.sku ? normalizarSku(v.sku).trim().toUpperCase() : "";
+    const chave = `${dia}|${v.itemId}|${sku}`;
+    const a = acumulado.get(chave) ?? { dia, itemId: v.itemId, sku, unidades: 0, vendas: 0, faturamento: 0, margem: 0, faturamentoComCusto: 0 };
+    a.unidades += v.quantidade;
+    a.vendas += 1;
+    a.faturamento += v.receitaTotal;
+    if (v.margemContribuicao !== null) {
+      a.margem += v.margemContribuicao;
+      a.faturamentoComCusto += v.receitaTotal;
+    }
+    acumulado.set(chave, a);
+    if (!itens.has(v.itemId)) itens.set(v.itemId, { titulo: v.titulo, thumbnail: v.thumbnail });
+  }
+
+  const linhas = Array.from(acumulado.values());
+  const cliente = await pool.connect();
+  try {
+    await cliente.query("BEGIN");
+    await cliente.query("DELETE FROM curva_abc_vendas_dia WHERE loja_id = $1 AND dia BETWEEN $2 AND $3", [lojaId, de, ate]);
+    if (linhas.length > 0) {
+      await cliente.query(
+        `INSERT INTO curva_abc_vendas_dia
+           (loja_id, dia, item_id, sku, unidades, vendas, faturamento, margem, faturamento_com_custo)
+         SELECT $1, t.dia::date, t.item_id, t.sku, t.unidades, t.vendas, t.faturamento, t.margem, t.faturamento_com_custo
+         FROM unnest($2::text[], $3::text[], $4::text[], $5::int[], $6::int[], $7::numeric[], $8::numeric[], $9::numeric[])
+           AS t(dia, item_id, sku, unidades, vendas, faturamento, margem, faturamento_com_custo)`,
+        [
+          lojaId,
+          linhas.map((l) => l.dia),
+          linhas.map((l) => l.itemId),
+          linhas.map((l) => l.sku),
+          linhas.map((l) => l.unidades),
+          linhas.map((l) => l.vendas),
+          linhas.map((l) => l.faturamento.toFixed(2)),
+          linhas.map((l) => l.margem.toFixed(2)),
+          linhas.map((l) => l.faturamentoComCusto.toFixed(2)),
+        ]
+      );
+    }
+    if (itens.size > 0) {
+      const ids = Array.from(itens.keys());
+      await cliente.query(
+        `INSERT INTO curva_abc_itens (loja_id, item_id, titulo, thumbnail)
+         SELECT $1, t.item_id, t.titulo, t.thumbnail
+         FROM unnest($2::text[], $3::text[], $4::text[]) AS t(item_id, titulo, thumbnail)
+         ON CONFLICT (loja_id, item_id) DO UPDATE
+           SET titulo = EXCLUDED.titulo, thumbnail = COALESCE(EXCLUDED.thumbnail, curva_abc_itens.thumbnail), atualizado_em = now()`,
+        [lojaId, ids, ids.map((id) => itens.get(id)!.titulo), ids.map((id) => itens.get(id)!.thumbnail)]
+      );
+    }
+    await cliente.query(
+      `INSERT INTO curva_abc_dias_lidos (loja_id, dia)
+       SELECT $1, d::date FROM generate_series($2::date, $3::date, interval '1 day') AS d
+       ON CONFLICT (loja_id, dia) DO UPDATE SET lido_em = now()`,
+      [lojaId, de, ate]
+    );
+    await cliente.query("COMMIT");
+  } catch (err) {
+    await cliente.query("ROLLBACK");
+    throw err;
+  } finally {
+    cliente.release();
+  }
+}
+
+async function lojasDoMercadoLivre(): Promise<{ id: number; nome: string }[]> {
+  return (await listLojas()).filter((l) => l.ml_user_id !== null).map((l) => ({ id: l.id, nome: l.nome }));
+}
+
+async function revisarDiasRecentes(dias: number): Promise<void> {
+  const hoje = hojeBR();
+  for (const loja of await lojasDoMercadoLivre()) {
+    try {
+      await gravarPeriodo(loja.id, somarDias(hoje, -(dias - 1)), hoje);
+    } catch (err) {
+      console.error(`Curva ABC: falha ao revisar os últimos ${dias} dias de ${loja.nome}:`, err);
+    }
+    await pausa(PAUSA_ENTRE_BUSCAS_MS);
+  }
+}
+
+let preenchendoHistorico = false;
+
+export function historicoEmAndamento(): boolean {
+  return preenchendoHistorico;
+}
+
+// Preenche os dias que faltam nos últimos DIAS_HISTORICO, do mais recente pro
+// mais antigo e passando por todas as lojas a cada passo — assim os últimos 30
+// dias ficam prontos pra todas antes de qualquer uma ir buscar o mês passado.
+async function preencherHistorico(): Promise<void> {
+  if (preenchendoHistorico) return;
+  preenchendoHistorico = true;
+  try {
+    const hoje = hojeBR();
+    const inicio = somarDias(hoje, -(DIAS_HISTORICO - 1));
+    const lojas = await lojasDoMercadoLivre();
+    const { rows } = await pool.query<{ loja_id: number; dia: string }>(
+      `SELECT l.id AS loja_id, to_char(d, 'YYYY-MM-DD') AS dia
+       FROM unnest($1::int[]) AS l(id)
+       CROSS JOIN generate_series($2::date, $3::date, interval '1 day') AS d
+       LEFT JOIN curva_abc_dias_lidos lidos ON lidos.loja_id = l.id AND lidos.dia = d::date
+       WHERE lidos.dia IS NULL
+       ORDER BY d DESC`,
+      [lojas.map((l) => l.id), inicio, hoje]
+    );
+
+    // Junta os dias que faltam de cada loja em buscas de até DIAS_POR_BUSCA
+    // dias seguidos.
+    const buscas: { lojaId: number; de: string; ate: string }[] = [];
+    const aberta = new Map<number, { de: string; ate: string }>();
+    for (const r of rows) {
+      const atual = aberta.get(r.loja_id);
+      if (atual && somarDias(atual.de, -1) === r.dia && diasEntre(r.dia, atual.ate) <= DIAS_POR_BUSCA) {
+        atual.de = r.dia;
+      } else {
+        if (atual) buscas.push({ lojaId: r.loja_id, ...atual });
+        aberta.set(r.loja_id, { de: r.dia, ate: r.dia });
+      }
+    }
+    for (const [lojaId, b] of aberta) buscas.push({ lojaId, ...b });
+    buscas.sort((a, b) => (a.ate < b.ate ? 1 : a.ate > b.ate ? -1 : a.lojaId - b.lojaId));
+
+    if (buscas.length > 0) console.log(`Curva ABC: ${buscas.length} busca(s) de histórico pendente(s).`);
+    // Loja que falhou uma vez (token vencido, por exemplo) falharia em todas
+    // as buscas dela: pula o resto e tenta de novo na próxima rodada.
+    const comFalha = new Set<number>();
+    for (const b of buscas) {
+      if (comFalha.has(b.lojaId)) continue;
+      try {
+        await gravarPeriodo(b.lojaId, b.de, b.ate);
+      } catch (err) {
+        comFalha.add(b.lojaId);
+        console.error(`Curva ABC: falha ao buscar o histórico da loja ${b.lojaId} (${b.de} a ${b.ate}):`, err);
+      }
+      await pausa(PAUSA_ENTRE_BUSCAS_MS);
+    }
+    if (buscas.length > 0) console.log("Curva ABC: histórico atualizado.");
+  } finally {
+    preenchendoHistorico = false;
+  }
+}
+
+let rodando = false;
+let ultimaRevisaoLonga = 0;
+
+// Uma rodada completa: regrava os dias recentes de todas as lojas e depois
+// preenche o que falta do histórico.
+export async function executarRodadaCurvaAbc(): Promise<void> {
+  if (rodando) return;
+  rodando = true;
+  try {
+    const longa = Date.now() - ultimaRevisaoLonga > 24 * 60 * 60 * 1000;
+    await revisarDiasRecentes(longa ? DIAS_REVISAO_LONGA : DIAS_REVISAO_CURTA);
+    if (longa) ultimaRevisaoLonga = Date.now();
+    await preencherHistorico();
+  } catch (err) {
+    console.error("Curva ABC: falha na rodada:", err);
+  } finally {
+    rodando = false;
+  }
+}
+
+export function iniciarCurvaAbc(): void {
+  // Espera os outros agendadores do index.ts passarem a rajada de subida.
+  setTimeout(executarRodadaCurvaAbc, ATRASO_PRIMEIRA_RODADA_MS);
+  setInterval(executarRodadaCurvaAbc, INTERVALO_MS);
+}
+
+// --- Leitura pra tela ---
+
+export interface LinhaCurvaAbc {
+  lojaId: number;
+  lojaNome: string;
+  itemId: string;
+  sku: string | null;
+  titulo: string;
+  thumbnail: string | null;
+  unidades: number;
+  vendas: number;
+  faturamento: number;
+  margem: number;
+  faturamentoComCusto: number;
+  unidadesAnterior: number;
+  faturamentoAnterior: number;
+  // Último dia com venda dentro dos dois períodos (atual + anterior).
+  ultimaVenda: string;
+}
+
+export interface CoberturaLoja {
+  lojaId: number;
+  lojaNome: string;
+  diasLidos: number;
+  diasLidosAnterior: number;
+}
+
+export interface ResultadoCurvaAbc {
+  periodo: { de: string; ate: string; dias: number };
+  anterior: { de: string; ate: string };
+  linhas: LinhaCurvaAbc[];
+  // Quantos dias de cada loja já estão gravados no período e no anterior — a
+  // tela avisa quando o histórico ainda está incompleto.
+  cobertura: CoberturaLoja[];
+  historicoEmAndamento: boolean;
+}
+
+export async function obterCurvaAbc(
+  lojaIdFiltro: number | undefined,
+  lojasPermitidas: number[] | undefined,
+  de: string,
+  ate: string
+): Promise<ResultadoCurvaAbc> {
+  const lojas = (await lojasDoMercadoLivre()).filter(
+    (l) => (lojaIdFiltro === undefined || l.id === lojaIdFiltro) && (lojasPermitidas === undefined || lojasPermitidas.includes(l.id))
+  );
+  const ids = lojas.map((l) => l.id);
+  const dias = diasEntre(de, ate);
+  const anteriorAte = somarDias(de, -1);
+  const anteriorDe = somarDias(de, -dias);
+
+  const [{ rows }, { rows: lidos }] = await Promise.all([
+    pool.query<{
+      loja_id: number;
+      item_id: string;
+      sku: string;
+      titulo: string | null;
+      thumbnail: string | null;
+      unidades: string;
+      vendas: string;
+      faturamento: string;
+      margem: string;
+      faturamento_com_custo: string;
+      unidades_anterior: string;
+      faturamento_anterior: string;
+      ultima_venda: string;
+    }>(
+      `SELECT v.loja_id, v.item_id, v.sku, i.titulo, i.thumbnail,
+              COALESCE(SUM(v.unidades) FILTER (WHERE v.dia >= $3), 0) AS unidades,
+              COALESCE(SUM(v.vendas) FILTER (WHERE v.dia >= $3), 0) AS vendas,
+              COALESCE(SUM(v.faturamento) FILTER (WHERE v.dia >= $3), 0) AS faturamento,
+              COALESCE(SUM(v.margem) FILTER (WHERE v.dia >= $3), 0) AS margem,
+              COALESCE(SUM(v.faturamento_com_custo) FILTER (WHERE v.dia >= $3), 0) AS faturamento_com_custo,
+              COALESCE(SUM(v.unidades) FILTER (WHERE v.dia < $3), 0) AS unidades_anterior,
+              COALESCE(SUM(v.faturamento) FILTER (WHERE v.dia < $3), 0) AS faturamento_anterior,
+              to_char(MAX(v.dia), 'YYYY-MM-DD') AS ultima_venda
+       FROM curva_abc_vendas_dia v
+       LEFT JOIN curva_abc_itens i ON i.loja_id = v.loja_id AND i.item_id = v.item_id
+       WHERE v.loja_id = ANY($1::int[]) AND v.dia BETWEEN $2 AND $4
+       GROUP BY v.loja_id, v.item_id, v.sku, i.titulo, i.thumbnail`,
+      [ids, anteriorDe, de, ate]
+    ),
+    pool.query<{ loja_id: number; atual: string; anterior: string }>(
+      `SELECT loja_id,
+              COUNT(*) FILTER (WHERE dia >= $3) AS atual,
+              COUNT(*) FILTER (WHERE dia < $3) AS anterior
+       FROM curva_abc_dias_lidos
+       WHERE loja_id = ANY($1::int[]) AND dia BETWEEN $2 AND $4
+       GROUP BY loja_id`,
+      [ids, anteriorDe, de, ate]
+    ),
+  ]);
+
+  const nomePorLoja = new Map(lojas.map((l) => [l.id, l.nome]));
+  const lidosPorLoja = new Map(lidos.map((l) => [l.loja_id, l]));
+
+  return {
+    periodo: { de, ate, dias },
+    anterior: { de: anteriorDe, ate: anteriorAte },
+    linhas: rows.map((r) => ({
+      lojaId: r.loja_id,
+      lojaNome: nomePorLoja.get(r.loja_id) ?? "",
+      itemId: r.item_id,
+      sku: r.sku || null,
+      titulo: r.titulo ?? r.item_id,
+      thumbnail: r.thumbnail,
+      unidades: Number(r.unidades),
+      vendas: Number(r.vendas),
+      faturamento: Number(r.faturamento),
+      margem: Number(r.margem),
+      faturamentoComCusto: Number(r.faturamento_com_custo),
+      unidadesAnterior: Number(r.unidades_anterior),
+      faturamentoAnterior: Number(r.faturamento_anterior),
+      ultimaVenda: r.ultima_venda,
+    })),
+    cobertura: lojas.map((l) => ({
+      lojaId: l.id,
+      lojaNome: l.nome,
+      diasLidos: Number(lidosPorLoja.get(l.id)?.atual ?? 0),
+      diasLidosAnterior: Number(lidosPorLoja.get(l.id)?.anterior ?? 0),
+    })),
+    historicoEmAndamento: preenchendoHistorico,
+  };
+}

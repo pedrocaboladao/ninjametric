@@ -143,7 +143,11 @@ export async function listarVendasFinanceiras(
   lojasPermitidas?: number[],
   dataInicio?: string,
   dataFim?: string,
-  forcarAtualizacao = false
+  forcarAtualizacao = false,
+  // false = não guarda o resultado no cache em memória. Pra quem varre muitas
+  // janelas diferentes em segundo plano (histórico da Curva ABC): cada janela
+  // é uma chave nova que ninguém vai reler, e o cache nunca apaga chave velha.
+  guardarNoCache = true
 ): Promise<ResultadoFinanceiro> {
   const lojas = (await listLojas()).filter(
     (l) =>
@@ -342,7 +346,7 @@ export async function listarVendasFinanceiras(
   vendas.sort((a, b) => new Date(b.dataCriacao).getTime() - new Date(a.dataCriacao).getTime());
 
   const resultado: ResultadoFinanceiro = { vendas, resumoPedidos, gastoAdsTotal, lojasComFalha };
-  cache.set(chaveCache, { data: resultado, expiraEm: Date.now() + CACHE_TTL_MS });
+  if (guardarNoCache) cache.set(chaveCache, { data: resultado, expiraEm: Date.now() + CACHE_TTL_MS });
   return resultado;
 }
 

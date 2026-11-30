@@ -45,6 +45,7 @@ import { fabricaOrdemRouter } from "./routes/fabricaOrdem";
 import { promocoesRouter } from "./routes/promocoes";
 import { pesquisaRouter } from "./routes/pesquisa";
 import { repricingRouter } from "./routes/repricing";
+import { curvaAbcRouter } from "./routes/curvaAbc";
 import { agentesRouter } from "./routes/agentes";
 import { whatsappRouter } from "./routes/whatsapp";
 import { marketIntelligenceRouter } from "./routes/marketIntelligence";
@@ -72,6 +73,7 @@ import { iniciarSnapshotAnunciosNegativos } from "./services/anunciosNegativosSe
 import { iniciarSnapshotExperienciaCompra } from "./services/experienciaCompraService";
 import { iniciarWhatsApp } from "./services/whatsappService";
 import { iniciarRepricing } from "./services/repricingService";
+import { iniciarCurvaAbc } from "./services/curvaAbcService";
 
 const app = express();
 
@@ -150,6 +152,7 @@ app.use("/api/fabrica-ordem", requireAuth, requirePermissao("fabricacao"), fabri
 app.use("/api/promocoes", requireAuth, requirePermissao("promocoes"), promocoesRouter);
 app.use("/api/pesquisa", requireAuth, requirePermissao("pesquisa"), pesquisaRouter);
 app.use("/api/repricing", requireAuth, requirePermissao("repricing"), repricingRouter);
+app.use("/api/curva-abc", requireAuth, requirePermissao("curva_abc"), curvaAbcRouter);
 // Admin-only (mesmo padrão de /api/usuarios) — não é módulo comum, não
 // aparece como checkbox liberável pra equipe.
 app.use("/api/agentes", requireAuth, requireAdmin, agentesRouter);
@@ -206,5 +209,6 @@ iniciarVerificacaoPlanoDiario();
 iniciarSnapshotAnunciosNegativos();
 iniciarSnapshotExperienciaCompra();
 iniciarRepricing();
+iniciarCurvaAbc();
 iniciarWhatsApp();
 iniciarAutoRespostaChatShopee();

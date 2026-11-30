@@ -60,6 +60,7 @@ export type View =
   | "ean"
   | "promocoes"
   | "repricing"
+  | "curva_abc"
   | "pesquisa"
   | "agentes"
   | "market_intelligence"
@@ -130,6 +131,7 @@ export function Sidebar({ view, onChangeView, perguntasPendentes, mensagensNaoLi
   const podeEan = temPermissao(usuario, "ean");
   const podePromocoes = temPermissao(usuario, "promocoes");
   const podeRepricing = temPermissao(usuario, "repricing");
+  const podeCurvaAbc = temPermissao(usuario, "curva_abc");
   const podePesquisa = temPermissao(usuario, "pesquisa");
   const podeDiscrepancias = temPermissao(usuario, "discrepancias");
   const podeMensagens = temPermissao(usuario, "mensagens");
@@ -416,6 +418,19 @@ export function Sidebar({ view, onChangeView, perguntasPendentes, mensagensNaoLi
             >
               <IconRefresh size={16} />
               <span>Repricing</span>
+            </button>
+            <div className="sidebar-divider" />
+          </>
+        )}
+
+        {podeCurvaAbc && (
+          <>
+            <button
+              className={`sidebar-item ${view === "curva_abc" ? "sidebar-item-ativo" : ""}`}
+              onClick={() => trocarView("curva_abc")}
+            >
+              <IconChart size={16} />
+              <span>Curva ABC</span>
             </button>
             <div className="sidebar-divider" />
           </>

@@ -33,6 +33,7 @@ export const MODULOS_VALIDOS = [
   "jogo",
   "pauta",
   "repricing",
+  "curva_abc",
 ] as const;
 
 export interface Usuario {
