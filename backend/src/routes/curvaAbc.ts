@@ -1,6 +1,6 @@
 import { Router, Request, Response } from "express";
 import { temAcessoLoja, lojasEfetivas } from "../services/usuariosService";
-import { obterCurvaAbc, somarDias, DIAS_HISTORICO } from "../services/curvaAbcService";
+import { obterCurvaAbc, obterAdsCurvaAbc, somarDias, DIAS_HISTORICO } from "../services/curvaAbcService";
 import { dataISOBR } from "../services/dateUtils";
 
 export const curvaAbcRouter = Router();
@@ -33,10 +33,9 @@ function resolverLojaFiltro(req: Request, res: Response): { lojaId?: number; loj
   return { lojaId, lojasPermitidas: lojasEfetivas(usuario) };
 }
 
-curvaAbcRouter.get("/", async (req, res) => {
-  const filtro = resolverLojaFiltro(req, res);
-  if (!filtro) return;
-
+// Período pedido (ou os últimos 30 dias), já validado. Devolve null e responde
+// o erro quando o período não serve.
+function resolverPeriodo(req: Request, res: Response): { de: string; ate: string } | null {
   const hoje = dataISOBR(new Date());
   const { dataInicio, dataFim } = req.query;
   let de = somarDias(hoje, -(DIAS_PADRAO - 1));
@@ -47,17 +46,41 @@ curvaAbcRouter.get("/", async (req, res) => {
   }
   if (de > ate) {
     res.status(400).json({ error: "A data inicial é depois da final." });
-    return;
+    return null;
   }
   if (de < somarDias(ate, -(DIAS_MAXIMO - 1))) {
     res.status(400).json({ error: `O período máximo é de ${DIAS_MAXIMO} dias.` });
-    return;
+    return null;
   }
+  return { de, ate };
+}
+
+curvaAbcRouter.get("/", async (req, res) => {
+  const filtro = resolverLojaFiltro(req, res);
+  if (!filtro) return;
+  const periodo = resolverPeriodo(req, res);
+  if (!periodo) return;
 
   try {
-    res.json(await obterCurvaAbc(filtro.lojaId, filtro.lojasPermitidas, de, ate));
+    res.json(await obterCurvaAbc(filtro.lojaId, filtro.lojasPermitidas, periodo.de, periodo.ate));
   } catch (err) {
     console.error("Erro ao montar a Curva ABC:", err);
     res.status(500).json({ error: "Falha ao carregar a Curva ABC." });
+  }
+});
+
+// Gasto de Ads por anúncio no mesmo período — rota separada porque consulta o
+// Mercado Livre ao vivo e pode demorar; a curva em si não espera por ela.
+curvaAbcRouter.get("/ads", async (req, res) => {
+  const filtro = resolverLojaFiltro(req, res);
+  if (!filtro) return;
+  const periodo = resolverPeriodo(req, res);
+  if (!periodo) return;
+
+  try {
+    res.json(await obterAdsCurvaAbc(filtro.lojaId, filtro.lojasPermitidas, periodo.de, periodo.ate));
+  } catch (err) {
+    console.error("Erro ao buscar o Ads da Curva ABC:", err);
+    res.status(500).json({ error: "Falha ao carregar o gasto de Ads." });
   }
 });

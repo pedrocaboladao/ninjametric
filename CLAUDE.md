@@ -91,7 +91,8 @@ Coisas que não são óbvias:
 
 Módulo `curva_abc` (`curvaAbcService.ts` + `routes/curvaAbc.ts` + `CurvaAbc.tsx`). Classifica produtos (por SKU) ou anúncios (por MLB) em A/B/C por faturamento, margem ou unidades, e monta listas prontas pra decidir verba de campanha.
 
-- **Não consulta o Mercado Livre na hora.** As vendas ficam em `curva_abc_vendas_dia` (soma por loja, dia, anúncio e SKU), gravadas em segundo plano a partir de `listarVendasFinanceiras` — mesmos números do Financeiro. Cruzar meses de todas as lojas ao vivo levaria minutos.
+- **O gasto de Ads é a exceção: vem ao vivo**, por rota própria (`/api/curva-abc/ads`, cache de 30 min), e a tela encaixa nas vendas quando chega (`juntarAds`). Não é gravado por dia porque a soma dia a dia diverge do número oficial do ML. Medido: ~6s por loja na primeira consulta. Campanha excluída some dessa consulta. Anúncio que gastou e não vendeu vira linha própria na tela.
+- **As vendas não consultam o Mercado Livre na hora.** Ficam em `curva_abc_vendas_dia` (soma por loja, dia, anúncio e SKU), gravadas em segundo plano a partir de `listarVendasFinanceiras` — mesmos números do Financeiro. Cruzar meses de todas as lojas ao vivo levaria minutos.
 - A cada 3h os últimos 3 dias são regravados (10 dias uma vez por dia): venda recente cancela e o frete de envio novo demora a fechar. O resto do histórico (`DIAS_HISTORICO`, 180 dias) é preenchido do mais recente pro mais antigo; `curva_abc_dias_lidos` marca o que já foi buscado, inclusive dia sem venda. Depois de um deploy a tela pode avisar que o histórico ainda está carregando.
 - A classificação A/B/C é feita no navegador (`frontend/src/utils/curvaAbc.ts`), porque muda com critério, agrupamento e cortes. O backend só devolve a soma do período e do período anterior de mesmo tamanho (pra tendência).
 - Só Mercado Livre. Shopee ficou de fora: o extrato lá é uma chamada por pedido.

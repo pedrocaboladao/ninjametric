@@ -14,7 +14,8 @@ export interface LinhaCurvaAbc {
   faturamentoComCusto: number;
   unidadesAnterior: number;
   faturamentoAnterior: number;
-  ultimaVenda: string;
+  // null só em linha criada na tela pra anúncio que gastou Ads e não vendeu.
+  ultimaVenda: string | null;
 }
 
 export interface CoberturaLoja {
@@ -30,4 +31,21 @@ export interface ResultadoCurvaAbc {
   linhas: LinhaCurvaAbc[];
   cobertura: CoberturaLoja[];
   historicoEmAndamento: boolean;
+}
+
+export interface AdsDoAnuncio {
+  lojaId: number;
+  lojaNome: string;
+  itemId: string;
+  titulo: string;
+  gasto: number;
+  // Vendas que o próprio Mercado Livre atribui ao anúncio pago.
+  receitaAds: number;
+  cliques: number;
+  impressoes: number;
+}
+
+export interface ResultadoAdsCurvaAbc {
+  anuncios: AdsDoAnuncio[];
+  lojasComFalha: string[];
 }

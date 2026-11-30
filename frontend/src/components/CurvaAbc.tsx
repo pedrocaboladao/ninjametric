@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBuscaComCancelamento } from "../hooks/useBuscaComCancelamento";
-import { fetchCurvaAbc } from "../api/curvaAbc";
+import { fetchAdsCurvaAbc, fetchCurvaAbc } from "../api/curvaAbc";
 import { fetchLojas, type Loja } from "../api/lojas";
 import {
   agrupar,
   classificar,
+  juntarAds,
   LISTAS,
   type Agrupamento,
   type ChaveLista,
@@ -33,20 +34,27 @@ const CORTES: Array<{ a: number; b: number; rotulo: string }> = [
 
 type FiltroClasse = "todas" | "A" | "B" | "C" | "fora";
 type FiltroMargem = "todas" | "saudavel" | "apertada" | "negativa" | "sem_custo";
-type FiltroTendencia = "todas" | Tendencia;
-type ColunaOrdenacao = "posicao" | "faturamento" | "unidades" | "margem" | "margemPercentual" | "variacao" | "ultimaVenda";
+type FiltroTendencia = "todas" | "subindo" | "estavel" | "caindo" | "novo" | "parou";
+type FiltroAds = "todos" | "com" | "sem";
+type ColunaOrdenacao = "posicao" | "faturamento" | "unidades" | "margem" | "gastoAds" | "variacao" | "ultimaVenda";
 
-const NOME_CRITERIO: Record<Criterio, string> = { faturamento: "faturamento", margem: "margem", unidades: "unidades vendidas" };
+const NOME_CRITERIO: Record<Criterio, string> = {
+  faturamento: "faturamento",
+  margem: "margem",
+  lucro: "margem após Ads",
+  unidades: "unidades vendidas",
+};
 const ROTULO_TENDENCIA: Record<Tendencia, { rotulo: string; tom: Tom }> = {
   subindo: { rotulo: "Subindo", tom: "bom" },
   estavel: { rotulo: "Estável", tom: "neutro" },
   caindo: { rotulo: "Caindo", tom: "ruim" },
   novo: { rotulo: "Novo", tom: "bom" },
   parou: { rotulo: "Parou", tom: "ruim" },
+  nenhuma: { rotulo: "Sem venda", tom: "neutro" },
 };
 
 const percentual = (v: number) => `${v.toFixed(1).replace(".", ",")}%`;
-const inteiro = (v: number) => v.toLocaleString("pt-BR");
+const inteiro = (v: number) => Math.round(v).toLocaleString("pt-BR");
 
 function dataISO(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -58,7 +66,9 @@ function diasAtrasISO(dias: number): string {
   return dataISO(d);
 }
 
-function diasDesde(dia: string): number {
+// null = nunca vendeu dentro dos períodos olhados.
+function diasDesde(dia: string | null): number | null {
+  if (dia === null) return null;
   return Math.max(0, Math.round((Date.parse(`${dataISO(new Date())}T00:00:00`) - Date.parse(`${dia}T00:00:00`)) / 86_400_000));
 }
 
@@ -74,7 +84,7 @@ function Segmentos<T extends string | number>({
   onMudar,
 }: {
   rotulo: string;
-  opcoes: Array<{ valor: T; rotulo: string }>;
+  opcoes: Array<{ valor: T; rotulo: string; desabilitada?: boolean; dica?: string }>;
   valor: T | null;
   onMudar: (valor: T) => void;
 }) {
@@ -83,7 +93,15 @@ function Segmentos<T extends string | number>({
       <span className="abc-controle-rotulo">{rotulo}</span>
       <div className="abc-segmentos" role="group" aria-label={rotulo}>
         {opcoes.map((o) => (
-          <button key={String(o.valor)} type="button" aria-pressed={valor === o.valor} className={valor === o.valor ? "abc-segmento-ativo" : ""} onClick={() => onMudar(o.valor)}>
+          <button
+            key={String(o.valor)}
+            type="button"
+            aria-pressed={valor === o.valor}
+            className={valor === o.valor ? "abc-segmento-ativo" : ""}
+            disabled={o.desabilitada}
+            title={o.dica}
+            onClick={() => onMudar(o.valor)}
+          >
             {o.rotulo}
           </button>
         ))}
@@ -109,13 +127,14 @@ export function CurvaAbc() {
   const [dias, setDias] = useState<number | null>(30);
   const [personalizado, setPersonalizado] = useState({ de: diasAtrasISO(29), ate: dataISO(new Date()) });
   const [agrupamento, setAgrupamento] = useState<Agrupamento>("sku");
-  const [criterio, setCriterio] = useState<Criterio>("faturamento");
+  const [criterioEscolhido, setCriterio] = useState<Criterio>("faturamento");
   const [corte, setCorte] = useState(0);
   const [margemSaudavel, setMargemSaudavel] = useState(MARGEM_SAUDAVEL_PADRAO);
 
   const [filtroClasse, setFiltroClasse] = useState<FiltroClasse>("todas");
   const [filtroMargem, setFiltroMargem] = useState<FiltroMargem>("todas");
   const [filtroTendencia, setFiltroTendencia] = useState<FiltroTendencia>("todas");
+  const [filtroAds, setFiltroAds] = useState<FiltroAds>("todos");
   const [semVenderHa, setSemVenderHa] = useState(0);
   const [lista, setLista] = useState<ChaveLista | null>(null);
   const [busca, setBusca] = useState("");
@@ -132,8 +151,20 @@ export function CurvaAbc() {
   const de = dias !== null ? diasAtrasISO(dias - 1) : personalizado.de;
   const ate = dias !== null ? dataISO(new Date()) : personalizado.ate;
 
-  const buscar = useCallback(() => fetchCurvaAbc(lojaFiltro, de, ate), [lojaFiltro, de, ate]);
+  // As duas buscas carimbam o resultado com o recorte a que pertencem: ao
+  // trocar de loja ou de período, vendas e Ads chegam em momentos diferentes,
+  // e juntar o Ads de um recorte com as vendas de outro daria número errado.
+  const recorte = `${lojaFiltro}|${de}|${ate}`;
+  const buscar = useCallback(async () => ({ recorte, ...(await fetchCurvaAbc(lojaFiltro, de, ate)) }), [recorte, lojaFiltro, de, ate]);
+  const buscarAds = useCallback(async () => ({ recorte, ...(await fetchAdsCurvaAbc(lojaFiltro, de, ate)) }), [recorte, lojaFiltro, de, ate]);
   const { dados, erro, carregando, atualizarAgora } = useBuscaComCancelamento(buscar, de <= ate);
+  const { dados: adsRecebido, erro: erroAds, carregando: carregandoAds } = useBuscaComCancelamento(buscarAds, de <= ate);
+
+  const ads = dados && adsRecebido && adsRecebido.recorte === dados.recorte ? adsRecebido : null;
+  const temAds = ads !== null;
+  // "Margem após Ads" só existe com o Ads carregado; enquanto não chega, a
+  // curva usa a margem comum em vez de fingir que o gasto é zero.
+  const criterio: Criterio = criterioEscolhido === "lucro" && !temAds ? "margem" : criterioEscolhido;
 
   const lojasIncompletas = useMemo(() => (dados ? dados.cobertura.filter((c) => c.diasLidos < dados.periodo.dias) : []), [dados]);
   const comparavel = !!dados && dados.cobertura.length > 0 && dados.cobertura.every((c) => c.diasLidosAnterior >= dados.periodo.dias);
@@ -153,8 +184,8 @@ export function CurvaAbc() {
 
   const cortes = CORTES[corte];
   const classificados = useMemo(
-    () => classificar(agrupar(dados?.linhas ?? [], agrupamento), criterio, cortes.a, cortes.b, comparavel),
-    [dados, agrupamento, criterio, cortes, comparavel]
+    () => classificar(agrupar(juntarAds(dados?.linhas ?? [], ads?.anuncios ?? []), agrupamento), criterio, cortes.a, cortes.b, comparavel),
+    [dados, ads, agrupamento, criterio, cortes, comparavel]
   );
   const naCurva = useMemo(() => classificados.filter((i) => i.posicao !== null), [classificados]);
 
@@ -171,9 +202,19 @@ export function CurvaAbc() {
         valor,
         fracaoDoValor: total > 0 ? (valor / total) * 100 : 0,
         margemPercentual: comCusto > 0 ? (itens.reduce((s, i) => s + i.margem, 0) / comCusto) * 100 : null,
+        gastoAds: itens.reduce((s, i) => s + i.gastoAds, 0),
       };
     });
   }, [naCurva]);
+
+  const totais = useMemo(
+    () => ({
+      faturamento: classificados.reduce((s, i) => s + i.faturamento, 0),
+      gastoAds: classificados.reduce((s, i) => s + i.gastoAds, 0),
+      gastoSemVenda: classificados.filter((i) => i.unidades === 0).reduce((s, i) => s + i.gastoAds, 0),
+    }),
+    [classificados]
+  );
 
   const contagemDasListas = useMemo(
     () => new Map(LISTAS.map((l) => [l.chave, classificados.filter((i) => l.filtro(i, margemSaudavel))])),
@@ -189,16 +230,21 @@ export function CurvaAbc() {
       if (filtroMargem === "saudavel" && !(i.margemPercentual !== null && i.margemPercentual >= margemSaudavel)) return false;
       if (filtroMargem === "apertada" && !(i.margemPercentual !== null && i.margemPercentual >= 0 && i.margemPercentual < margemSaudavel)) return false;
       if (filtroMargem === "negativa" && !(i.margemPercentual !== null && i.margemPercentual < 0)) return false;
-      if (filtroMargem === "sem_custo" && i.margemPercentual !== null) return false;
+      if (filtroMargem === "sem_custo" && !(i.margemPercentual === null && i.faturamento > 0)) return false;
       if (filtroTendencia !== "todas" && i.tendencia !== filtroTendencia) return false;
-      if (semVenderHa > 0 && diasDesde(i.ultimaVenda) < semVenderHa) return false;
+      if (filtroAds === "com" && i.gastoAds <= 0) return false;
+      if (filtroAds === "sem" && i.gastoAds > 0) return false;
+      if (semVenderHa > 0) {
+        const parado = diasDesde(i.ultimaVenda);
+        if (parado !== null && parado < semVenderHa) return false;
+      }
       if (termo) {
         const alvo = `${i.titulo} ${i.sku ?? ""} ${i.itemIds.join(" ")} ${i.lojas.join(" ")}`.toLowerCase();
         if (!alvo.includes(termo)) return false;
       }
       return true;
     });
-  }, [classificados, filtroClasse, filtroMargem, filtroTendencia, semVenderHa, lista, busca, margemSaudavel]);
+  }, [classificados, filtroClasse, filtroMargem, filtroTendencia, filtroAds, semVenderHa, lista, busca, margemSaudavel]);
 
   const ordenados = useMemo(() => {
     const { coluna, desc } = ordenacao;
@@ -240,13 +286,15 @@ export function CurvaAbc() {
     setFiltroClasse("todas");
     setFiltroMargem("todas");
     setFiltroTendencia("todas");
+    setFiltroAds("todos");
     setSemVenderHa(0);
     setLista(null);
     setBusca("");
     setPagina(0);
   }
 
-  const temFiltro = filtroClasse !== "todas" || filtroMargem !== "todas" || filtroTendencia !== "todas" || semVenderHa > 0 || lista !== null || busca.trim() !== "";
+  const temFiltro =
+    filtroClasse !== "todas" || filtroMargem !== "todas" || filtroTendencia !== "todas" || filtroAds !== "todos" || semVenderHa > 0 || lista !== null || busca.trim() !== "";
   const idsFiltrados = useMemo(() => Array.from(new Set(filtrados.flatMap((i) => i.itemIds))), [filtrados]);
 
   async function copiarMlbs() {
@@ -260,7 +308,27 @@ export function CurvaAbc() {
 
   function baixarPlanilha() {
     const numero = (v: number | null, casas = 2) => (v === null ? "" : v.toFixed(casas).replace(".", ","));
-    const cabecalho = ["Posição", "Classe", "Título", "SKU", "MLBs", "Lojas", "Faturamento", "Participação %", "Acumulado %", "Unidades", "Margem R$", "Margem %", "Variação %", "Tendência", "Última venda"];
+    const cabecalho = [
+      "Posição",
+      "Classe",
+      "Título",
+      "SKU",
+      "MLBs",
+      "Lojas",
+      "Faturamento",
+      "Participação %",
+      "Acumulado %",
+      "Unidades",
+      "Margem R$",
+      "Margem %",
+      "Gasto Ads R$",
+      "Ads % do faturamento",
+      "Margem após Ads R$",
+      "Margem após Ads %",
+      "Variação %",
+      "Tendência",
+      "Última venda",
+    ];
     const linhas = ordenados.map((i) =>
       [
         i.posicao ?? "",
@@ -275,9 +343,13 @@ export function CurvaAbc() {
         i.unidades,
         i.margemPercentual === null ? "" : numero(i.margem),
         numero(i.margemPercentual, 1),
+        temAds ? numero(i.gastoAds) : "",
+        temAds ? numero(i.pesoAds, 1) : "",
+        temAds ? numero(i.lucro) : "",
+        temAds ? numero(i.lucroPercentual, 1) : "",
         numero(i.variacao, 1),
         comparavel ? ROTULO_TENDENCIA[i.tendencia].rotulo : "",
-        i.ultimaVenda,
+        i.ultimaVenda ?? "",
       ]
         .map((celula) => `"${String(celula).replace(/"/g, '""')}"`)
         .join(";")
@@ -291,25 +363,18 @@ export function CurvaAbc() {
     URL.revokeObjectURL(link.href);
   }
 
-  const colunas: Array<{ coluna: ColunaOrdenacao; rotulo: string; numerica?: boolean }> = [
-    { coluna: "posicao", rotulo: "Classe" },
-    { coluna: "faturamento", rotulo: "Faturamento", numerica: true },
-    { coluna: "unidades", rotulo: "Unidades", numerica: true },
-    { coluna: "margem", rotulo: "Margem", numerica: true },
-    { coluna: "variacao", rotulo: "Contra o período anterior" },
-    { coluna: "ultimaVenda", rotulo: "Última venda" },
-  ];
   const listaAtiva = lista ? LISTAS.find((l) => l.chave === lista) : undefined;
+  const estadoDoAds = temAds ? null : erroAds ? "falhou" : carregandoAds || carregando ? "carregando" : "falhou";
 
   return (
     <div className="rp">
       <header className="rp-cabecalho">
         <div>
-          <span className="rp-eyebrow">Mercado Livre · vendas</span>
+          <span className="rp-eyebrow">Mercado Livre · vendas e Ads</span>
           <h1>Curva ABC</h1>
           <p>
-            Quais produtos carregam o resultado e quais só ocupam espaço. A classe A é o pequeno grupo que soma a maior
-            parte; a C é a cauda longa. Use as listas prontas pra decidir onde pôr verba de campanha.
+            Quais produtos carregam o resultado, quanto cada um já recebe de Ads e o que sobra depois. Use as listas
+            prontas pra decidir onde pôr, tirar ou começar verba de campanha.
           </p>
         </div>
         <select
@@ -369,6 +434,7 @@ export function CurvaAbc() {
           opcoes={[
             { valor: "faturamento", rotulo: "Faturamento" },
             { valor: "margem", rotulo: "Margem (R$)" },
+            { valor: "lucro", rotulo: "Margem após Ads", desabilitada: !temAds, dica: temAds ? undefined : "Disponível quando o gasto de Ads terminar de carregar" },
             { valor: "unidades", rotulo: "Unidades" },
           ]}
         />
@@ -406,6 +472,17 @@ export function CurvaAbc() {
           que dependem dela aparecem quando terminar.
         </Aviso>
       )}
+      {dados && estadoDoAds === "falhou" && (
+        <Aviso tom="erro">
+          Não consegui carregar o gasto de Ads{erroAds ? `: ${erroAds}` : "."} A curva continua valendo; as colunas e listas de Ads ficam vazias.
+        </Aviso>
+      )}
+      {ads && ads.lojasComFalha.length > 0 && (
+        <Aviso tom="aviso">
+          O Mercado Livre não devolveu o Ads de {ads.lojasComFalha.join(", ")}. O gasto dessa(s) loja(s) está fora da conta — os anúncios
+          dela(s) aparecem como se não tivessem Ads.
+        </Aviso>
+      )}
       {aviso && (
         <Aviso tom="ok" onFechar={() => setAviso(null)}>
           {aviso}
@@ -426,14 +503,21 @@ export function CurvaAbc() {
                 <small>
                   {formatarValor(r.valor)} de {NOME_CRITERIO[criterio]}
                   {r.margemPercentual !== null && ` · margem ${percentual(r.margemPercentual)}`}
+                  {temAds && ` · Ads ${formatCurrency(r.gastoAds)}`}
                 </small>
               </div>
             ))}
             <div className="rp-tile">
-              <span className="rp-tile-rotulo">Total na curva</span>
-              <strong>{inteiro(naCurva.length)}</strong>
+              <span className="rp-tile-rotulo">Gasto de Ads no período</span>
+              <strong>{temAds ? formatCurrency(totais.gastoAds) : "—"}</strong>
               <small>
-                {agrupamento === "sku" ? "produto(s)" : "anúncio(s)"} com venda · {formatarValor(naCurva.reduce((s, i) => s + (i.valor ?? 0), 0))}
+                {estadoDoAds === "carregando"
+                  ? "buscando no Mercado Livre…"
+                  : !temAds
+                    ? "não carregou"
+                    : `${totais.faturamento > 0 ? percentual((totais.gastoAds / totais.faturamento) * 100) : "—"} do faturamento${
+                        totais.gastoSemVenda > 0 ? ` · ${formatCurrency(totais.gastoSemVenda)} em itens sem venda` : ""
+                      }`}
               </small>
             </div>
           </section>
@@ -441,8 +525,8 @@ export function CurvaAbc() {
           <section className="rp-cartao">
             <h2>A curva</h2>
             <p className="rp-mudo">
-              Participação acumulada em {NOME_CRITERIO[criterio]}, do item que mais pesa pro que menos pesa. Passe o mouse (ou use as setas) pra
-              ver cada ponto.
+              Participação acumulada em {NOME_CRITERIO[criterio]}, do item que mais pesa pro que menos pesa ({inteiro(naCurva.length)}{" "}
+              {agrupamento === "sku" ? "produtos" : "anúncios"} com venda). Passe o mouse (ou use as setas) pra ver cada ponto.
             </p>
             <CurvaAbcGrafico itens={naCurva} nomeDoCriterio={NOME_CRITERIO[criterio]} formatarValor={formatarValor} />
           </section>
@@ -452,30 +536,43 @@ export function CurvaAbc() {
             <div className="abc-listas">
               {LISTAS.map((l) => {
                 const itens = contagemDasListas.get(l.chave) ?? [];
-                const indisponivel = l.precisaDeTendencia && !comparavel;
+                const motivoIndisponivel =
+                  l.precisaDeAds && !temAds
+                    ? estadoDoAds === "carregando"
+                      ? "buscando o Ads…"
+                      : "precisa do gasto de Ads"
+                    : l.precisaDeTendencia && !comparavel
+                      ? "espera o histórico anterior"
+                      : null;
+                const gasto = itens.reduce((s, i) => s + i.gastoAds, 0);
                 return (
                   <button
                     key={l.chave}
                     type="button"
                     className={`abc-lista ${lista === l.chave ? "abc-lista-ativa" : ""}`}
                     aria-pressed={lista === l.chave}
-                    disabled={indisponivel}
+                    disabled={motivoIndisponivel !== null}
                     onClick={() => mudar(setLista)(lista === l.chave ? null : l.chave)}
                   >
                     <span className="abc-lista-nome">{l.nome}</span>
-                    <strong>{indisponivel ? "—" : inteiro(itens.length)}</strong>
+                    <strong>{motivoIndisponivel !== null ? "—" : inteiro(itens.length)}</strong>
                     <small>
-                      {indisponivel
-                        ? "espera o histórico anterior"
-                        : l.chave === "parados"
+                      {motivoIndisponivel ??
+                        (l.chave === "parados"
                           ? `vendiam ${formatCurrency(itens.reduce((s, i) => s + i.faturamentoAnterior, 0))} antes`
-                          : `${formatCurrency(itens.reduce((s, i) => s + i.faturamento, 0))} em vendas`}
+                          : l.chave === "sem_retorno" || l.chave === "ads_comendo"
+                            ? `${formatCurrency(gasto)} de Ads`
+                            : `${formatCurrency(itens.reduce((s, i) => s + i.faturamento, 0))} em vendas`)}
                     </small>
                   </button>
                 );
               })}
             </div>
-            {listaAtiva && <Aviso tom="aviso">{listaAtiva.nome}: {listaAtiva.oQueFazer}</Aviso>}
+            {listaAtiva && (
+              <Aviso tom="aviso">
+                {listaAtiva.nome}: {listaAtiva.oQueFazer}
+              </Aviso>
+            )}
           </section>
 
           <section className="rp-cartao rp-tabela-cartao">
@@ -517,6 +614,14 @@ export function CurvaAbc() {
                     <option value="apertada">Apertada (abaixo de {margemSaudavel}%)</option>
                     <option value="negativa">Negativa</option>
                     <option value="sem_custo">Sem custo cadastrado</option>
+                  </select>
+                </label>
+                <label>
+                  Ads
+                  <select value={filtroAds} disabled={!temAds} onChange={(e) => mudar(setFiltroAds)(e.target.value as FiltroAds)}>
+                    <option value="todos">Todos</option>
+                    <option value="com">Com gasto de Ads</option>
+                    <option value="sem">Sem gasto de Ads</option>
                   </select>
                 </label>
                 <label>
@@ -564,19 +669,20 @@ export function CurvaAbc() {
                 <table className="rp-tabela">
                   <thead>
                     <tr>
-                      {colunas.slice(0, 1).map((c) => (
-                        <CabecalhoOrdenavel key={c.coluna} {...c} ordenacao={ordenacao} onOrdenar={ordenarPor} />
-                      ))}
+                      <CabecalhoOrdenavel coluna="posicao" rotulo="Classe" ordenacao={ordenacao} onOrdenar={ordenarPor} />
                       <th>{agrupamento === "sku" ? "Produto" : "Anúncio"}</th>
                       <th className="rp-num">Peso em {NOME_CRITERIO[criterio]}</th>
-                      {colunas.slice(1).map((c) => (
-                        <CabecalhoOrdenavel key={c.coluna} {...c} ordenacao={ordenacao} onOrdenar={ordenarPor} />
-                      ))}
+                      <CabecalhoOrdenavel coluna="faturamento" rotulo="Faturamento" numerica ordenacao={ordenacao} onOrdenar={ordenarPor} />
+                      <CabecalhoOrdenavel coluna="unidades" rotulo="Unidades" numerica ordenacao={ordenacao} onOrdenar={ordenarPor} />
+                      <CabecalhoOrdenavel coluna="margem" rotulo="Margem" numerica ordenacao={ordenacao} onOrdenar={ordenarPor} />
+                      <CabecalhoOrdenavel coluna="gastoAds" rotulo="Ads" numerica ordenacao={ordenacao} onOrdenar={ordenarPor} />
+                      <CabecalhoOrdenavel coluna="variacao" rotulo="Contra o período anterior" ordenacao={ordenacao} onOrdenar={ordenarPor} />
+                      <CabecalhoOrdenavel coluna="ultimaVenda" rotulo="Última venda" ordenacao={ordenacao} onOrdenar={ordenarPor} />
                     </tr>
                   </thead>
                   <tbody>
                     {visiveis.map((i) => (
-                      <LinhaDaTabela key={i.chave} item={i} agrupamento={agrupamento} comparavel={comparavel} margemSaudavel={margemSaudavel} />
+                      <LinhaDaTabela key={i.chave} item={i} agrupamento={agrupamento} comparavel={comparavel} temAds={temAds} margemSaudavel={margemSaudavel} />
                     ))}
                   </tbody>
                 </table>
@@ -585,7 +691,8 @@ export function CurvaAbc() {
             <div className="rp-barra abc-rodape">
               <span className="rp-mudo">
                 {inteiro(filtrados.length)} de {inteiro(classificados.length)} {agrupamento === "sku" ? "produto(s)" : "anúncio(s)"} ·{" "}
-                {formatCurrency(filtrados.reduce((s, i) => s + i.faturamento, 0))} em vendas no filtro
+                {formatCurrency(filtrados.reduce((s, i) => s + i.faturamento, 0))} em vendas
+                {temAds && ` · ${formatCurrency(filtrados.reduce((s, i) => s + i.gastoAds, 0))} de Ads`} no filtro
               </span>
             </div>
             <Paginacao pagina={paginaAtual} totalPaginas={totalPaginas} onMudar={setPagina} />
@@ -624,11 +731,13 @@ function LinhaDaTabela({
   item,
   agrupamento,
   comparavel,
+  temAds,
   margemSaudavel,
 }: {
   item: ItemCurva;
   agrupamento: Agrupamento;
   comparavel: boolean;
+  temAds: boolean;
   margemSaudavel: number;
 }) {
   const link = agrupamento === "mlb" ? linkDoAnuncio(item.itemIds[0]) : null;
@@ -638,6 +747,7 @@ function LinhaDaTabela({
     agrupamento === "sku"
       ? `${item.sku ?? item.itemIds[0]} · ${item.itemIds.length} ${item.itemIds.length === 1 ? "anúncio" : "anúncios"} · ${item.lojas.length === 1 ? item.lojas[0] : `${item.lojas.length} lojas`}`
       : `${item.itemIds[0]}${item.sku ? ` · ${item.sku}` : item.quantidadeSkus > 1 ? ` · ${item.quantidadeSkus} SKUs` : ""} · ${item.lojas[0]}`;
+  const acos = item.receitaAds > 0 ? (item.gastoAds / item.receitaAds) * 100 : null;
 
   return (
     <tr>
@@ -689,11 +799,31 @@ function LinhaDaTabela({
             {item.margemPercentual < margemSaudavel && <small className="rp-texto-ruim">{item.margemPercentual < 0 ? "negativa" : "abaixo da saudável"}</small>}
           </div>
         ) : (
-          <span className="rp-mudo">sem custo</span>
+          <span className="rp-mudo">{item.faturamento > 0 ? "sem custo" : "—"}</span>
+        )}
+      </td>
+      <td className="rp-num">
+        {!temAds ? (
+          <span className="rp-mudo">…</span>
+        ) : item.gastoAds > 0 ? (
+          <div
+            className="rp-celula-dupla"
+            title={`${inteiro(item.cliques)} clique(s)${acos !== null ? ` · ACOS ${percentual(acos)} (gasto ÷ vendas que o Mercado Livre atribui ao anúncio pago)` : ""}`}
+          >
+            <b>{formatCurrency(item.gastoAds)}</b>
+            <small>{item.pesoAds !== null ? `${percentual(item.pesoAds)} do faturamento` : "sem venda no período"}</small>
+            {item.lucroPercentual !== null && (
+              <small className={item.lucroPercentual < 0 ? "rp-texto-ruim" : undefined}>sobra {percentual(item.lucroPercentual)} de margem</small>
+            )}
+          </div>
+        ) : (
+          <span className="rp-mudo">sem Ads</span>
         )}
       </td>
       <td>
-        {comparavel ? (
+        {item.tendencia === "nenhuma" ? (
+          <span className="rp-mudo">sem venda</span>
+        ) : comparavel ? (
           <div className="rp-celula-dupla">
             <Status tom={tendencia.tom}>
               {tendencia.rotulo}
@@ -706,7 +836,11 @@ function LinhaDaTabela({
         )}
       </td>
       <td>
-        <span className={semVender >= 15 ? "rp-texto-ruim" : undefined}>{semVender === 0 ? "hoje" : semVender === 1 ? "ontem" : `há ${semVender} dias`}</span>
+        {semVender === null ? (
+          <span className="rp-mudo">—</span>
+        ) : (
+          <span className={semVender >= 15 ? "rp-texto-ruim" : undefined}>{semVender === 0 ? "hoje" : semVender === 1 ? "ontem" : `há ${semVender} dias`}</span>
+        )}
       </td>
     </tr>
   );

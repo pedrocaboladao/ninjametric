@@ -1,6 +1,7 @@
 import { pool } from "../db/pool";
 import { listLojas } from "./tokenStore";
 import { listarVendasFinanceiras, normalizarSku } from "./financeiroService";
+import { getAdvertiserId, getAnunciosAds, comRetentativa } from "./mercadoLivreApi";
 import { dataISOBR } from "./dateUtils";
 
 // Curva ABC das vendas do Mercado Livre. O número de cada venda (faturamento e
@@ -358,4 +359,103 @@ export async function obterCurvaAbc(
     })),
     historicoEmAndamento: preenchendoHistorico,
   };
+}
+
+// --- Gasto de Ads por anúncio ---
+// Diferente das vendas, o Ads é consultado ao vivo (com cache): o Mercado
+// Livre devolve os números já somados pro intervalo pedido, e guardar dia a
+// dia e somar depois dá diferença contra o número oficial (ver o comentário de
+// calcularGastoAdsPorLoja em adsService.ts). Por isso tem rota própria — a
+// tela mostra a curva na hora e encaixa o Ads quando ele chega.
+// Limitação conhecida: campanha EXCLUÍDA some dessa consulta, então o gasto
+// dela não aparece aqui.
+
+export interface AdsDoAnuncio {
+  lojaId: number;
+  lojaNome: string;
+  itemId: string;
+  titulo: string;
+  gasto: number;
+  // Vendas que o próprio Mercado Livre atribui ao anúncio pago (diretas + indiretas).
+  receitaAds: number;
+  cliques: number;
+  impressoes: number;
+}
+
+export interface ResultadoAdsCurvaAbc {
+  anuncios: AdsDoAnuncio[];
+  // Lojas em que a consulta de Ads falhou — o gasto delas ficou de fora.
+  lojasComFalha: string[];
+}
+
+const CACHE_ADS_TTL_MS = 30 * 60 * 1000;
+const cacheAds = new Map<string, { anuncios: AdsDoAnuncio[]; expiraEm: number }>();
+
+async function adsDaLoja(loja: { id: number; nome: string }, de: string, ate: string): Promise<AdsDoAnuncio[]> {
+  const chave = `${loja.id}|${de}|${ate}`;
+  const emCache = cacheAds.get(chave);
+  if (emCache && emCache.expiraEm > Date.now()) return emCache.anuncios;
+
+  const advertiserId = await getAdvertiserId(loja.id);
+  // Loja que nunca abriu o Product Ads: não é falha, só não tem gasto.
+  const linhas = advertiserId === null ? [] : await comRetentativa(() => getAnunciosAds(loja.id, advertiserId, de, ate));
+
+  // O mesmo anúncio pode vir em mais de uma linha (campanhas diferentes).
+  const porItem = new Map<string, AdsDoAnuncio>();
+  for (const a of linhas) {
+    const atual = porItem.get(a.item_id) ?? {
+      lojaId: loja.id,
+      lojaNome: loja.nome,
+      itemId: a.item_id,
+      titulo: a.title,
+      gasto: 0,
+      receitaAds: 0,
+      cliques: 0,
+      impressoes: 0,
+    };
+    atual.gasto += a.metrics?.cost ?? 0;
+    atual.receitaAds += a.metrics?.total_amount ?? 0;
+    atual.cliques += a.metrics?.clicks ?? 0;
+    atual.impressoes += a.metrics?.prints ?? 0;
+    porItem.set(a.item_id, atual);
+  }
+  // Anúncio que está numa campanha mas não gastou nada não interessa aqui.
+  const anuncios = Array.from(porItem.values()).filter((a) => a.gasto > 0);
+
+  // O cache não apaga sozinho: aproveita a gravação pra tirar o que venceu.
+  for (const [k, v] of cacheAds) {
+    if (v.expiraEm <= Date.now()) cacheAds.delete(k);
+  }
+  cacheAds.set(chave, { anuncios, expiraEm: Date.now() + CACHE_ADS_TTL_MS });
+  return anuncios;
+}
+
+export async function obterAdsCurvaAbc(
+  lojaIdFiltro: number | undefined,
+  lojasPermitidas: number[] | undefined,
+  de: string,
+  ate: string
+): Promise<ResultadoAdsCurvaAbc> {
+  const lojas = (await lojasDoMercadoLivre()).filter(
+    (l) => (lojaIdFiltro === undefined || l.id === lojaIdFiltro) && (lojasPermitidas === undefined || lojasPermitidas.includes(l.id))
+  );
+  const anuncios: AdsDoAnuncio[] = [];
+  const lojasComFalha: string[] = [];
+  // Algumas lojas por vez: cada uma é uma consulta paginada no Mercado Livre
+  // (medido: ~6s por loja com ~500 anúncios em campanha).
+  let proxima = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(6, lojas.length) }, async () => {
+      while (proxima < lojas.length) {
+        const loja = lojas[proxima++];
+        try {
+          anuncios.push(...(await adsDaLoja(loja, de, ate)));
+        } catch (err) {
+          console.error(`Curva ABC: falha ao buscar o Ads de ${loja.nome}:`, err);
+          lojasComFalha.push(loja.nome);
+        }
+      }
+    })
+  );
+  return { anuncios, lojasComFalha };
 }

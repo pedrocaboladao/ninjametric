@@ -1,17 +1,76 @@
-import type { LinhaCurvaAbc } from "../types/curvaAbc";
+import type { AdsDoAnuncio, LinhaCurvaAbc } from "../types/curvaAbc";
 
-// Regras da Curva ABC, sem nada de tela: agrupar as vendas (por SKU ou por
-// anúncio), ordenar pelo critério escolhido e dar a classe de cada item.
+// Regras da Curva ABC, sem nada de tela: juntar o gasto de Ads nas vendas,
+// agrupar (por SKU ou por anúncio), ordenar pelo critério escolhido e dar a
+// classe de cada item.
 
 export type Agrupamento = "sku" | "mlb";
-export type Criterio = "faturamento" | "margem" | "unidades";
-// A/B/C = dentro da curva. sem_venda = vendeu no período anterior e nada no
-// atual. sem_custo = só no critério margem, quando nenhuma venda tem custo.
+export type Criterio = "faturamento" | "margem" | "lucro" | "unidades";
+// A/B/C = dentro da curva. sem_venda = nada vendido no período (vendeu no
+// anterior, ou só gastou Ads). sem_custo = só nos critérios de margem, quando
+// nenhuma venda tem custo.
 export type Classe = "A" | "B" | "C" | "sem_venda" | "sem_custo";
-export type Tendencia = "subindo" | "estavel" | "caindo" | "novo" | "parou";
+export type Tendencia = "subindo" | "estavel" | "caindo" | "novo" | "parou" | "nenhuma";
 
 // Variação a partir da qual deixa de ser "estável".
 const LIMIAR_TENDENCIA = 20;
+
+// Venda com o Ads do anúncio já encaixado (zero quando não houve gasto).
+export interface LinhaComAds extends LinhaCurvaAbc {
+  gastoAds: number;
+  receitaAds: number;
+  cliques: number;
+}
+
+// Encaixa o gasto de Ads de cada anúncio nas linhas de venda dele. Um anúncio
+// com variações tem uma linha por SKU: o gasto é dividido entre elas na
+// proporção do faturamento, pra a visão por SKU não contar o mesmo gasto duas
+// vezes. Anúncio que gastou e não vendeu nada vira uma linha própria — é
+// justamente a verba sem retorno que a tela precisa mostrar.
+export function juntarAds(linhas: LinhaCurvaAbc[], ads: AdsDoAnuncio[]): LinhaComAds[] {
+  const adsPorItem = new Map(ads.map((a) => [`${a.lojaId}:${a.itemId}`, a]));
+  const faturamentoPorItem = new Map<string, { total: number; linhas: number }>();
+  for (const l of linhas) {
+    const chave = `${l.lojaId}:${l.itemId}`;
+    const atual = faturamentoPorItem.get(chave) ?? { total: 0, linhas: 0 };
+    atual.total += l.faturamento;
+    atual.linhas += 1;
+    faturamentoPorItem.set(chave, atual);
+  }
+
+  const resultado: LinhaComAds[] = linhas.map((l) => {
+    const chave = `${l.lojaId}:${l.itemId}`;
+    const a = adsPorItem.get(chave);
+    if (!a) return { ...l, gastoAds: 0, receitaAds: 0, cliques: 0 };
+    const base = faturamentoPorItem.get(chave)!;
+    const fatia = base.total > 0 ? l.faturamento / base.total : 1 / base.linhas;
+    return { ...l, gastoAds: a.gasto * fatia, receitaAds: a.receitaAds * fatia, cliques: a.cliques * fatia };
+  });
+
+  for (const a of ads) {
+    if (faturamentoPorItem.has(`${a.lojaId}:${a.itemId}`)) continue;
+    resultado.push({
+      lojaId: a.lojaId,
+      lojaNome: a.lojaNome,
+      itemId: a.itemId,
+      sku: null,
+      titulo: a.titulo,
+      thumbnail: null,
+      unidades: 0,
+      vendas: 0,
+      faturamento: 0,
+      margem: 0,
+      faturamentoComCusto: 0,
+      unidadesAnterior: 0,
+      faturamentoAnterior: 0,
+      ultimaVenda: null,
+      gastoAds: a.gasto,
+      receitaAds: a.receitaAds,
+      cliques: a.cliques,
+    });
+  }
+  return resultado;
+}
 
 export interface ItemCurva {
   chave: string;
@@ -28,7 +87,10 @@ export interface ItemCurva {
   faturamentoComCusto: number;
   unidadesAnterior: number;
   faturamentoAnterior: number;
-  ultimaVenda: string;
+  ultimaVenda: string | null;
+  gastoAds: number;
+  receitaAds: number;
+  cliques: number;
   // Preenchidos por classificar():
   valor: number | null;
   classe: Classe;
@@ -36,11 +98,16 @@ export interface ItemCurva {
   participacao: number | null;
   acumulado: number | null;
   margemPercentual: number | null;
+  // Margem que sobra depois de pagar o Ads do período (R$ e % do faturamento).
+  lucro: number | null;
+  lucroPercentual: number | null;
+  // Gasto de Ads como % do faturamento total do item (TACOS).
+  pesoAds: number | null;
   variacao: number | null;
   tendencia: Tendencia;
 }
 
-export function agrupar(linhas: LinhaCurvaAbc[], agrupamento: Agrupamento): ItemCurva[] {
+export function agrupar(linhas: LinhaComAds[], agrupamento: Agrupamento): ItemCurva[] {
   const grupos = new Map<string, { item: ItemCurva; maiorFaturamento: number; skus: Set<string>; itens: Set<string>; lojas: Set<string> }>();
   for (const l of linhas) {
     // Por SKU, venda sem SKU não se mistura com outras: fica sozinha no anúncio dela.
@@ -68,12 +135,18 @@ export function agrupar(linhas: LinhaCurvaAbc[], agrupamento: Agrupamento): Item
           unidadesAnterior: 0,
           faturamentoAnterior: 0,
           ultimaVenda: l.ultimaVenda,
+          gastoAds: 0,
+          receitaAds: 0,
+          cliques: 0,
           valor: null,
           classe: "C",
           posicao: null,
           participacao: null,
           acumulado: null,
           margemPercentual: null,
+          lucro: null,
+          lucroPercentual: null,
+          pesoAds: null,
           variacao: null,
           tendencia: "estavel",
         },
@@ -88,7 +161,10 @@ export function agrupar(linhas: LinhaCurvaAbc[], agrupamento: Agrupamento): Item
     i.faturamentoComCusto += l.faturamentoComCusto;
     i.unidadesAnterior += l.unidadesAnterior;
     i.faturamentoAnterior += l.faturamentoAnterior;
-    if (l.ultimaVenda > i.ultimaVenda) i.ultimaVenda = l.ultimaVenda;
+    i.gastoAds += l.gastoAds;
+    i.receitaAds += l.receitaAds;
+    i.cliques += l.cliques;
+    if (l.ultimaVenda !== null && (i.ultimaVenda === null || l.ultimaVenda > i.ultimaVenda)) i.ultimaVenda = l.ultimaVenda;
     if (l.sku) g.skus.add(l.sku);
     g.itens.add(l.itemId);
     g.lojas.add(l.lojaNome);
@@ -112,7 +188,8 @@ export function agrupar(linhas: LinhaCurvaAbc[], agrupamento: Agrupamento): Item
 export function valorDoCriterio(item: ItemCurva, criterio: Criterio): number | null {
   if (criterio === "faturamento") return item.faturamento;
   if (criterio === "unidades") return item.unidades;
-  return item.faturamentoComCusto > 0 ? item.margem : null;
+  if (item.faturamentoComCusto <= 0) return null;
+  return criterio === "margem" ? item.margem : item.margem - item.gastoAds;
 }
 
 // corteA/corteB em % acumulada (80 e 95 = A até 80%, B até 95%, C o resto).
@@ -144,9 +221,9 @@ export function classificar(
     .filter((i) => i.valor === null || i.valor <= 0)
     .map((item) => ({
       ...item,
-      // Vendeu e deu margem zero ou negativa: fica no fim da curva (C). Sem
-      // venda no período: fora dela. Sem custo: não dá pra dizer.
-      classe: item.valor === null ? "sem_custo" : item.unidades === 0 ? "sem_venda" : "C",
+      // Sem venda no período: fora da curva. Vendeu mas sem custo: não dá pra
+      // dizer. Vendeu e o valor deu zero ou negativo: fim da curva (C).
+      classe: item.unidades === 0 ? "sem_venda" : item.valor === null ? "sem_custo" : "C",
     }));
 
   return [...classificados, ...foraDaCurva].map((item) => {
@@ -154,15 +231,21 @@ export function classificar(
     const anterior = criterio === "unidades" ? item.unidadesAnterior : item.faturamentoAnterior;
     const variacao = compararComAnterior && anterior > 0 ? ((atual - anterior) / anterior) * 100 : null;
     let tendencia: Tendencia = "estavel";
-    if (compararComAnterior) {
-      if (atual === 0 && anterior > 0) tendencia = "parou";
-      else if (anterior === 0 && atual > 0) tendencia = "novo";
+    if (atual === 0 && anterior === 0) tendencia = "nenhuma";
+    else if (compararComAnterior) {
+      if (atual === 0) tendencia = "parou";
+      else if (anterior === 0) tendencia = "novo";
       else if (variacao !== null && variacao > LIMIAR_TENDENCIA) tendencia = "subindo";
       else if (variacao !== null && variacao < -LIMIAR_TENDENCIA) tendencia = "caindo";
     }
+    const temCusto = item.faturamentoComCusto > 0;
+    const lucro = temCusto ? item.margem - item.gastoAds : null;
     return {
       ...item,
-      margemPercentual: item.faturamentoComCusto > 0 ? (item.margem / item.faturamentoComCusto) * 100 : null,
+      margemPercentual: temCusto ? (item.margem / item.faturamentoComCusto) * 100 : null,
+      lucro,
+      lucroPercentual: lucro !== null ? (lucro / item.faturamentoComCusto) * 100 : null,
+      pesoAds: item.faturamento > 0 ? (item.gastoAds / item.faturamento) * 100 : null,
       variacao,
       tendencia,
     };
@@ -171,54 +254,101 @@ export function classificar(
 
 // --- Listas prontas pra campanha ---
 
-export type ChaveLista = "escalar" | "rever" | "apostas" | "caindo" | "parados" | "sem_custo";
+export type ChaveLista =
+  | "escalar"
+  | "sem_anuncio"
+  | "ads_comendo"
+  | "sem_retorno"
+  | "rever"
+  | "apostas"
+  | "caindo"
+  | "parados"
+  | "sem_custo";
 
 export interface DefinicaoLista {
   chave: ChaveLista;
   nome: string;
   oQueFazer: string;
-  // precisaDeTendencia: a lista depende da comparação com o período anterior.
+  // A lista depende da comparação com o período anterior / do gasto de Ads.
   precisaDeTendencia: boolean;
+  precisaDeAds: boolean;
   filtro: (item: ItemCurva, margemSaudavel: number) => boolean;
 }
 
-const temMargemBoa = (i: ItemCurva, saudavel: number) => i.margemPercentual !== null && i.margemPercentual >= saudavel;
-const temMargemFraca = (i: ItemCurva, saudavel: number) => i.margemPercentual !== null && i.margemPercentual < saudavel;
+// Abaixo disso, gasto sem venda é ruído: com centenas de variações em campanha,
+// quase todo anúncio gasta alguns reais num mês sem vender, e listar todos
+// esconderia os que de fato queimam verba (sem esse corte, a lista "Verba sem
+// retorno" saía com 1.553 itens em 4 lojas).
+const GASTO_RELEVANTE = 30;
+const GASTO_RELEVANTE_ROTULO = "R$ 30";
+
+const acimaDe = (valor: number | null, limite: number) => valor !== null && valor >= limite;
+const abaixoDe = (valor: number | null, limite: number) => valor !== null && valor < limite;
+const naClasse = (i: ItemCurva, ...classes: Classe[]) => classes.includes(i.classe);
 
 export const LISTAS: DefinicaoLista[] = [
   {
     chave: "escalar",
     nome: "Estrelas pra escalar",
-    oQueFazer: "Classe A com margem saudável. São os candidatos naturais a receber mais verba de anúncio.",
+    oQueFazer: "Classe A com margem saudável mesmo depois de pagar o Ads. São os candidatos naturais a receber mais verba.",
     precisaDeTendencia: false,
-    filtro: (i, s) => i.classe === "A" && temMargemBoa(i, s),
+    precisaDeAds: true,
+    filtro: (i, s) => naClasse(i, "A") && acimaDe(i.lucroPercentual, s),
+  },
+  {
+    chave: "sem_anuncio",
+    nome: "Vendem sem anúncio",
+    oQueFazer: "Classe A ou B com margem saudável e nenhum gasto de Ads no período. Vendem sozinhos: são os primeiros candidatos a uma campanha nova.",
+    precisaDeTendencia: false,
+    precisaDeAds: true,
+    filtro: (i, s) => naClasse(i, "A", "B") && i.gastoAds === 0 && acimaDe(i.margemPercentual, s),
+  },
+  {
+    chave: "ads_comendo",
+    nome: "Ads comendo a margem",
+    oQueFazer: "A margem era saudável, mas depois do gasto de Ads fica abaixo dela (ainda positiva). Reduza a verba ou aperte a meta de ACOS da campanha.",
+    precisaDeTendencia: false,
+    precisaDeAds: true,
+    filtro: (i, s) => i.gastoAds > 0 && acimaDe(i.margemPercentual, s) && abaixoDe(i.lucroPercentual, s) && acimaDe(i.lucroPercentual, 0),
+  },
+  {
+    chave: "sem_retorno",
+    nome: "Verba sem retorno",
+    oQueFazer: `Gastaram ${GASTO_RELEVANTE_ROTULO} ou mais de Ads e não venderam nada no período, ou o gasto passou de toda a margem (prejuízo). Pause o anúncio pago ou corrija o anúncio antes de continuar.`,
+    precisaDeTendencia: false,
+    precisaDeAds: true,
+    filtro: (i) => i.gastoAds >= GASTO_RELEVANTE && (i.unidades === 0 || abaixoDe(i.lucroPercentual, 0)),
   },
   {
     chave: "rever",
     nome: "Vende muito, sobra pouco",
-    oQueFazer: "Classe A ou B com margem abaixo da saudável. Antes de pôr verba, reveja preço ou custo: anunciar aqui só aumenta venda de margem fraca.",
+    oQueFazer: "Classe A ou B com margem abaixo da saudável antes mesmo do Ads. Reveja preço ou custo: anunciar aqui só aumenta venda de margem fraca.",
     precisaDeTendencia: false,
-    filtro: (i, s) => (i.classe === "A" || i.classe === "B") && temMargemFraca(i, s),
+    precisaDeAds: false,
+    filtro: (i, s) => naClasse(i, "A", "B") && abaixoDe(i.margemPercentual, s),
   },
   {
     chave: "apostas",
     nome: "Apostas",
     oQueFazer: "Classe B ou C com margem saudável e venda subindo (ou produto novo). Bons pra um teste de campanha com verba pequena.",
     precisaDeTendencia: true,
-    filtro: (i, s) => (i.classe === "B" || i.classe === "C") && temMargemBoa(i, s) && (i.tendencia === "subindo" || i.tendencia === "novo"),
+    precisaDeAds: false,
+    filtro: (i, s) => naClasse(i, "B", "C") && acimaDe(i.margemPercentual, s) && (i.tendencia === "subindo" || i.tendencia === "novo"),
   },
   {
     chave: "caindo",
     nome: "Perdendo força",
     oQueFazer: "Classe A ou B que caiu mais de 20% contra o período anterior. Vale campanha ou promoção pra recuperar antes que saia da curva.",
     precisaDeTendencia: true,
-    filtro: (i) => (i.classe === "A" || i.classe === "B") && i.tendencia === "caindo",
+    precisaDeAds: false,
+    filtro: (i) => naClasse(i, "A", "B") && i.tendencia === "caindo",
   },
   {
     chave: "parados",
     nome: "Pararam de vender",
     oQueFazer: "Venderam no período anterior e nada neste. Confira estoque, preço e se o anúncio continua ativo antes de pensar em campanha.",
     precisaDeTendencia: true,
+    precisaDeAds: false,
     filtro: (i) => i.tendencia === "parou",
   },
   {
@@ -226,6 +356,7 @@ export const LISTAS: DefinicaoLista[] = [
     nome: "Sem custo cadastrado",
     oQueFazer: "Vendem, mas nenhuma venda tem custo na planilha, então a margem é desconhecida. Cadastre o custo antes de decidir verba.",
     precisaDeTendencia: false,
+    precisaDeAds: false,
     filtro: (i) => i.faturamento > 0 && i.faturamentoComCusto === 0,
   },
 ];
