@@ -803,7 +803,8 @@ function LinhaDaTabela({
   onCopiarMlb: (item: ItemCurva) => void;
   onCopiarFamilia: (item: ItemCurva) => void;
 }) {
-  const link = agrupamento === "mlb" ? linkDoAnuncio(item.itemIds[0]) : null;
+  // Na visão por SKU o título abre o anúncio principal do grupo (o que mais faturou).
+  const link = linkDoAnuncio(item.itemIds[0]);
   const tendencia = ROTULO_TENDENCIA[item.tendencia];
   const semVender = diasDesde(item.ultimaVenda);
   // O MLB fica numa linha própria, com botão de copiar; aqui vai só o resto.
@@ -830,7 +831,12 @@ function LinhaDaTabela({
           {item.thumbnail ? <img src={item.thumbnail.replace(/^http:/, "https:")} alt="" loading="lazy" /> : <div className="rp-thumb-vazia" />}
           <div>
             {link ? (
-              <a href={link} target="_blank" rel="noreferrer">
+              <a
+                href={link}
+                target="_blank"
+                rel="noreferrer"
+                title={item.itemIds.length > 1 ? `Abrir o anúncio ${item.itemIds[0]}, o que mais vendeu desse produto` : "Abrir o anúncio no Mercado Livre"}
+              >
                 {item.titulo}
               </a>
             ) : (

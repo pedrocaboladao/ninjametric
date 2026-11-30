@@ -136,6 +136,8 @@ export function agrupar(linhas: LinhaComAds[], agrupamento: Agrupamento): ItemCu
   interface Grupo {
     item: ItemCurva;
     maiorFaturamento: number;
+    // O anúncio que mais faturou no grupo: dono do título, da foto e do link.
+    principal: string;
     skus: Set<string>;
     itens: Set<string>;
     familias: Set<string>;
@@ -153,6 +155,7 @@ export function agrupar(linhas: LinhaComAds[], agrupamento: Agrupamento): ItemCu
     if (!g) {
       g = {
         maiorFaturamento: -1,
+        principal: l.itemId,
         skus: new Set(),
         itens: new Set(),
         familias: new Set(),
@@ -235,6 +238,7 @@ export function agrupar(linhas: LinhaComAds[], agrupamento: Agrupamento): ItemCu
     const peso = l.faturamento + l.faturamentoAnterior;
     if (peso > g.maiorFaturamento) {
       g.maiorFaturamento = peso;
+      g.principal = l.itemId;
       i.titulo = l.titulo;
       i.thumbnail = l.thumbnail;
     }
@@ -243,7 +247,8 @@ export function agrupar(linhas: LinhaComAds[], agrupamento: Agrupamento): ItemCu
     ...g.item,
     sku: g.skus.size === 1 ? Array.from(g.skus)[0] : null,
     quantidadeSkus: g.skus.size,
-    itemIds: Array.from(g.itens),
+    // O principal vem primeiro: é o MLB mostrado na linha e o que o título abre.
+    itemIds: [g.principal, ...Array.from(g.itens).filter((id) => id !== g.principal)],
     familias: Array.from(g.familias),
     lojas: Array.from(g.lojas).sort(),
     anunciosEmPromocao: g.emPromocao.size,
