@@ -5,6 +5,9 @@ export interface LinhaCurvaAbc {
   sku: string | null;
   titulo: string;
   thumbnail: string | null;
+  // Código da família do anúncio no Mercado Livre (liga as cores do mesmo
+  // produto). Texto, não número: tem 16 dígitos e arredondaria.
+  familiaId: string | null;
   unidades: number;
   vendas: number;
   faturamento: number;
@@ -38,6 +41,7 @@ export interface AdsDoAnuncio {
   lojaNome: string;
   itemId: string;
   titulo: string;
+  familiaId: string | null;
   gasto: number;
   // Vendas que o próprio Mercado Livre atribui ao anúncio pago.
   receitaAds: number;

@@ -95,6 +95,7 @@ Módulo `curva_abc` (`curvaAbcService.ts` + `routes/curvaAbc.ts` + `CurvaAbc.tsx
 - **As vendas não consultam o Mercado Livre na hora.** Ficam em `curva_abc_vendas_dia` (soma por loja, dia, anúncio e SKU), gravadas em segundo plano a partir de `listarVendasFinanceiras` — mesmos números do Financeiro. Cruzar meses de todas as lojas ao vivo levaria minutos.
 - A cada 3h os últimos 3 dias são regravados (10 dias uma vez por dia): venda recente cancela e o frete de envio novo demora a fechar. O resto do histórico (`DIAS_HISTORICO`, 180 dias) é preenchido do mais recente pro mais antigo; `curva_abc_dias_lidos` marca o que já foi buscado, inclusive dia sem venda. Depois de um deploy a tela pode avisar que o histórico ainda está carregando.
 - A classificação A/B/C é feita no navegador (`frontend/src/utils/curvaAbc.ts`), porque muda com critério, agrupamento e cortes. O backend só devolve a soma do período e do período anterior de mesmo tamanho (pra tendência).
+- Cada item mostra o **código da família** (`family_id` do ML, o que liga as cores quando cada cor é um MLB separado), guardado em `curva_abc_itens.familia_id` como TEXTO: o número tem 16 dígitos e o JavaScript arredondaria — `getFamiliasDosItens` lê a resposta crua por isso. Anúncio no formato antigo (cores dentro do mesmo MLB) não tem família.
 - Só Mercado Livre. Shopee ficou de fora: o extrato lá é uma chamada por pedido.
 - Divide o tema claro `.rp` com o Repricing (`Repricing.css`); `CurvaAbc.css` só tem o que é próprio dela.
 

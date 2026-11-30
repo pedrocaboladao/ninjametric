@@ -1001,3 +1001,36 @@ export async function getAnunciosAds(
   }
   return anuncios;
 }
+
+// Código da família (family_id) de cada anúncio — no modelo User Product cada
+// cor é um MLB separado, e é a família que liga todas as cores do mesmo
+// produto. Devolve o código como TEXTO: o número tem 16 dígitos, no limite em
+// que o JavaScript arredonda inteiro (acima de 9.007.199.254.740.992), então a
+// resposta é lida crua e o número vira string ANTES do JSON.parse. Anúncio sem
+// família volta com null; anúncio que o ML não devolveu fica fora do mapa.
+export async function getFamiliasDosItens(lojaId: number, itemIds: string[]): Promise<Map<string, string | null>> {
+  const familias = new Map<string, string | null>();
+  const accessToken = await getValidAccessToken(lojaId);
+  const unicos = Array.from(new Set(itemIds));
+  for (let i = 0; i < unicos.length; i += 20) {
+    const lote = unicos.slice(i, i + 20);
+    try {
+      const { data: cru } = await axios.get<string>(`${ML_API_BASE}/items`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        params: { ids: lote.join(","), attributes: "id,family_id" },
+        responseType: "text",
+        transformResponse: [(texto) => texto],
+      });
+      const entradas = JSON.parse(cru.replace(/"family_id"\s*:\s*(\d+)/g, '"family_id":"$1"')) as Array<{
+        code: number;
+        body?: { id?: string; family_id?: string | null };
+      }>;
+      for (const e of entradas) {
+        if (e.code === 200 && e.body?.id) familias.set(e.body.id, e.body.family_id ?? null);
+      }
+    } catch (err) {
+      console.error(`Falha ao buscar a família de um lote de anúncios (loja ${lojaId}), pulando o lote:`, err instanceof Error ? err.message : err);
+    }
+  }
+  return familias;
+}

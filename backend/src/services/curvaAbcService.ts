@@ -1,7 +1,7 @@
 import { pool } from "../db/pool";
 import { listLojas } from "./tokenStore";
 import { listarVendasFinanceiras, normalizarSku } from "./financeiroService";
-import { getAdvertiserId, getAnunciosAds, comRetentativa } from "./mercadoLivreApi";
+import { getAdvertiserId, getAnunciosAds, getFamiliasDosItens, comRetentativa } from "./mercadoLivreApi";
 import { dataISOBR } from "./dateUtils";
 
 // Curva ABC das vendas do Mercado Livre. O número de cada venda (faturamento e
@@ -210,6 +210,40 @@ async function preencherHistorico(): Promise<void> {
   }
 }
 
+// Busca o código da família dos anúncios que ainda não foram consultados.
+// Anúncio que o Mercado Livre não devolveu continua pendente e é tentado de
+// novo na próxima rodada.
+async function completarFamilias(lojaId: number): Promise<void> {
+  const { rows } = await pool.query<{ item_id: string }>(
+    "SELECT item_id FROM curva_abc_itens WHERE loja_id = $1 AND familia_verificada = false",
+    [lojaId]
+  );
+  if (rows.length === 0) return;
+  const familias = await getFamiliasDosItens(
+    lojaId,
+    rows.map((r) => r.item_id)
+  );
+  if (familias.size === 0) return;
+  const ids = Array.from(familias.keys());
+  await pool.query(
+    `UPDATE curva_abc_itens i
+     SET familia_id = t.familia_id, familia_verificada = true
+     FROM unnest($2::text[], $3::text[]) AS t(item_id, familia_id)
+     WHERE i.loja_id = $1 AND i.item_id = t.item_id`,
+    [lojaId, ids, ids.map((id) => familias.get(id) ?? null)]
+  );
+}
+
+async function completarFamiliasDeTodasAsLojas(): Promise<void> {
+  for (const loja of await lojasDoMercadoLivre()) {
+    try {
+      await completarFamilias(loja.id);
+    } catch (err) {
+      console.error(`Curva ABC: falha ao buscar as famílias dos anúncios de ${loja.nome}:`, err);
+    }
+  }
+}
+
 let rodando = false;
 let ultimaRevisaoLonga = 0;
 
@@ -222,7 +256,11 @@ export async function executarRodadaCurvaAbc(): Promise<void> {
     const longa = Date.now() - ultimaRevisaoLonga > 24 * 60 * 60 * 1000;
     await revisarDiasRecentes(longa ? DIAS_REVISAO_LONGA : DIAS_REVISAO_CURTA);
     if (longa) ultimaRevisaoLonga = Date.now();
+    // Antes e depois do histórico: ele pode levar horas, e os anúncios dos
+    // dias recentes não precisam esperar por isso pra ganhar a família.
+    await completarFamiliasDeTodasAsLojas();
     await preencherHistorico();
+    await completarFamiliasDeTodasAsLojas();
   } catch (err) {
     console.error("Curva ABC: falha na rodada:", err);
   } finally {
@@ -245,6 +283,9 @@ export interface LinhaCurvaAbc {
   sku: string | null;
   titulo: string;
   thumbnail: string | null;
+  // Código da família do anúncio no Mercado Livre (liga as cores do mesmo
+  // produto). null = sem família ou ainda não consultado.
+  familiaId: string | null;
   unidades: number;
   vendas: number;
   faturamento: number;
@@ -294,6 +335,7 @@ export async function obterCurvaAbc(
       sku: string;
       titulo: string | null;
       thumbnail: string | null;
+      familia_id: string | null;
       unidades: string;
       vendas: string;
       faturamento: string;
@@ -303,7 +345,7 @@ export async function obterCurvaAbc(
       faturamento_anterior: string;
       ultima_venda: string;
     }>(
-      `SELECT v.loja_id, v.item_id, v.sku, i.titulo, i.thumbnail,
+      `SELECT v.loja_id, v.item_id, v.sku, i.titulo, i.thumbnail, i.familia_id,
               COALESCE(SUM(v.unidades) FILTER (WHERE v.dia >= $3), 0) AS unidades,
               COALESCE(SUM(v.vendas) FILTER (WHERE v.dia >= $3), 0) AS vendas,
               COALESCE(SUM(v.faturamento) FILTER (WHERE v.dia >= $3), 0) AS faturamento,
@@ -315,7 +357,7 @@ export async function obterCurvaAbc(
        FROM curva_abc_vendas_dia v
        LEFT JOIN curva_abc_itens i ON i.loja_id = v.loja_id AND i.item_id = v.item_id
        WHERE v.loja_id = ANY($1::int[]) AND v.dia BETWEEN $2 AND $4
-       GROUP BY v.loja_id, v.item_id, v.sku, i.titulo, i.thumbnail`,
+       GROUP BY v.loja_id, v.item_id, v.sku, i.titulo, i.thumbnail, i.familia_id`,
       [ids, anteriorDe, de, ate]
     ),
     pool.query<{ loja_id: number; atual: string; anterior: string }>(
@@ -342,6 +384,7 @@ export async function obterCurvaAbc(
       sku: r.sku || null,
       titulo: r.titulo ?? r.item_id,
       thumbnail: r.thumbnail,
+      familiaId: r.familia_id,
       unidades: Number(r.unidades),
       vendas: Number(r.vendas),
       faturamento: Number(r.faturamento),
@@ -383,7 +426,7 @@ export interface AdsDoAnuncio {
 }
 
 export interface ResultadoAdsCurvaAbc {
-  anuncios: AdsDoAnuncio[];
+  anuncios: Array<AdsDoAnuncio & { familiaId: string | null }>;
   // Lojas em que a consulta de Ads falhou — o gasto delas ficou de fora.
   lojasComFalha: string[];
 }
@@ -422,6 +465,20 @@ async function adsDaLoja(loja: { id: number; nome: string }, de: string, ate: st
   // Anúncio que está numa campanha mas não gastou nada não interessa aqui.
   const anuncios = Array.from(porItem.values()).filter((a) => a.gasto > 0);
 
+  // Anúncio que só gasta Ads (nunca vendeu no histórico) ainda não está na
+  // tabela de itens: entra aqui pra também ganhar o código da família. A busca
+  // da família roda solta — quem pediu o Ads não espera por ela, o código
+  // aparece na próxima vez que a tela carregar.
+  if (anuncios.length > 0) {
+    await pool.query(
+      `INSERT INTO curva_abc_itens (loja_id, item_id, titulo)
+       SELECT $1, t.item_id, t.titulo FROM unnest($2::text[], $3::text[]) AS t(item_id, titulo)
+       ON CONFLICT (loja_id, item_id) DO NOTHING`,
+      [loja.id, anuncios.map((a) => a.itemId), anuncios.map((a) => a.titulo)]
+    );
+    completarFamilias(loja.id).catch((err) => console.error(`Curva ABC: falha ao buscar as famílias dos anúncios de ${loja.nome}:`, err));
+  }
+
   // O cache não apaga sozinho: aproveita a gravação pra tirar o que venceu.
   for (const [k, v] of cacheAds) {
     if (v.expiraEm <= Date.now()) cacheAds.delete(k);
@@ -457,5 +514,15 @@ export async function obterAdsCurvaAbc(
       }
     })
   );
-  return { anuncios, lojasComFalha };
+  // A família é lida do banco a cada resposta (não fica no cache do Ads): ela
+  // pode ter chegado depois que o gasto foi guardado.
+  const { rows } = await pool.query<{ loja_id: number; item_id: string; familia_id: string }>(
+    "SELECT loja_id, item_id, familia_id FROM curva_abc_itens WHERE loja_id = ANY($1::int[]) AND familia_id IS NOT NULL",
+    [lojas.map((l) => l.id)]
+  );
+  const familiaPorItem = new Map(rows.map((r) => [`${r.loja_id}:${r.item_id}`, r.familia_id]));
+  return {
+    anuncios: anuncios.map((a) => ({ ...a, familiaId: familiaPorItem.get(`${a.lojaId}:${a.itemId}`) ?? null })),
+    lojasComFalha,
+  };
 }

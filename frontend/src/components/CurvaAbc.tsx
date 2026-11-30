@@ -15,7 +15,7 @@ import {
   type Tendencia,
 } from "../utils/curvaAbc";
 import { formatCurrency } from "../utils/format";
-import { IconSearch } from "./icons";
+import { IconCopy, IconSearch } from "./icons";
 import { Aviso, Paginacao, Status, type Tom } from "./RepricingPecas";
 import { CurvaAbcGrafico } from "./CurvaAbcGrafico";
 // Mesmo tema claro do Repricing (.rp) — as duas telas dividem o visual.
@@ -239,7 +239,7 @@ export function CurvaAbc() {
         if (parado !== null && parado < semVenderHa) return false;
       }
       if (termo) {
-        const alvo = `${i.titulo} ${i.sku ?? ""} ${i.itemIds.join(" ")} ${i.lojas.join(" ")}`.toLowerCase();
+        const alvo = `${i.titulo} ${i.sku ?? ""} ${i.itemIds.join(" ")} ${i.familias.join(" ")} ${i.lojas.join(" ")}`.toLowerCase();
         if (!alvo.includes(termo)) return false;
       }
       return true;
@@ -296,15 +296,25 @@ export function CurvaAbc() {
   const temFiltro =
     filtroClasse !== "todas" || filtroMargem !== "todas" || filtroTendencia !== "todas" || filtroAds !== "todos" || semVenderHa > 0 || lista !== null || busca.trim() !== "";
   const idsFiltrados = useMemo(() => Array.from(new Set(filtrados.flatMap((i) => i.itemIds))), [filtrados]);
+  const familiasFiltradas = useMemo(() => Array.from(new Set(filtrados.flatMap((i) => i.familias))), [filtrados]);
 
-  async function copiarMlbs() {
+  async function copiar(texto: string, confirmacao: string) {
     try {
-      await navigator.clipboard.writeText(idsFiltrados.join("\n"));
-      setAviso(`${idsFiltrados.length} código(s) MLB copiado(s). É só colar na criação da campanha.`);
+      await navigator.clipboard.writeText(texto);
+      setAviso(confirmacao);
     } catch {
-      setAviso("O navegador não deixou copiar. Use “Baixar planilha” e copie da coluna MLBs.");
+      setAviso("O navegador não deixou copiar. Use “Baixar planilha”, que traz as colunas MLBs e Famílias.");
     }
   }
+
+  const copiarMlbs = () => copiar(idsFiltrados.join("\n"), `${idsFiltrados.length} código(s) MLB copiado(s). É só colar na criação da campanha.`);
+  const copiarFamilias = () =>
+    copiar(familiasFiltradas.join("\n"), `${familiasFiltradas.length} código(s) de família copiado(s), um por linha.`);
+  const copiarFamiliaDoItem = (item: ItemCurva) =>
+    copiar(
+      item.familias.join("\n"),
+      item.familias.length === 1 ? `Código da família copiado: ${item.familias[0]}` : `${item.familias.length} códigos de família copiados, um por linha.`
+    );
 
   function baixarPlanilha() {
     const numero = (v: number | null, casas = 2) => (v === null ? "" : v.toFixed(casas).replace(".", ","));
@@ -314,6 +324,7 @@ export function CurvaAbc() {
       "Título",
       "SKU",
       "MLBs",
+      "Famílias",
       "Lojas",
       "Faturamento",
       "Participação %",
@@ -336,6 +347,7 @@ export function CurvaAbc() {
         i.titulo,
         i.sku ?? "",
         i.itemIds.join(" "),
+        i.familias.join(" "),
         i.lojas.join(" / "),
         numero(i.faturamento),
         numero(i.participacao),
@@ -654,6 +666,9 @@ export function CurvaAbc() {
                 <button type="button" className="rp-botao rp-botao-primario" disabled={idsFiltrados.length === 0} onClick={copiarMlbs}>
                   Copiar MLBs ({inteiro(idsFiltrados.length)})
                 </button>
+                <button type="button" className="rp-botao" disabled={familiasFiltradas.length === 0} onClick={copiarFamilias}>
+                  Copiar famílias ({inteiro(familiasFiltradas.length)})
+                </button>
                 <button type="button" className="rp-botao" disabled={ordenados.length === 0} onClick={baixarPlanilha}>
                   Baixar planilha
                 </button>
@@ -682,7 +697,15 @@ export function CurvaAbc() {
                   </thead>
                   <tbody>
                     {visiveis.map((i) => (
-                      <LinhaDaTabela key={i.chave} item={i} agrupamento={agrupamento} comparavel={comparavel} temAds={temAds} margemSaudavel={margemSaudavel} />
+                      <LinhaDaTabela
+                        key={i.chave}
+                        item={i}
+                        agrupamento={agrupamento}
+                        comparavel={comparavel}
+                        temAds={temAds}
+                        margemSaudavel={margemSaudavel}
+                        onCopiarFamilia={copiarFamiliaDoItem}
+                      />
                     ))}
                   </tbody>
                 </table>
@@ -733,12 +756,14 @@ function LinhaDaTabela({
   comparavel,
   temAds,
   margemSaudavel,
+  onCopiarFamilia,
 }: {
   item: ItemCurva;
   agrupamento: Agrupamento;
   comparavel: boolean;
   temAds: boolean;
   margemSaudavel: number;
+  onCopiarFamilia: (item: ItemCurva) => void;
 }) {
   const link = agrupamento === "mlb" ? linkDoAnuncio(item.itemIds[0]) : null;
   const tendencia = ROTULO_TENDENCIA[item.tendencia];
@@ -769,6 +794,21 @@ function LinhaDaTabela({
               <span>{item.titulo}</span>
             )}
             <small title={agrupamento === "sku" ? `${item.itemIds.join(", ")} — ${item.lojas.join(", ")}` : undefined}>{identificacao}</small>
+            {item.familias.length > 0 && (
+              <div className="abc-familia" title={item.familias.length > 1 ? item.familias.join(", ") : undefined}>
+                <span>Família</span>
+                <code>{item.familias[0]}</code>
+                {item.familias.length > 1 && <span>+{item.familias.length - 1}</span>}
+                <button
+                  type="button"
+                  onClick={() => onCopiarFamilia(item)}
+                  aria-label={item.familias.length === 1 ? `Copiar o código da família ${item.familias[0]}` : `Copiar os ${item.familias.length} códigos de família`}
+                  title="Copiar o código da família"
+                >
+                  <IconCopy size={13} />
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </td>

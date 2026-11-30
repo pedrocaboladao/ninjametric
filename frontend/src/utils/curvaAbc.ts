@@ -56,6 +56,7 @@ export function juntarAds(linhas: LinhaCurvaAbc[], ads: AdsDoAnuncio[]): LinhaCo
       sku: null,
       titulo: a.titulo,
       thumbnail: null,
+      familiaId: a.familiaId,
       unidades: 0,
       vendas: 0,
       faturamento: 0,
@@ -79,6 +80,9 @@ export interface ItemCurva {
   sku: string | null;
   quantidadeSkus: number;
   itemIds: string[];
+  // Códigos de família dos anúncios do grupo (um só na visão por MLB; por SKU
+  // pode haver um por loja).
+  familias: string[];
   lojas: string[];
   unidades: number;
   vendas: number;
@@ -108,7 +112,7 @@ export interface ItemCurva {
 }
 
 export function agrupar(linhas: LinhaComAds[], agrupamento: Agrupamento): ItemCurva[] {
-  const grupos = new Map<string, { item: ItemCurva; maiorFaturamento: number; skus: Set<string>; itens: Set<string>; lojas: Set<string> }>();
+  const grupos = new Map<string, { item: ItemCurva; maiorFaturamento: number; skus: Set<string>; itens: Set<string>; familias: Set<string>; lojas: Set<string> }>();
   for (const l of linhas) {
     // Por SKU, venda sem SKU não se mistura com outras: fica sozinha no anúncio dela.
     const chave = agrupamento === "sku" && l.sku ? `sku:${l.sku}` : `mlb:${l.lojaId}:${l.itemId}`;
@@ -118,6 +122,7 @@ export function agrupar(linhas: LinhaComAds[], agrupamento: Agrupamento): ItemCu
         maiorFaturamento: -1,
         skus: new Set(),
         itens: new Set(),
+        familias: new Set(),
         lojas: new Set(),
         item: {
           chave,
@@ -126,6 +131,7 @@ export function agrupar(linhas: LinhaComAds[], agrupamento: Agrupamento): ItemCu
           sku: null,
           quantidadeSkus: 0,
           itemIds: [],
+          familias: [],
           lojas: [],
           unidades: 0,
           vendas: 0,
@@ -167,6 +173,7 @@ export function agrupar(linhas: LinhaComAds[], agrupamento: Agrupamento): ItemCu
     if (l.ultimaVenda !== null && (i.ultimaVenda === null || l.ultimaVenda > i.ultimaVenda)) i.ultimaVenda = l.ultimaVenda;
     if (l.sku) g.skus.add(l.sku);
     g.itens.add(l.itemId);
+    if (l.familiaId) g.familias.add(l.familiaId);
     g.lojas.add(l.lojaNome);
     // Título e foto do grupo: os do anúncio que mais faturou dentro dele.
     const peso = l.faturamento + l.faturamentoAnterior;
@@ -181,6 +188,7 @@ export function agrupar(linhas: LinhaComAds[], agrupamento: Agrupamento): ItemCu
     sku: g.skus.size === 1 ? Array.from(g.skus)[0] : null,
     quantidadeSkus: g.skus.size,
     itemIds: Array.from(g.itens),
+    familias: Array.from(g.familias),
     lojas: Array.from(g.lojas).sort(),
   }));
 }

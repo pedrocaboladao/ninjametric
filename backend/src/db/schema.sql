@@ -2365,6 +2365,13 @@ CREATE TABLE IF NOT EXISTS curva_abc_itens (
   atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (loja_id, item_id)
 );
+-- Código da família do anúncio no Mercado Livre (family_id): no modelo em que
+-- cada cor é um MLB separado, é o que liga todas as cores do mesmo produto.
+-- TEXT de propósito — o número tem 16 dígitos, no limite em que o JavaScript
+-- começa a arredondar inteiro. familia_verificada separa "ainda não consultei"
+-- de "consultei e o anúncio não tem família".
+ALTER TABLE curva_abc_itens ADD COLUMN IF NOT EXISTS familia_id TEXT;
+ALTER TABLE curva_abc_itens ADD COLUMN IF NOT EXISTS familia_verificada BOOLEAN NOT NULL DEFAULT false;
 
 -- Dias já lidos de cada loja, inclusive os sem nenhuma venda — sem isso não dá
 -- pra distinguir "dia sem venda" de "dia que ainda não foi buscado".
