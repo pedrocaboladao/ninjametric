@@ -1,7 +1,7 @@
 import { pool } from "../db/pool";
 import { listLojas } from "./tokenStore";
 import { listarVendasFinanceiras, normalizarSku } from "./financeiroService";
-import { getAdvertiserId, getAnunciosAds, getFamiliasDosItens, comRetentativa } from "./mercadoLivreApi";
+import { getAdvertiserId, getAnunciosAds, getCampanhasAds, getEstadoDosItens, comRetentativa } from "./mercadoLivreApi";
 import { dataISOBR } from "./dateUtils";
 
 // Curva ABC das vendas do Mercado Livre. O número de cada venda (faturamento e
@@ -210,36 +210,44 @@ async function preencherHistorico(): Promise<void> {
   }
 }
 
-// Busca o código da família dos anúncios que ainda não foram consultados.
-// Anúncio que o Mercado Livre não devolveu continua pendente e é tentado de
-// novo na próxima rodada.
-async function completarFamilias(lojaId: number): Promise<void> {
+// Retrato de cada anúncio: código da família, se está com preço promocional
+// agora e o status dele. A família não muda, mas promoção entra e sai — por
+// isso a rodada refaz todos (soNovos = false). soNovos = true só completa
+// quem ainda não tem retrato nenhum. Anúncio que o Mercado Livre não devolveu
+// fica como estava e é tentado de novo na próxima rodada.
+async function atualizarEstadoDosAnuncios(lojaId: number, soNovos: boolean): Promise<void> {
   const { rows } = await pool.query<{ item_id: string }>(
-    "SELECT item_id FROM curva_abc_itens WHERE loja_id = $1 AND familia_verificada = false",
+    `SELECT item_id FROM curva_abc_itens
+     WHERE loja_id = $1 AND atualizado_em > now() - interval '${DIAS_HISTORICO + 20} days'
+       ${soNovos ? "AND estado_em IS NULL" : ""}`,
     [lojaId]
   );
   if (rows.length === 0) return;
-  const familias = await getFamiliasDosItens(
+  const estados = await getEstadoDosItens(
     lojaId,
     rows.map((r) => r.item_id)
   );
-  if (familias.size === 0) return;
-  const ids = Array.from(familias.keys());
+  if (estados.size === 0) return;
+  const ids = Array.from(estados.keys());
+  const de = (campo: (e: NonNullable<ReturnType<typeof estados.get>>) => unknown) => ids.map((id) => campo(estados.get(id)!));
   await pool.query(
     `UPDATE curva_abc_itens i
-     SET familia_id = t.familia_id, familia_verificada = true
-     FROM unnest($2::text[], $3::text[]) AS t(item_id, familia_id)
+     SET familia_id = t.familia_id, familia_verificada = true, preco = t.preco, preco_cheio = t.preco_cheio,
+         em_promocao = (t.preco_cheio IS NOT NULL AND t.preco IS NOT NULL AND t.preco_cheio > t.preco),
+         status_anuncio = t.status, estado_em = now()
+     FROM unnest($2::text[], $3::text[], $4::numeric[], $5::numeric[], $6::text[])
+       AS t(item_id, familia_id, preco, preco_cheio, status)
      WHERE i.loja_id = $1 AND i.item_id = t.item_id`,
-    [lojaId, ids, ids.map((id) => familias.get(id) ?? null)]
+    [lojaId, ids, de((e) => e.familiaId), de((e) => e.preco), de((e) => e.precoCheio), de((e) => e.status)]
   );
 }
 
-async function completarFamiliasDeTodasAsLojas(): Promise<void> {
+async function atualizarEstadoDeTodasAsLojas(soNovos: boolean): Promise<void> {
   for (const loja of await lojasDoMercadoLivre()) {
     try {
-      await completarFamilias(loja.id);
+      await atualizarEstadoDosAnuncios(loja.id, soNovos);
     } catch (err) {
-      console.error(`Curva ABC: falha ao buscar as famílias dos anúncios de ${loja.nome}:`, err);
+      console.error(`Curva ABC: falha ao atualizar o estado dos anúncios de ${loja.nome}:`, err);
     }
   }
 }
@@ -253,14 +261,17 @@ export async function executarRodadaCurvaAbc(): Promise<void> {
   if (rodando) return;
   rodando = true;
   try {
+    // O estado dos anúncios vem primeiro: é rápido, e "está em promoção agora"
+    // não pode ficar esperando a revisão das vendas.
+    await atualizarEstadoDeTodasAsLojas(false);
     const longa = Date.now() - ultimaRevisaoLonga > 24 * 60 * 60 * 1000;
     await revisarDiasRecentes(longa ? DIAS_REVISAO_LONGA : DIAS_REVISAO_CURTA);
     if (longa) ultimaRevisaoLonga = Date.now();
-    // Antes e depois do histórico: ele pode levar horas, e os anúncios dos
-    // dias recentes não precisam esperar por isso pra ganhar a família.
-    await completarFamiliasDeTodasAsLojas();
+    // Depois de cada etapa, só os anúncios que acabaram de aparecer: o
+    // histórico pode levar horas, e eles não precisam esperar a próxima rodada.
+    await atualizarEstadoDeTodasAsLojas(true);
     await preencherHistorico();
-    await completarFamiliasDeTodasAsLojas();
+    await atualizarEstadoDeTodasAsLojas(true);
   } catch (err) {
     console.error("Curva ABC: falha na rodada:", err);
   } finally {
@@ -286,6 +297,12 @@ export interface LinhaCurvaAbc {
   // Código da família do anúncio no Mercado Livre (liga as cores do mesmo
   // produto). null = sem família ou ainda não consultado.
   familiaId: string | null;
+  // Retrato do anúncio na última rodada (a cada 3h). emPromocao = está com
+  // preço promocional agora (preço cheio riscado); null = ainda não consultado.
+  emPromocao: boolean | null;
+  precoAtual: number | null;
+  precoCheio: number | null;
+  statusAnuncio: string | null;
   unidades: number;
   vendas: number;
   faturamento: number;
@@ -336,6 +353,10 @@ export async function obterCurvaAbc(
       titulo: string | null;
       thumbnail: string | null;
       familia_id: string | null;
+      em_promocao: boolean | null;
+      preco: string | null;
+      preco_cheio: string | null;
+      status_anuncio: string | null;
       unidades: string;
       vendas: string;
       faturamento: string;
@@ -346,6 +367,7 @@ export async function obterCurvaAbc(
       ultima_venda: string;
     }>(
       `SELECT v.loja_id, v.item_id, v.sku, i.titulo, i.thumbnail, i.familia_id,
+              i.em_promocao, i.preco, i.preco_cheio, i.status_anuncio,
               COALESCE(SUM(v.unidades) FILTER (WHERE v.dia >= $3), 0) AS unidades,
               COALESCE(SUM(v.vendas) FILTER (WHERE v.dia >= $3), 0) AS vendas,
               COALESCE(SUM(v.faturamento) FILTER (WHERE v.dia >= $3), 0) AS faturamento,
@@ -357,7 +379,8 @@ export async function obterCurvaAbc(
        FROM curva_abc_vendas_dia v
        LEFT JOIN curva_abc_itens i ON i.loja_id = v.loja_id AND i.item_id = v.item_id
        WHERE v.loja_id = ANY($1::int[]) AND v.dia BETWEEN $2 AND $4
-       GROUP BY v.loja_id, v.item_id, v.sku, i.titulo, i.thumbnail, i.familia_id`,
+       GROUP BY v.loja_id, v.item_id, v.sku, i.titulo, i.thumbnail, i.familia_id,
+                i.em_promocao, i.preco, i.preco_cheio, i.status_anuncio`,
       [ids, anteriorDe, de, ate]
     ),
     pool.query<{ loja_id: number; atual: string; anterior: string }>(
@@ -385,6 +408,10 @@ export async function obterCurvaAbc(
       titulo: r.titulo ?? r.item_id,
       thumbnail: r.thumbnail,
       familiaId: r.familia_id,
+      emPromocao: r.em_promocao,
+      precoAtual: r.preco === null ? null : Number(r.preco),
+      precoCheio: r.preco_cheio === null ? null : Number(r.preco_cheio),
+      statusAnuncio: r.status_anuncio,
       unidades: Number(r.unidades),
       vendas: Number(r.vendas),
       faturamento: Number(r.faturamento),
@@ -404,7 +431,7 @@ export async function obterCurvaAbc(
   };
 }
 
-// --- Gasto de Ads por anúncio ---
+// --- Ads por anúncio: gasto do período e se está anunciando agora ---
 // Diferente das vendas, o Ads é consultado ao vivo (com cache): o Mercado
 // Livre devolve os números já somados pro intervalo pedido, e guardar dia a
 // dia e somar depois dá diferença contra o número oficial (ver o comentário de
@@ -423,10 +450,17 @@ export interface AdsDoAnuncio {
   receitaAds: number;
   cliques: number;
   impressoes: number;
+  // Anunciando agora: o anúncio está ativo dentro de uma campanha ativa. Os
+  // outros estados do ML (idle = fora de campanha, hold = parado, paused) e
+  // anúncio ativo em campanha pausada contam como "não está anunciando".
+  ativo: boolean;
+  // Campanhas ativas em que ele está anunciando (normalmente uma).
+  campanhas: string[];
 }
 
 export interface ResultadoAdsCurvaAbc {
-  anuncios: Array<AdsDoAnuncio & { familiaId: string | null }>;
+  // familiaId e emPromocao vêm do retrato gravado do anúncio (curva_abc_itens).
+  anuncios: Array<AdsDoAnuncio & { familiaId: string | null; emPromocao: boolean | null }>;
   // Lojas em que a consulta de Ads falhou — o gasto delas ficou de fora.
   lojasComFalha: string[];
 }
@@ -440,8 +474,15 @@ async function adsDaLoja(loja: { id: number; nome: string }, de: string, ate: st
   if (emCache && emCache.expiraEm > Date.now()) return emCache.anuncios;
 
   const advertiserId = await getAdvertiserId(loja.id);
-  // Loja que nunca abriu o Product Ads: não é falha, só não tem gasto.
-  const linhas = advertiserId === null ? [] : await comRetentativa(() => getAnunciosAds(loja.id, advertiserId, de, ate));
+  // Loja que nunca abriu o Product Ads: não é falha, só não tem Ads.
+  const [linhas, campanhas] =
+    advertiserId === null
+      ? [[], []]
+      : await Promise.all([
+          comRetentativa(() => getAnunciosAds(loja.id, advertiserId, de, ate)),
+          comRetentativa(() => getCampanhasAds(loja.id, advertiserId, de, ate)),
+        ]);
+  const campanhaPorId = new Map(campanhas.map((c) => [c.id, c]));
 
   // O mesmo anúncio pode vir em mais de uma linha (campanhas diferentes).
   const porItem = new Map<string, AdsDoAnuncio>();
@@ -455,28 +496,39 @@ async function adsDaLoja(loja: { id: number; nome: string }, de: string, ate: st
       receitaAds: 0,
       cliques: 0,
       impressoes: 0,
+      ativo: false,
+      campanhas: [],
     };
     atual.gasto += a.metrics?.cost ?? 0;
     atual.receitaAds += a.metrics?.total_amount ?? 0;
     atual.cliques += a.metrics?.clicks ?? 0;
     atual.impressoes += a.metrics?.prints ?? 0;
+    const campanha = campanhaPorId.get(a.campaign_id);
+    if (a.status === "active" && campanha?.status === "active") {
+      atual.ativo = true;
+      if (!atual.campanhas.includes(campanha.name)) atual.campanhas.push(campanha.name);
+    }
     porItem.set(a.item_id, atual);
   }
-  // Anúncio que está numa campanha mas não gastou nada não interessa aqui.
-  const anuncios = Array.from(porItem.values()).filter((a) => a.gasto > 0);
+  // A consulta devolve TODOS os anúncios da conta, a maioria fora de campanha
+  // e sem gasto: só interessa quem gastou no período ou está anunciando agora.
+  const anuncios = Array.from(porItem.values()).filter((a) => a.gasto > 0 || a.ativo);
 
-  // Anúncio que só gasta Ads (nunca vendeu no histórico) ainda não está na
-  // tabela de itens: entra aqui pra também ganhar o código da família. A busca
-  // da família roda solta — quem pediu o Ads não espera por ela, o código
-  // aparece na próxima vez que a tela carregar.
-  if (anuncios.length > 0) {
+  // Anúncio que gastou Ads mas nunca vendeu no histórico ainda não está na
+  // tabela de itens: entra aqui pra também ganhar família e sinal de promoção.
+  // A busca desse retrato roda solta — quem pediu o Ads não espera por ela, o
+  // dado aparece na próxima vez que a tela carregar.
+  const comGasto = anuncios.filter((a) => a.gasto > 0);
+  if (comGasto.length > 0) {
     await pool.query(
       `INSERT INTO curva_abc_itens (loja_id, item_id, titulo)
        SELECT $1, t.item_id, t.titulo FROM unnest($2::text[], $3::text[]) AS t(item_id, titulo)
-       ON CONFLICT (loja_id, item_id) DO NOTHING`,
-      [loja.id, anuncios.map((a) => a.itemId), anuncios.map((a) => a.titulo)]
+       ON CONFLICT (loja_id, item_id) DO UPDATE SET atualizado_em = now()`,
+      [loja.id, comGasto.map((a) => a.itemId), comGasto.map((a) => a.titulo)]
     );
-    completarFamilias(loja.id).catch((err) => console.error(`Curva ABC: falha ao buscar as famílias dos anúncios de ${loja.nome}:`, err));
+    atualizarEstadoDosAnuncios(loja.id, true).catch((err) =>
+      console.error(`Curva ABC: falha ao atualizar o estado dos anúncios de ${loja.nome}:`, err)
+    );
   }
 
   // O cache não apaga sozinho: aproveita a gravação pra tirar o que venceu.
@@ -514,15 +566,18 @@ export async function obterAdsCurvaAbc(
       }
     })
   );
-  // A família é lida do banco a cada resposta (não fica no cache do Ads): ela
-  // pode ter chegado depois que o gasto foi guardado.
-  const { rows } = await pool.query<{ loja_id: number; item_id: string; familia_id: string }>(
-    "SELECT loja_id, item_id, familia_id FROM curva_abc_itens WHERE loja_id = ANY($1::int[]) AND familia_id IS NOT NULL",
+  // O retrato do anúncio é lido do banco a cada resposta (não fica no cache do
+  // Ads): ele pode ter chegado depois que o gasto foi guardado.
+  const { rows } = await pool.query<{ loja_id: number; item_id: string; familia_id: string | null; em_promocao: boolean | null }>(
+    "SELECT loja_id, item_id, familia_id, em_promocao FROM curva_abc_itens WHERE loja_id = ANY($1::int[]) AND estado_em IS NOT NULL",
     [lojas.map((l) => l.id)]
   );
-  const familiaPorItem = new Map(rows.map((r) => [`${r.loja_id}:${r.item_id}`, r.familia_id]));
+  const retratoPorItem = new Map(rows.map((r) => [`${r.loja_id}:${r.item_id}`, r]));
   return {
-    anuncios: anuncios.map((a) => ({ ...a, familiaId: familiaPorItem.get(`${a.lojaId}:${a.itemId}`) ?? null })),
+    anuncios: anuncios.map((a) => {
+      const retrato = retratoPorItem.get(`${a.lojaId}:${a.itemId}`);
+      return { ...a, familiaId: retrato?.familia_id ?? null, emPromocao: retrato?.em_promocao ?? null };
+    }),
     lojasComFalha,
   };
 }

@@ -2372,6 +2372,14 @@ CREATE TABLE IF NOT EXISTS curva_abc_itens (
 -- de "consultei e o anúncio não tem família".
 ALTER TABLE curva_abc_itens ADD COLUMN IF NOT EXISTS familia_id TEXT;
 ALTER TABLE curva_abc_itens ADD COLUMN IF NOT EXISTS familia_verificada BOOLEAN NOT NULL DEFAULT false;
+-- Retrato do anúncio, refeito a cada rodada (3h): preço de agora, preço cheio
+-- quando está com preço promocional, e status. em_promocao NULL = ainda não
+-- consultado (diferente de false, "consultei e não está em promoção").
+ALTER TABLE curva_abc_itens ADD COLUMN IF NOT EXISTS em_promocao BOOLEAN;
+ALTER TABLE curva_abc_itens ADD COLUMN IF NOT EXISTS preco NUMERIC(12, 2);
+ALTER TABLE curva_abc_itens ADD COLUMN IF NOT EXISTS preco_cheio NUMERIC(12, 2);
+ALTER TABLE curva_abc_itens ADD COLUMN IF NOT EXISTS status_anuncio TEXT;
+ALTER TABLE curva_abc_itens ADD COLUMN IF NOT EXISTS estado_em TIMESTAMPTZ;
 
 -- Dias já lidos de cada loja, inclusive os sem nenhuma venda — sem isso não dá
 -- pra distinguir "dia sem venda" de "dia que ainda não foi buscado".

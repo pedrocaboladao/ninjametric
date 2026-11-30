@@ -35,7 +35,8 @@ const CORTES: Array<{ a: number; b: number; rotulo: string }> = [
 type FiltroClasse = "todas" | "A" | "B" | "C" | "fora";
 type FiltroMargem = "todas" | "saudavel" | "apertada" | "negativa" | "sem_custo";
 type FiltroTendencia = "todas" | "subindo" | "estavel" | "caindo" | "novo" | "parou";
-type FiltroAds = "todos" | "com" | "sem";
+type FiltroAds = "todos" | "ativo" | "inativo" | "com" | "sem";
+type FiltroPromocao = "todos" | "em" | "sem";
 type ColunaOrdenacao = "posicao" | "faturamento" | "unidades" | "margem" | "gastoAds" | "variacao" | "ultimaVenda";
 
 const NOME_CRITERIO: Record<Criterio, string> = {
@@ -135,6 +136,7 @@ export function CurvaAbc() {
   const [filtroMargem, setFiltroMargem] = useState<FiltroMargem>("todas");
   const [filtroTendencia, setFiltroTendencia] = useState<FiltroTendencia>("todas");
   const [filtroAds, setFiltroAds] = useState<FiltroAds>("todos");
+  const [filtroPromocao, setFiltroPromocao] = useState<FiltroPromocao>("todos");
   const [semVenderHa, setSemVenderHa] = useState(0);
   const [lista, setLista] = useState<ChaveLista | null>(null);
   const [busca, setBusca] = useState("");
@@ -234,6 +236,12 @@ export function CurvaAbc() {
       if (filtroTendencia !== "todas" && i.tendencia !== filtroTendencia) return false;
       if (filtroAds === "com" && i.gastoAds <= 0) return false;
       if (filtroAds === "sem" && i.gastoAds > 0) return false;
+      if (filtroAds === "ativo" && i.anunciosComAdsAtivo === 0) return false;
+      if (filtroAds === "inativo" && i.anunciosComAdsAtivo > 0) return false;
+      if (filtroPromocao === "em" && i.anunciosEmPromocao === 0) return false;
+      // "Sem promoção" só vale pra quem já foi consultado — o que ainda não
+      // foi fica fora dos dois lados.
+      if (filtroPromocao === "sem" && !(i.promocaoConhecida && i.anunciosEmPromocao === 0)) return false;
       if (semVenderHa > 0) {
         const parado = diasDesde(i.ultimaVenda);
         if (parado !== null && parado < semVenderHa) return false;
@@ -244,7 +252,7 @@ export function CurvaAbc() {
       }
       return true;
     });
-  }, [classificados, filtroClasse, filtroMargem, filtroTendencia, filtroAds, semVenderHa, lista, busca, margemSaudavel]);
+  }, [classificados, filtroClasse, filtroMargem, filtroTendencia, filtroAds, filtroPromocao, semVenderHa, lista, busca, margemSaudavel]);
 
   const ordenados = useMemo(() => {
     const { coluna, desc } = ordenacao;
@@ -287,6 +295,7 @@ export function CurvaAbc() {
     setFiltroMargem("todas");
     setFiltroTendencia("todas");
     setFiltroAds("todos");
+    setFiltroPromocao("todos");
     setSemVenderHa(0);
     setLista(null);
     setBusca("");
@@ -294,7 +303,7 @@ export function CurvaAbc() {
   }
 
   const temFiltro =
-    filtroClasse !== "todas" || filtroMargem !== "todas" || filtroTendencia !== "todas" || filtroAds !== "todos" || semVenderHa > 0 || lista !== null || busca.trim() !== "";
+    filtroClasse !== "todas" || filtroMargem !== "todas" || filtroTendencia !== "todas" || filtroAds !== "todos" || filtroPromocao !== "todos" || semVenderHa > 0 || lista !== null || busca.trim() !== "";
   const idsFiltrados = useMemo(() => Array.from(new Set(filtrados.flatMap((i) => i.itemIds))), [filtrados]);
   const familiasFiltradas = useMemo(() => Array.from(new Set(filtrados.flatMap((i) => i.familias))), [filtrados]);
 
@@ -310,6 +319,11 @@ export function CurvaAbc() {
   const copiarMlbs = () => copiar(idsFiltrados.join("\n"), `${idsFiltrados.length} código(s) MLB copiado(s). É só colar na criação da campanha.`);
   const copiarFamilias = () =>
     copiar(familiasFiltradas.join("\n"), `${familiasFiltradas.length} código(s) de família copiado(s), um por linha.`);
+  const copiarMlbDoItem = (item: ItemCurva) =>
+    copiar(
+      item.itemIds.join("\n"),
+      item.itemIds.length === 1 ? `MLB copiado: ${item.itemIds[0]}` : `${item.itemIds.length} códigos MLB copiados, um por linha.`
+    );
   const copiarFamiliaDoItem = (item: ItemCurva) =>
     copiar(
       item.familias.join("\n"),
@@ -339,6 +353,9 @@ export function CurvaAbc() {
       "Variação %",
       "Tendência",
       "Última venda",
+      "Em promoção agora",
+      "Ads ativo agora",
+      "Campanhas ativas",
     ];
     const linhas = ordenados.map((i) =>
       [
@@ -362,6 +379,9 @@ export function CurvaAbc() {
         numero(i.variacao, 1),
         comparavel ? ROTULO_TENDENCIA[i.tendencia].rotulo : "",
         i.ultimaVenda ?? "",
+        !i.promocaoConhecida ? "" : i.itemIds.length === 1 ? (i.anunciosEmPromocao > 0 ? "Sim" : "Não") : `${i.anunciosEmPromocao} de ${i.itemIds.length}`,
+        !temAds ? "" : i.itemIds.length === 1 ? (i.anunciosComAdsAtivo > 0 ? "Sim" : "Não") : `${i.anunciosComAdsAtivo} de ${i.itemIds.length}`,
+        temAds ? i.campanhas.join(" / ") : "",
       ]
         .map((celula) => `"${String(celula).replace(/"/g, '""')}"`)
         .join(";")
@@ -632,8 +652,18 @@ export function CurvaAbc() {
                   Ads
                   <select value={filtroAds} disabled={!temAds} onChange={(e) => mudar(setFiltroAds)(e.target.value as FiltroAds)}>
                     <option value="todos">Todos</option>
-                    <option value="com">Com gasto de Ads</option>
-                    <option value="sem">Sem gasto de Ads</option>
+                    <option value="ativo">Anunciando agora</option>
+                    <option value="inativo">Sem Ads ativo agora</option>
+                    <option value="com">Com gasto no período</option>
+                    <option value="sem">Sem gasto no período</option>
+                  </select>
+                </label>
+                <label>
+                  Promoção
+                  <select value={filtroPromocao} onChange={(e) => mudar(setFiltroPromocao)(e.target.value as FiltroPromocao)}>
+                    <option value="todos">Todas</option>
+                    <option value="em">Em promoção agora</option>
+                    <option value="sem">Sem promoção agora</option>
                   </select>
                 </label>
                 <label>
@@ -686,11 +716,13 @@ export function CurvaAbc() {
                     <tr>
                       <CabecalhoOrdenavel coluna="posicao" rotulo="Classe" ordenacao={ordenacao} onOrdenar={ordenarPor} />
                       <th>{agrupamento === "sku" ? "Produto" : "Anúncio"}</th>
+                      <th title="Código da família do anúncio no Mercado Livre: o que liga as cores quando cada cor é um MLB separado">Família</th>
                       <th className="rp-num">Peso em {NOME_CRITERIO[criterio]}</th>
                       <CabecalhoOrdenavel coluna="faturamento" rotulo="Faturamento" numerica ordenacao={ordenacao} onOrdenar={ordenarPor} />
                       <CabecalhoOrdenavel coluna="unidades" rotulo="Unidades" numerica ordenacao={ordenacao} onOrdenar={ordenarPor} />
                       <CabecalhoOrdenavel coluna="margem" rotulo="Margem" numerica ordenacao={ordenacao} onOrdenar={ordenarPor} />
-                      <CabecalhoOrdenavel coluna="gastoAds" rotulo="Ads" numerica ordenacao={ordenacao} onOrdenar={ordenarPor} />
+                      <CabecalhoOrdenavel coluna="gastoAds" rotulo="Ads no período" numerica ordenacao={ordenacao} onOrdenar={ordenarPor} />
+                      <th title="Situação do anúncio agora, não no período: promoção conferida a cada 3 horas, Ads a cada 30 minutos">Agora</th>
                       <CabecalhoOrdenavel coluna="variacao" rotulo="Contra o período anterior" ordenacao={ordenacao} onOrdenar={ordenarPor} />
                       <CabecalhoOrdenavel coluna="ultimaVenda" rotulo="Última venda" ordenacao={ordenacao} onOrdenar={ordenarPor} />
                     </tr>
@@ -703,7 +735,9 @@ export function CurvaAbc() {
                         agrupamento={agrupamento}
                         comparavel={comparavel}
                         temAds={temAds}
+                        adsFalhou={estadoDoAds === "falhou"}
                         margemSaudavel={margemSaudavel}
+                        onCopiarMlb={copiarMlbDoItem}
                         onCopiarFamilia={copiarFamiliaDoItem}
                       />
                     ))}
@@ -755,24 +789,33 @@ function LinhaDaTabela({
   agrupamento,
   comparavel,
   temAds,
+  adsFalhou,
   margemSaudavel,
+  onCopiarMlb,
   onCopiarFamilia,
 }: {
   item: ItemCurva;
   agrupamento: Agrupamento;
   comparavel: boolean;
   temAds: boolean;
+  adsFalhou: boolean;
   margemSaudavel: number;
+  onCopiarMlb: (item: ItemCurva) => void;
   onCopiarFamilia: (item: ItemCurva) => void;
 }) {
   const link = agrupamento === "mlb" ? linkDoAnuncio(item.itemIds[0]) : null;
   const tendencia = ROTULO_TENDENCIA[item.tendencia];
   const semVender = diasDesde(item.ultimaVenda);
+  // O MLB fica numa linha própria, com botão de copiar; aqui vai só o resto.
+  const loja = item.lojas.length === 1 ? item.lojas[0] : `${item.lojas.length} lojas`;
   const identificacao =
     agrupamento === "sku"
-      ? `${item.sku ?? item.itemIds[0]} · ${item.itemIds.length} ${item.itemIds.length === 1 ? "anúncio" : "anúncios"} · ${item.lojas.length === 1 ? item.lojas[0] : `${item.lojas.length} lojas`}`
-      : `${item.itemIds[0]}${item.sku ? ` · ${item.sku}` : item.quantidadeSkus > 1 ? ` · ${item.quantidadeSkus} SKUs` : ""} · ${item.lojas[0]}`;
+      ? `${item.sku ? `SKU ${item.sku} · ` : ""}${item.itemIds.length} ${item.itemIds.length === 1 ? "anúncio" : "anúncios"} · ${loja}`
+      : `${item.sku ? `SKU ${item.sku} · ` : item.quantidadeSkus > 1 ? `${item.quantidadeSkus} SKUs · ` : ""}${loja}`;
   const acos = item.receitaAds > 0 ? (item.gastoAds / item.receitaAds) * 100 : null;
+  // Num grupo com vários anúncios (visão por SKU), "em 2 de 5" em vez de sim/não.
+  const varios = item.itemIds.length > 1;
+  const deQuantos = (n: number) => `em ${n} de ${item.itemIds.length}`;
 
   return (
     <tr>
@@ -793,24 +836,41 @@ function LinhaDaTabela({
             ) : (
               <span>{item.titulo}</span>
             )}
-            <small title={agrupamento === "sku" ? `${item.itemIds.join(", ")} — ${item.lojas.join(", ")}` : undefined}>{identificacao}</small>
-            {item.familias.length > 0 && (
-              <div className="abc-familia" title={item.familias.length > 1 ? item.familias.join(", ") : undefined}>
-                <span>Família</span>
-                <code>{item.familias[0]}</code>
-                {item.familias.length > 1 && <span>+{item.familias.length - 1}</span>}
-                <button
-                  type="button"
-                  onClick={() => onCopiarFamilia(item)}
-                  aria-label={item.familias.length === 1 ? `Copiar o código da família ${item.familias[0]}` : `Copiar os ${item.familias.length} códigos de família`}
-                  title="Copiar o código da família"
-                >
-                  <IconCopy size={13} />
-                </button>
-              </div>
-            )}
+            <div className="abc-codigo" title={item.itemIds.length > 1 ? item.itemIds.join(", ") : undefined}>
+              <code>{item.itemIds[0]}</code>
+              {item.itemIds.length > 1 && <span>+{item.itemIds.length - 1}</span>}
+              <button
+                type="button"
+                onClick={() => onCopiarMlb(item)}
+                aria-label={item.itemIds.length === 1 ? `Copiar o código ${item.itemIds[0]}` : `Copiar os ${item.itemIds.length} códigos MLB`}
+                title={item.itemIds.length === 1 ? "Copiar o MLB" : `Copiar os ${item.itemIds.length} MLBs`}
+              >
+                <IconCopy size={13} />
+              </button>
+            </div>
+            <small title={agrupamento === "sku" ? item.lojas.join(", ") : undefined}>{identificacao}</small>
           </div>
         </div>
+      </td>
+      <td>
+        {item.familias.length > 0 ? (
+          <div className="abc-codigo" title={item.familias.length > 1 ? item.familias.join(", ") : undefined}>
+            <code>{item.familias[0]}</code>
+            {item.familias.length > 1 && <span>+{item.familias.length - 1}</span>}
+            <button
+              type="button"
+              onClick={() => onCopiarFamilia(item)}
+              aria-label={item.familias.length === 1 ? `Copiar o código da família ${item.familias[0]}` : `Copiar os ${item.familias.length} códigos de família`}
+              title={item.familias.length === 1 ? "Copiar o código da família" : `Copiar os ${item.familias.length} códigos de família`}
+            >
+              <IconCopy size={13} />
+            </button>
+          </div>
+        ) : (
+          <span className="rp-mudo" title="O Mercado Livre não informa família pra esse anúncio (formato antigo, com as cores dentro do mesmo MLB)">
+            —
+          </span>
+        )}
       </td>
       <td className="rp-num">
         {item.participacao !== null && item.acumulado !== null ? (
@@ -857,8 +917,47 @@ function LinhaDaTabela({
             )}
           </div>
         ) : (
-          <span className="rp-mudo">sem Ads</span>
+          <span className="rp-mudo">sem gasto</span>
         )}
+      </td>
+      <td>
+        <div className="abc-agora">
+          {!item.promocaoConhecida ? (
+            <span className="rp-mudo" title="Ainda não conferido no Mercado Livre. A conferência roda a cada 3 horas.">
+              Promoção: —
+            </span>
+          ) : item.anunciosEmPromocao > 0 ? (
+            <span
+              title={
+                item.exemploDePromocao
+                  ? `De ${formatCurrency(item.exemploDePromocao.de)} por ${formatCurrency(item.exemploDePromocao.por)}`
+                  : undefined
+              }
+            >
+              <Status tom="bom">{varios ? `Promoção ${deQuantos(item.anunciosEmPromocao)}` : "Em promoção"}</Status>
+            </span>
+          ) : (
+            <Status tom="neutro">Sem promoção</Status>
+          )}
+          {!temAds ? (
+            <span className="rp-mudo">{adsFalhou ? "Ads: —" : "Ads: …"}</span>
+          ) : item.anunciosComAdsAtivo > 0 ? (
+            <span title={item.campanhas.length > 0 ? `Campanha: ${item.campanhas.join(", ")}` : undefined}>
+              <Status tom="bom">{varios ? `Ads ativo ${deQuantos(item.anunciosComAdsAtivo)}` : "Ads ativo"}</Status>
+            </span>
+          ) : (
+            <Status tom="neutro">Sem Ads ativo</Status>
+          )}
+          {temAds && item.campanhas.length > 0 && (
+            <small title={item.campanhas.join(", ")}>
+              {item.campanhas[0]}
+              {item.campanhas.length > 1 && ` +${item.campanhas.length - 1}`}
+            </small>
+          )}
+          {item.anunciosPausados > 0 && (
+            <small className="rp-texto-ruim">{varios ? `${item.anunciosPausados} anúncio(s) pausado(s)` : "anúncio pausado"}</small>
+          )}
+        </div>
       </td>
       <td>
         {item.tendencia === "nenhuma" ? (

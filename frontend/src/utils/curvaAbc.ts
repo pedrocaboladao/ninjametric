@@ -20,13 +20,18 @@ export interface LinhaComAds extends LinhaCurvaAbc {
   gastoAds: number;
   receitaAds: number;
   cliques: number;
+  // Anunciando agora (anúncio ativo em campanha ativa) e em quais campanhas.
+  adsAtivo: boolean;
+  campanhas: string[];
 }
 
 // Encaixa o gasto de Ads de cada anúncio nas linhas de venda dele. Um anúncio
 // com variações tem uma linha por SKU: o gasto é dividido entre elas na
 // proporção do faturamento, pra a visão por SKU não contar o mesmo gasto duas
 // vezes. Anúncio que gastou e não vendeu nada vira uma linha própria — é
-// justamente a verba sem retorno que a tela precisa mostrar.
+// justamente a verba sem retorno que a tela precisa mostrar. Já o que só está
+// em campanha, sem gasto e sem venda, não vira linha: seriam milhares de
+// linhas zeradas.
 export function juntarAds(linhas: LinhaCurvaAbc[], ads: AdsDoAnuncio[]): LinhaComAds[] {
   const adsPorItem = new Map(ads.map((a) => [`${a.lojaId}:${a.itemId}`, a]));
   const faturamentoPorItem = new Map<string, { total: number; linhas: number }>();
@@ -41,14 +46,14 @@ export function juntarAds(linhas: LinhaCurvaAbc[], ads: AdsDoAnuncio[]): LinhaCo
   const resultado: LinhaComAds[] = linhas.map((l) => {
     const chave = `${l.lojaId}:${l.itemId}`;
     const a = adsPorItem.get(chave);
-    if (!a) return { ...l, gastoAds: 0, receitaAds: 0, cliques: 0 };
+    if (!a) return { ...l, gastoAds: 0, receitaAds: 0, cliques: 0, adsAtivo: false, campanhas: [] };
     const base = faturamentoPorItem.get(chave)!;
     const fatia = base.total > 0 ? l.faturamento / base.total : 1 / base.linhas;
-    return { ...l, gastoAds: a.gasto * fatia, receitaAds: a.receitaAds * fatia, cliques: a.cliques * fatia };
+    return { ...l, gastoAds: a.gasto * fatia, receitaAds: a.receitaAds * fatia, cliques: a.cliques * fatia, adsAtivo: a.ativo, campanhas: a.campanhas };
   });
 
   for (const a of ads) {
-    if (faturamentoPorItem.has(`${a.lojaId}:${a.itemId}`)) continue;
+    if (a.gasto <= 0 || faturamentoPorItem.has(`${a.lojaId}:${a.itemId}`)) continue;
     resultado.push({
       lojaId: a.lojaId,
       lojaNome: a.lojaNome,
@@ -57,6 +62,10 @@ export function juntarAds(linhas: LinhaCurvaAbc[], ads: AdsDoAnuncio[]): LinhaCo
       titulo: a.titulo,
       thumbnail: null,
       familiaId: a.familiaId,
+      emPromocao: a.emPromocao,
+      precoAtual: null,
+      precoCheio: null,
+      statusAnuncio: null,
       unidades: 0,
       vendas: 0,
       faturamento: 0,
@@ -68,6 +77,8 @@ export function juntarAds(linhas: LinhaCurvaAbc[], ads: AdsDoAnuncio[]): LinhaCo
       gastoAds: a.gasto,
       receitaAds: a.receitaAds,
       cliques: a.cliques,
+      adsAtivo: a.ativo,
+      campanhas: a.campanhas,
     });
   }
   return resultado;
@@ -95,6 +106,16 @@ export interface ItemCurva {
   gastoAds: number;
   receitaAds: number;
   cliques: number;
+  // "Agora": quantos anúncios do grupo estão com preço promocional, quantos
+  // estão anunciando no Ads e quantos estão pausados. promocaoConhecida = false
+  // enquanto o servidor ainda não consultou nenhum deles.
+  anunciosEmPromocao: number;
+  promocaoConhecida: boolean;
+  // Um exemplo de preço promocional do grupo, pra mostrar "de X por Y".
+  exemploDePromocao: { de: number; por: number } | null;
+  anunciosComAdsAtivo: number;
+  campanhas: string[];
+  anunciosPausados: number;
   // Preenchidos por classificar():
   valor: number | null;
   classe: Classe;
@@ -112,7 +133,19 @@ export interface ItemCurva {
 }
 
 export function agrupar(linhas: LinhaComAds[], agrupamento: Agrupamento): ItemCurva[] {
-  const grupos = new Map<string, { item: ItemCurva; maiorFaturamento: number; skus: Set<string>; itens: Set<string>; familias: Set<string>; lojas: Set<string> }>();
+  interface Grupo {
+    item: ItemCurva;
+    maiorFaturamento: number;
+    skus: Set<string>;
+    itens: Set<string>;
+    familias: Set<string>;
+    lojas: Set<string>;
+    emPromocao: Set<string>;
+    comAdsAtivo: Set<string>;
+    pausados: Set<string>;
+    campanhas: Set<string>;
+  }
+  const grupos = new Map<string, Grupo>();
   for (const l of linhas) {
     // Por SKU, venda sem SKU não se mistura com outras: fica sozinha no anúncio dela.
     const chave = agrupamento === "sku" && l.sku ? `sku:${l.sku}` : `mlb:${l.lojaId}:${l.itemId}`;
@@ -124,6 +157,10 @@ export function agrupar(linhas: LinhaComAds[], agrupamento: Agrupamento): ItemCu
         itens: new Set(),
         familias: new Set(),
         lojas: new Set(),
+        emPromocao: new Set(),
+        comAdsAtivo: new Set(),
+        pausados: new Set(),
+        campanhas: new Set(),
         item: {
           chave,
           titulo: l.titulo,
@@ -144,6 +181,12 @@ export function agrupar(linhas: LinhaComAds[], agrupamento: Agrupamento): ItemCu
           gastoAds: 0,
           receitaAds: 0,
           cliques: 0,
+          anunciosEmPromocao: 0,
+          promocaoConhecida: false,
+          exemploDePromocao: null,
+          anunciosComAdsAtivo: 0,
+          campanhas: [],
+          anunciosPausados: 0,
           valor: null,
           classe: "C",
           posicao: null,
@@ -175,6 +218,19 @@ export function agrupar(linhas: LinhaComAds[], agrupamento: Agrupamento): ItemCu
     g.itens.add(l.itemId);
     if (l.familiaId) g.familias.add(l.familiaId);
     g.lojas.add(l.lojaNome);
+    // Sets por anúncio: um anúncio com várias cores vem em várias linhas e só
+    // pode contar uma vez.
+    const anuncio = `${l.lojaId}:${l.itemId}`;
+    if (l.emPromocao !== null) i.promocaoConhecida = true;
+    if (l.emPromocao) {
+      g.emPromocao.add(anuncio);
+      if (i.exemploDePromocao === null && l.precoAtual !== null && l.precoCheio !== null) {
+        i.exemploDePromocao = { de: l.precoCheio, por: l.precoAtual };
+      }
+    }
+    if (l.adsAtivo) g.comAdsAtivo.add(anuncio);
+    if (l.statusAnuncio !== null && l.statusAnuncio !== "active") g.pausados.add(anuncio);
+    for (const c of l.campanhas) g.campanhas.add(c);
     // Título e foto do grupo: os do anúncio que mais faturou dentro dele.
     const peso = l.faturamento + l.faturamentoAnterior;
     if (peso > g.maiorFaturamento) {
@@ -190,6 +246,10 @@ export function agrupar(linhas: LinhaComAds[], agrupamento: Agrupamento): ItemCu
     itemIds: Array.from(g.itens),
     familias: Array.from(g.familias),
     lojas: Array.from(g.lojas).sort(),
+    anunciosEmPromocao: g.emPromocao.size,
+    anunciosComAdsAtivo: g.comAdsAtivo.size,
+    anunciosPausados: g.pausados.size,
+    campanhas: Array.from(g.campanhas).sort(),
   }));
 }
 
@@ -306,10 +366,10 @@ export const LISTAS: DefinicaoLista[] = [
   {
     chave: "sem_anuncio",
     nome: "Vendem sem anúncio",
-    oQueFazer: "Classe A ou B com margem saudável e nenhum gasto de Ads no período. Vendem sozinhos: são os primeiros candidatos a uma campanha nova.",
+    oQueFazer: "Classe A ou B com margem saudável, sem gasto de Ads no período e sem anúncio ativo agora. Vendem sozinhos: são os primeiros candidatos a uma campanha nova.",
     precisaDeTendencia: false,
     precisaDeAds: true,
-    filtro: (i, s) => naClasse(i, "A", "B") && i.gastoAds === 0 && acimaDe(i.margemPercentual, s),
+    filtro: (i, s) => naClasse(i, "A", "B") && i.gastoAds === 0 && i.anunciosComAdsAtivo === 0 && acimaDe(i.margemPercentual, s),
   },
   {
     chave: "ads_comendo",

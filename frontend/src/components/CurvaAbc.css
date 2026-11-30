@@ -352,7 +352,7 @@
 /* Código da família do anúncio, com botão de copiar */
 /* div, não span: Repricing.css corta em duas linhas todo span direto da
    célula do anúncio, e o botão de copiar ia parar embaixo do código. */
-.abc-familia {
+.abc-codigo {
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -362,7 +362,7 @@
   color: var(--rp-mudo);
 }
 
-.abc-familia code {
+.abc-codigo code {
   font-family: ui-monospace, Consolas, monospace;
   font-size: 11.5px;
   color: var(--rp-secundario);
@@ -372,7 +372,7 @@
   user-select: all;
 }
 
-.abc-familia button {
+.abc-codigo button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -386,8 +386,25 @@
   cursor: pointer;
 }
 
-.abc-familia button:hover {
+.abc-codigo button:hover {
   color: var(--rp-texto);
   background: #f1f0ec;
   border-color: var(--rp-borda);
+}
+
+/* Coluna "Agora": promoção e Ads do anúncio neste momento. */
+.abc-agora {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.abc-agora small {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  color: var(--rp-mudo);
 }

@@ -8,6 +8,12 @@ export interface LinhaCurvaAbc {
   // Código da família do anúncio no Mercado Livre (liga as cores do mesmo
   // produto). Texto, não número: tem 16 dígitos e arredondaria.
   familiaId: string | null;
+  // Retrato do anúncio na última rodada do servidor (a cada 3h). emPromocao =
+  // está com preço promocional agora; null = ainda não consultado.
+  emPromocao: boolean | null;
+  precoAtual: number | null;
+  precoCheio: number | null;
+  statusAnuncio: string | null;
   unidades: number;
   vendas: number;
   faturamento: number;
@@ -42,6 +48,10 @@ export interface AdsDoAnuncio {
   itemId: string;
   titulo: string;
   familiaId: string | null;
+  emPromocao: boolean | null;
+  // Anunciando agora: anúncio ativo dentro de uma campanha ativa.
+  ativo: boolean;
+  campanhas: string[];
   gasto: number;
   // Vendas que o próprio Mercado Livre atribui ao anúncio pago.
   receitaAds: number;

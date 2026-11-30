@@ -1002,35 +1002,64 @@ export async function getAnunciosAds(
   return anuncios;
 }
 
-// Código da família (family_id) de cada anúncio — no modelo User Product cada
-// cor é um MLB separado, e é a família que liga todas as cores do mesmo
-// produto. Devolve o código como TEXTO: o número tem 16 dígitos, no limite em
-// que o JavaScript arredonda inteiro (acima de 9.007.199.254.740.992), então a
-// resposta é lida crua e o número vira string ANTES do JSON.parse. Anúncio sem
-// família volta com null; anúncio que o ML não devolveu fica fora do mapa.
-export async function getFamiliasDosItens(lojaId: number, itemIds: string[]): Promise<Map<string, string | null>> {
-  const familias = new Map<string, string | null>();
+export interface MlEstadoDoItem {
+  // Código da família (family_id): no modelo User Product cada cor é um MLB
+  // separado, e é a família que liga todas as cores do mesmo produto. TEXTO de
+  // propósito — o número tem 16 dígitos, no limite em que o JavaScript
+  // arredonda inteiro (acima de 9.007.199.254.740.992). null = sem família.
+  familiaId: string | null;
+  preco: number | null;
+  // Preço cheio quando o anúncio está com preço promocional; null fora de promoção.
+  precoCheio: number | null;
+  status: string | null; // active | paused | closed | ...
+}
+
+// Retrato leve de cada anúncio (família, preço, preço cheio e status), pedindo
+// só esses campos. A resposta é lida crua e o family_id vira string ANTES do
+// JSON.parse, pra não arredondar. Anúncio que o ML não devolveu fica fora do mapa.
+export async function getEstadoDosItens(lojaId: number, itemIds: string[]): Promise<Map<string, MlEstadoDoItem>> {
+  const estados = new Map<string, MlEstadoDoItem>();
   const accessToken = await getValidAccessToken(lojaId);
+
+  async function buscar(ids: string[]): Promise<void> {
+    const { data: cru } = await axios.get<string>(`${ML_API_BASE}/items`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      params: { ids: ids.join(","), attributes: "id,family_id,price,original_price,status" },
+      responseType: "text",
+      transformResponse: [(texto) => texto],
+    });
+    const entradas = JSON.parse(cru.replace(/"family_id"\s*:\s*(\d+)/g, '"family_id":"$1"')) as Array<{
+      code: number;
+      body?: { id?: string; family_id?: string | null; price?: number | null; original_price?: number | null; status?: string | null };
+    }>;
+    for (const e of entradas) {
+      if (e.code !== 200 || !e.body?.id) continue;
+      estados.set(e.body.id, {
+        familiaId: e.body.family_id ?? null,
+        preco: e.body.price ?? null,
+        precoCheio: e.body.original_price ?? null,
+        status: e.body.status ?? null,
+      });
+    }
+  }
+
   const unicos = Array.from(new Set(itemIds));
   for (let i = 0; i < unicos.length; i += 20) {
     const lote = unicos.slice(i, i + 20);
     try {
-      const { data: cru } = await axios.get<string>(`${ML_API_BASE}/items`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-        params: { ids: lote.join(","), attributes: "id,family_id" },
-        responseType: "text",
-        transformResponse: [(texto) => texto],
-      });
-      const entradas = JSON.parse(cru.replace(/"family_id"\s*:\s*(\d+)/g, '"family_id":"$1"')) as Array<{
-        code: number;
-        body?: { id?: string; family_id?: string | null };
-      }>;
-      for (const e of entradas) {
-        if (e.code === 200 && e.body?.id) familias.set(e.body.id, e.body.family_id ?? null);
+      await buscar(lote);
+    } catch {
+      // Um único anúncio descontinuado (403 ResourceDeprecated) derruba o lote
+      // de 20 inteiro — mesmo problema já tratado em getItemsBasicInfo. Refaz
+      // um por um pra salvar os outros 19; o que falhar sozinho fica de fora.
+      for (const id of lote) {
+        try {
+          await buscar([id]);
+        } catch {
+          // anúncio que o Mercado Livre não devolve mais
+        }
       }
-    } catch (err) {
-      console.error(`Falha ao buscar a família de um lote de anúncios (loja ${lojaId}), pulando o lote:`, err instanceof Error ? err.message : err);
     }
   }
-  return familias;
+  return estados;
 }
