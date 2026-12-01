@@ -3100,7 +3100,7 @@
 
 .produtos-tabela-linha {
   display: grid;
-  grid-template-columns: 2fr 1fr 1fr 1fr 1fr 1.3fr;
+  grid-template-columns: 3fr 1fr 1fr 1fr 1fr 1.3fr;
   gap: 12px;
   padding: 10px 16px;
   border-bottom: 1px solid var(--border);
@@ -3127,6 +3127,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.produtos-sku small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
 }
 
 .produtos-ean {

@@ -19,8 +19,15 @@ export function Produtos() {
   const buscaNormalizada = busca.trim().toLowerCase();
   const resultados = useMemo(() => {
     if (!produtos || !buscaNormalizada) return [];
+    // Cada palavra digitada tem que aparecer em algum lugar (SKU, descrição ou
+    // EAN), em qualquer ordem: "resiflex 18kg cinza" acha o produto mesmo com o
+    // SKU escrito "RESIFLEX-18KG-CINZA".
+    const palavras = buscaNormalizada.split(/\s+/);
     return produtos
-      .filter((p) => p.sku.toLowerCase().includes(buscaNormalizada) || p.ean.includes(buscaNormalizada))
+      .filter((p) => {
+        const alvo = `${p.sku} ${p.descricao} ${p.ean}`.toLowerCase();
+        return palavras.every((palavra) => alvo.includes(palavra));
+      })
       .slice(0, LIMITE_RESULTADOS);
   }, [produtos, buscaNormalizada]);
 
@@ -29,17 +36,17 @@ export function Produtos() {
       <div className="produtos-topo">
         <span className="painel-eyebrow">Catálogo</span>
         <h1>Produtos</h1>
-        <p className="painel-sub">Consulte custo e preços de referência pelo SKU ou código de barras (EAN).</p>
+        <p className="painel-sub">Consulte custo e preços de referência pelo SKU, pela descrição ou pelo código de barras (EAN). Os valores vêm da planilha Tabela de Preços.</p>
       </div>
 
       {erro && <div className="state-message state-error">{erro}</div>}
-      {!erro && produtos === null && <div className="state-message">Carregando planilha de produtos...</div>}
+      {!erro && produtos === null && <div className="state-message">Carregando a Tabela de Preços...</div>}
 
       {produtos !== null && (
         <>
           <input
             className="clonar-input produtos-busca"
-            placeholder="Buscar por SKU ou EAN..."
+            placeholder="Buscar por SKU, descrição ou EAN..."
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
             autoFocus
@@ -47,7 +54,7 @@ export function Produtos() {
 
           {!buscaNormalizada && (
             <div className="state-message">
-              {produtos.length} produtos na planilha — digite pra buscar por SKU ou EAN.
+              {produtos.length} produtos na Tabela de Preços — digite pra buscar por SKU, descrição ou EAN.
             </div>
           )}
           {buscaNormalizada && resultados.length === 0 && (
@@ -69,14 +76,15 @@ export function Produtos() {
               </div>
               {resultados.map((p) => (
                 <div key={p.sku} className="produtos-tabela-linha">
-                  <span className="produtos-sku" title={p.sku}>
+                  <span className="produtos-sku" title={p.descricao ? `${p.sku} — ${p.descricao}` : p.sku}>
                     {p.sku}
+                    {p.descricao && <small>{p.descricao}</small>}
                   </span>
                   <span>{formatCurrency(p.custo)}</span>
                   <span>{formatCurrency(p.precoClassico)}</span>
                   <span>{formatCurrency(p.precoPremium)}</span>
                   <span>{formatCurrency(p.precoShopee)}</span>
-                  <span className="produtos-ean">{p.ean}</span>
+                  <span className="produtos-ean">{p.ean || "—"}</span>
                 </div>
               ))}
             </div>

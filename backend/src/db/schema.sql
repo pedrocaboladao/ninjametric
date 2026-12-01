@@ -2389,3 +2389,22 @@ CREATE TABLE IF NOT EXISTS curva_abc_dias_lidos (
   lido_em TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (loja_id, dia)
 );
+
+-- Coisas que precisam rodar UMA vez só, num arquivo que é reaplicado inteiro a
+-- cada deploy: a chave aqui marca o que já foi feito.
+CREATE TABLE IF NOT EXISTS curva_abc_marcos (
+  chave TEXT PRIMARY KEY,
+  feito_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- 30/11/2026: a planilha de custos mudou (SKU MASTER -> "Tabela de Preços").
+-- A margem da Curva ABC fica gravada por dia, então o histórico inteiro estava
+-- calculado com o custo antigo. Esquecer os dias lidos faz o servidor reler
+-- tudo, do mais recente pro mais antigo, já com o custo novo; enquanto relê, a
+-- tela avisa que o histórico está carregando.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM curva_abc_marcos WHERE chave = 'custos-tabela-de-precos-2026-11-30') THEN
+    DELETE FROM curva_abc_dias_lidos;
+    INSERT INTO curva_abc_marcos (chave) VALUES ('custos-tabela-de-precos-2026-11-30');
+  END IF;
+END $$;

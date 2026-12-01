@@ -499,7 +499,7 @@ export function FabricaProdutos() {
           className="clonar-input fabricacao-input-pequeno"
           value={rascunho.tipo}
           onChange={(e) => setRascunho((r) => ({ ...r, tipo: e.target.value as TipoProduto }))}
-          title="Revenda: a loja compra pra anunciar e vender. Insumo: a expedição consome — caixa, saco, fita — e não entra no SKU MASTER."
+          title="Revenda: a loja compra pra anunciar e vender. Insumo: a expedição consome — caixa, saco, fita — e não entra na Tabela de Preços das lojas."
         >
           <option value="REVENDA">Revenda</option>
           <option value="CONSUMO_LOJA">Consumo da loja — vende, não anuncia</option>

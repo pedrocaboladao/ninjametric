@@ -155,7 +155,7 @@ function LojaTile({
       {comp && <div className={`pbi-loja-comp ${comp.classe}`}>margem {comp.texto}</div>}
       {conta.vendasSemCusto > 0 && (
         <div className="pbi-alerta">
-          {conta.vendasSemCusto} venda(s) sem custo na SKU MASTER: <b>{conta.skusSemCusto.join(", ")}</b>
+          {conta.vendasSemCusto} venda(s) sem custo na Tabela de Preços: <b>{conta.skusSemCusto.join(", ")}</b>
         </div>
       )}
 
@@ -692,14 +692,14 @@ export function ControleAds() {
               </div>
               {campanhasDo("sem_dados").length > 0 && (
                 <div className="pbi-muted">
-                  {campanhasDo("sem_dados").length} campanha(s) sem custo completo na SKU MASTER: fora das colunas até cadastrar.
+                  {campanhasDo("sem_dados").length} campanha(s) sem custo completo na Tabela de Preços: fora das colunas até cadastrar.
                 </div>
               )}
             </section>
           </div>
 
           <div className="pbi-rodape">
-            Margem pós Ads = (margem de contribuição − gasto com Ads) ÷ faturamento. Custo do produto vem da planilha SKU MASTER.
+            Margem pós Ads = (margem de contribuição − gasto com Ads) ÷ faturamento. Custo do produto vem da planilha Tabela de Preços.
             ROAS = receita atribuída pelo ML ÷ gasto. Comparando com {dados.anterior.inicio} a {dados.anterior.fim}.
           </div>
         </>

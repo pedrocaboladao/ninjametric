@@ -5,4 +5,5 @@ export interface Produto {
   precoPremium: number;
   precoShopee: number;
   ean: string;
+  descricao: string;
 }

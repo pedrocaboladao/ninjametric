@@ -2,8 +2,17 @@ import axios from "axios";
 
 // Planilha pública (compartilhada por link) — exportação nativa do Google
 // Sheets em CSV, sem precisar de credencial/API key.
-const SHEET_ID = "1TlsFJkh_3Aq-1e52sjxok7IJXjvLKzbffXegZw0991U";
-const SHEET_GID = "936885221";
+//
+// Fonte única de custo e preço de tabela do sistema inteiro: aba "Tabela de
+// Preços" da planilha nova, em uso desde 30/11/2026. Ela substituiu a "SKU
+// MASTER LOJAS" de uma vez, por decisão do dono — as duas NÃO trabalham
+// juntas: SKU que só existia na antiga fica sem custo até ser acertado na
+// planilha nova ou no anúncio.
+const SHEET_ID = "158gob5Bkup8YzfSmp0qA9Jj7zO7usnwDOI-HrxigZIk";
+const SHEET_GID = "803008360";
+// A antiga, guardada só como referência (ninguém lê): mesma estrutura de
+// colunas, sem a DESCRIÇÃO. Pra voltar atrás basta trocar as duas constantes.
+//   SHEET_ID = "1TlsFJkh_3Aq-1e52sjxok7IJXjvLKzbffXegZw0991U", SHEET_GID = "936885221"
 const CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${SHEET_GID}`;
 
 export interface Produto {
@@ -13,6 +22,7 @@ export interface Produto {
   precoPremium: number;
   precoShopee: number;
   ean: string;
+  descricao: string;
 }
 
 // Parser CSV simples (RFC4180: aspas, vírgula/quebra de linha dentro de
@@ -75,13 +85,19 @@ function parseMoeda(valor: string): number {
 // ex.: "  706-FITA/FRONTEC,VALOR DE CUSTO,PREÇO CLÁSSICO,...". Linha de
 // produto de verdade é a única que tem o valor de custo já formatado como
 // "R$ ..." na segunda coluna; título e separadores de grupo não têm.
+//
+// A mesma linha aparece repetida em mais de um grupo (dezenas de SKUs, sempre
+// com os mesmos valores — conferido na troca de planilha): fica só a primeira.
 function parseProdutos(csv: string): Produto[] {
   const linhas = parseCsv(csv);
   const produtos: Produto[] = [];
+  const vistos = new Set<string>();
 
   for (const linha of linhas) {
-    const [sku, custo, classico, premium, shopee, ean] = linha;
+    const [sku, custo, classico, premium, shopee, ean, descricao] = linha;
     if (!sku || !custo || !/^R\$/.test(custo.trim())) continue;
+    if (vistos.has(sku.trim())) continue;
+    vistos.add(sku.trim());
 
     produtos.push({
       sku: sku.trim(),
@@ -90,6 +106,7 @@ function parseProdutos(csv: string): Produto[] {
       precoPremium: parseMoeda(premium ?? ""),
       precoShopee: parseMoeda(shopee ?? ""),
       ean: (ean ?? "").trim(),
+      descricao: (descricao ?? "").trim(),
     });
   }
 
@@ -97,7 +114,7 @@ function parseProdutos(csv: string): Produto[] {
 }
 
 // Cache simples: a planilha não muda a cada minuto, e buscar/reparsear
-// ~5 mil linhas a cada carregamento da tela seria desnecessário.
+// ~6 mil linhas a cada carregamento da tela seria desnecessário.
 const CACHE_TTL_MS = 60 * 60 * 1000;
 let cache: { data: Produto[]; expiraEm: number } | null = null;
 
