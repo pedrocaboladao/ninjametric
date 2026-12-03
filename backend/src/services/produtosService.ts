@@ -10,6 +10,8 @@ import axios from "axios";
 // planilha nova ou no anúncio.
 const SHEET_ID = "158gob5Bkup8YzfSmp0qA9Jj7zO7usnwDOI-HrxigZIk";
 const SHEET_GID = "803008360";
+// O link pra abrir essa planilha no navegador (botão dos feeds de vendas) fica
+// em frontend/src/constants/planilhaCustos.ts — trocar lá também.
 // A antiga, guardada só como referência (ninguém lê): mesma estrutura de
 // colunas, sem a DESCRIÇÃO. Pra voltar atrás basta trocar as duas constantes.
 //   SHEET_ID = "1TlsFJkh_3Aq-1e52sjxok7IJXjvLKzbffXegZw0991U", SHEET_GID = "936885221"

@@ -4,6 +4,7 @@ import { fetchLojasShopee, type Loja } from "../api/lojas";
 import type { VendaFinanceiraShopee, ResultadoFinanceiroShopee } from "../types/financeiroShopee";
 import { formatCurrency, formatDataHora } from "../utils/format";
 import { useBuscaComCancelamento } from "../hooks/useBuscaComCancelamento";
+import { BotaoPlanilhaCustos } from "./BotaoPlanilhaCustos";
 
 // Margem da LINHA: se o afiliado ainda está pendente (estimado), a linha mostra a margem
 // antes dele — nenhuma venda isolada leva um custo de afiliado inventado.
@@ -181,6 +182,7 @@ export function FinanceiroShopee() {
             Receita, custo do produto, comissão + taxa de serviço da Shopee, cupom, frete do vendedor e imposto por
             venda.
           </p>
+          <BotaoPlanilhaCustos />
         </div>
         <div className="financeiro-filtros">
           <div className="financeiro-filtro-datas">

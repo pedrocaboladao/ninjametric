@@ -12,6 +12,7 @@ import type { VendaFinanceira, ResultadoFinanceiro, PontoEquilibrio, LinhaRelato
 import type { Usuario } from "../types/usuarios";
 import { formatCurrency, formatDataHora } from "../utils/format";
 import { useBuscaComCancelamento } from "../hooks/useBuscaComCancelamento";
+import { BotaoPlanilhaCustos } from "./BotaoPlanilhaCustos";
 
 interface Props {
   usuario: Usuario;
@@ -631,6 +632,7 @@ export function Financeiro({ usuario }: Props) {
             Receita, custo do produto, comissão do Mercado Livre, frete e imposto por venda. Não inclui custo fixo
             (aluguel, salários etc.).
           </p>
+          <BotaoPlanilhaCustos />
         </div>
         <div className="financeiro-filtros">
           <div className="financeiro-filtro-datas">
