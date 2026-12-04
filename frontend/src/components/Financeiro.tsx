@@ -13,6 +13,7 @@ import type { Usuario } from "../types/usuarios";
 import { formatCurrency, formatDataHora } from "../utils/format";
 import { useBuscaComCancelamento } from "../hooks/useBuscaComCancelamento";
 import { BotaoPlanilhaCustos } from "./BotaoPlanilhaCustos";
+import { Top5Produtos } from "./Top5Produtos";
 
 interface Props {
   usuario: Usuario;
@@ -447,65 +448,6 @@ function DonutFinanceiro({ fatias, total }: { fatias: FatiaDonut[]; total: numbe
       <p className="financeiro-donut-nota">
         * O frete pago pelo comprador não entra nesse cálculo (não é custo da loja).
       </p>
-    </div>
-  );
-}
-
-interface ProdutoAgregado {
-  itemId: string;
-  titulo: string;
-  thumbnail: string | null;
-  quantidade: number;
-  receitaTotal: number;
-}
-
-function Top5Produtos({ vendas }: { vendas: VendaFinanceira[] }) {
-  const top5 = useMemo(() => {
-    const porItem = new Map<string, ProdutoAgregado>();
-    for (const v of vendas) {
-      const atual = porItem.get(v.itemId);
-      if (atual) {
-        atual.quantidade += v.quantidade;
-        atual.receitaTotal += v.receitaTotal;
-      } else {
-        porItem.set(v.itemId, {
-          itemId: v.itemId,
-          titulo: v.titulo,
-          thumbnail: v.thumbnail,
-          quantidade: v.quantidade,
-          receitaTotal: v.receitaTotal,
-        });
-      }
-    }
-    return Array.from(porItem.values())
-      .sort((a, b) => b.quantidade - a.quantidade)
-      .slice(0, 5);
-  }, [vendas]);
-
-  if (top5.length === 0) return null;
-
-  return (
-    <div className="financeiro-donut-card">
-      <span className="financeiro-stat-label">Top 5 produtos vendidos</span>
-      <div className="financeiro-top5-lista">
-        {top5.map((p, i) => (
-          <div key={p.itemId} className="financeiro-top5-item">
-            <span className="financeiro-top5-posicao">{i + 1}</span>
-            {p.thumbnail ? (
-              <img src={p.thumbnail} alt="" className="financeiro-top5-foto" />
-            ) : (
-              <div className="financeiro-top5-foto financeiro-top5-foto-vazia" />
-            )}
-            <div className="financeiro-top5-info">
-              <span className="financeiro-top5-titulo">{p.titulo}</span>
-            </div>
-            <div className="financeiro-top5-numeros">
-              <b>{p.quantidade} un.</b>
-              <span className="financeiro-td-mudo">{formatCurrency(p.receitaTotal)}</span>
-            </div>
-          </div>
-        ))}
-      </div>
     </div>
   );
 }

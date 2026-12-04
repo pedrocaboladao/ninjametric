@@ -14,6 +14,10 @@ export interface ShopeeOrderItem {
   model_quantity_purchased?: number;
   model_discounted_price?: number;
   model_original_price?: number;
+  // Foto da variação comprada. Documentado no get_order_detail; ainda não
+  // conferido num pedido real (o token local da Shopee está vencido) — por isso
+  // o feed também sabe buscar a foto pelo anúncio (buscarFotosDosAnuncios).
+  image_info?: { image_url?: string };
 }
 
 export interface ShopeeOrder {
@@ -132,6 +136,52 @@ export async function buscarDetalhesPedidos(lojaId: number, orderSns: string[]):
   });
 
   return resultadosPorLote.flat();
+}
+
+interface RespostaInfoAnuncios {
+  error?: string;
+  message?: string;
+  response?: { item_list?: { item_id: number; image?: { image_url_list?: string[] } }[] };
+}
+
+// Foto principal de cada anúncio, pra quando o pedido não traz a da variação.
+// get_item_base_info aceita até 50 item_id por chamada. A foto quase nunca muda,
+// então fica guardada por 24h por anúncio — senão o feed refaria essa busca a
+// cada recarregamento. Falha aqui nunca derruba o feed: só fica sem foto.
+const LOTE_ANUNCIOS = 50;
+const VALIDADE_FOTO_MS = 24 * 60 * 60 * 1000;
+const fotosGuardadas = new Map<string, { url: string | null; expiraEm: number }>();
+
+export async function buscarFotosDosAnuncios(lojaId: number, itemIds: number[]): Promise<Map<number, string>> {
+  const fotos = new Map<number, string>();
+  const faltando: number[] = [];
+  for (const id of new Set(itemIds)) {
+    const guardada = fotosGuardadas.get(`${lojaId}:${id}`);
+    if (guardada && guardada.expiraEm > Date.now()) {
+      if (guardada.url) fotos.set(id, guardada.url);
+    } else {
+      faltando.push(id);
+    }
+  }
+  const lotes: number[][] = [];
+  for (let i = 0; i < faltando.length; i += LOTE_ANUNCIOS) lotes.push(faltando.slice(i, i + LOTE_ANUNCIOS));
+  await comConcorrenciaLimitada(lotes, 3, async (lote) => {
+    try {
+      const data = await chamarApiAssinada<RespostaInfoAnuncios>(lojaId, "/api/v2/product/get_item_base_info", {
+        item_id_list: lote.join(","),
+      });
+      if (data.error) throw new Error(`${data.error}: ${data.message ?? ""}`);
+      const porId = new Map((data.response?.item_list ?? []).map((i) => [i.item_id, i.image?.image_url_list?.[0] ?? null]));
+      for (const id of lote) {
+        const url = porId.get(id) ?? null;
+        fotosGuardadas.set(`${lojaId}:${id}`, { url, expiraEm: Date.now() + VALIDADE_FOTO_MS });
+        if (url) fotos.set(id, url);
+      }
+    } catch (err) {
+      console.error(`Fotos dos anúncios Shopee da loja ${lojaId}: falhou, seguindo sem foto:`, err instanceof Error ? err.message : err);
+    }
+  });
+  return fotos;
 }
 
 export interface ShopeeTaxaPedido {

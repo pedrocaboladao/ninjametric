@@ -1,5 +1,5 @@
 import { pool } from "../db/pool";
-import { listarPedidos, buscarDetalhesPedidos, buscarTaxasPedidos, type ShopeeOrder } from "./shopeeApi";
+import { listarPedidos, buscarDetalhesPedidos, buscarTaxasPedidos, buscarFotosDosAnuncios, type ShopeeOrder } from "./shopeeApi";
 import { listarProdutos } from "./produtosService";
 import { janelaUltimosDias, janelaEntre } from "./dateUtils";
 import { obterGastoAdsShopee } from "./shopeeAdsService";
@@ -71,6 +71,9 @@ export interface VendaFinanceiraShopee {
   lojaId: number;
   lojaNome: string;
   titulo: string;
+  // Foto da variação vendida (vem no pedido) ou, sem ela, a foto principal do
+  // anúncio. null quando a Shopee não devolveu nenhuma das duas.
+  thumbnail: string | null;
   sku: string | null;
   valorUnitario: number;
   quantidade: number;
@@ -223,12 +226,16 @@ export async function listarVendasFinanceirasShopee(
         validos.length > 0
           ? await Promise.all([buscarDetalhesPedidos(loja.lojaId, validos), buscarTaxasPedidos(loja.lojaId, validos)])
           : [[], new Map()];
+      // Só busca a foto pelo anúncio quando o pedido não trouxe a da variação.
+      const semFoto = detalhes.flatMap((d) => (d.item_list ?? []).filter((i) => !i.image_info?.image_url).map((i) => i.item_id));
+      const fotosDosAnuncios = semFoto.length > 0 ? await buscarFotosDosAnuncios(loja.lojaId, semFoto) : new Map<number, string>();
       return {
         lojaId: loja.lojaId,
         lojaNome: loja.lojaNome,
         impostoPercentual: loja.impostoPercentual,
         detalhes,
         taxas,
+        fotosDosAnuncios,
       };
     })
   );
@@ -352,6 +359,7 @@ export async function listarVendasFinanceirasShopee(
           lojaId: loja.lojaId,
           lojaNome: loja.lojaNome,
           titulo: linha.item.item_name,
+          thumbnail: linha.item.image_info?.image_url || loja.fotosDosAnuncios.get(linha.item.item_id) || null,
           sku: linha.sku,
           valorUnitario: linha.valorUnitario,
           quantidade: linha.quantidade,

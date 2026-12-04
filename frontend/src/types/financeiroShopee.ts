@@ -5,6 +5,8 @@ export interface VendaFinanceiraShopee {
   lojaId: number;
   lojaNome: string;
   titulo: string;
+  // Foto da variação vendida ou, sem ela, a foto principal do anúncio.
+  thumbnail: string | null;
   sku: string | null;
   valorUnitario: number;
   quantidade: number;

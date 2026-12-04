@@ -5,6 +5,7 @@ import type { VendaFinanceiraShopee, ResultadoFinanceiroShopee } from "../types/
 import { formatCurrency, formatDataHora } from "../utils/format";
 import { useBuscaComCancelamento } from "../hooks/useBuscaComCancelamento";
 import { BotaoPlanilhaCustos } from "./BotaoPlanilhaCustos";
+import { Top5Produtos } from "./Top5Produtos";
 
 // Margem da LINHA: se o afiliado ainda está pendente (estimado), a linha mostra a margem
 // antes dele — nenhuma venda isolada leva um custo de afiliado inventado.
@@ -387,6 +388,12 @@ export function FinanceiroShopee() {
                   {margemAposAdsPercentual !== null ? ` · ${margemAposAdsPercentual.toFixed(2)}%` : ""}
                 </span>
               </div>
+            </div>
+          )}
+
+          {vendas && vendas.length > 0 && (
+            <div className="financeiro-graficos-linha">
+              <Top5Produtos vendas={vendas} />
             </div>
           )}
 
