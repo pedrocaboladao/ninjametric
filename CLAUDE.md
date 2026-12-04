@@ -69,6 +69,8 @@ These are deliberately separate and non-overlapping:
 - **Financeiro** (`financeiroService.ts`) is 100% automatic — it re-derives revenue/cost/margin from live Mercado Livre order data on every request (with a 15-min cache), never manually entered.
 - **Contas a pagar/receber** (`contasService.ts`) is a manual ledger for money that does *not* flow through ML — supplier bills, rent, salaries. It intentionally does **not** auto-create entries from ML sales (that would double-count against Financeiro). Supports parcelamento (installments) and rateio (splitting one shared cost like rent across a chosen subset of lojas in equal parts) — both use the same "first row is the anchor" grouping pattern (`grupo_parcelamento_id` / `grupo_rateio_id` self-referencing the first inserted row's own id) rather than a separate group table.
 
+O Feed de vendas Shopee (`FinanceiroShopee.tsx`) usa o tema claro `.rp` (`Repricing.css` + `FinanceiroShopee.css`, classes `fs-*`), com pizza própria (`DonutFaturamento.tsx`) e o `Top5Produtos` na `variante="claro"`. O feed do Mercado Livre (`Financeiro.tsx`) segue no tema escuro com as classes `financeiro-*` — os dois dividem só o `Top5Produtos`.
+
 ### Planilha de custos (Tabela de Preços)
 
 Custo e preço de tabela do sistema inteiro vêm de **uma** planilha do Google Sheets, lida por CSV público em `produtosService.ts` (`listarProdutos`, cache de 1h; `?atualizar=1` em `/api/produtos` fura o cache). Financeiro (ML e Shopee), Curva ABC, Repricing, Promoções, Agente de Catálogo, Consultor de preço, Anúncios negativos, Correções, Discrepâncias, Controle de Ads, a aba Produtos e a conferência da Fábrica bebem todos dali — nenhum guarda custo próprio.

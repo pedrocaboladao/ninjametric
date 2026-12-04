@@ -3,10 +3,12 @@ import { IconExternalLink } from "./icons";
 
 // Atalho pra planilha de onde sai o custo de cada venda: quem vê uma venda
 // "sem custo" ou com custo errado no feed corrige direto nela.
-export function BotaoPlanilhaCustos() {
+// "className" troca o visual nas telas de tema claro (.rp), que não usam os
+// botões do tema escuro.
+export function BotaoPlanilhaCustos({ className = "btn-secundario financeiro-link-planilha" }: { className?: string }) {
   return (
     <a
-      className="btn-secundario financeiro-link-planilha"
+      className={className}
       href={URL_PLANILHA_CUSTOS}
       target="_blank"
       rel="noopener noreferrer"

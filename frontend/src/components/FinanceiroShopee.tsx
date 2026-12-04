@@ -6,6 +6,9 @@ import { formatCurrency, formatDataHora } from "../utils/format";
 import { useBuscaComCancelamento } from "../hooks/useBuscaComCancelamento";
 import { BotaoPlanilhaCustos } from "./BotaoPlanilhaCustos";
 import { Top5Produtos } from "./Top5Produtos";
+import { DonutFaturamento, type FatiaFaturamento } from "./DonutFaturamento";
+import "./Repricing.css";
+import "./FinanceiroShopee.css";
 
 // Margem da LINHA: se o afiliado ainda está pendente (estimado), a linha mostra a margem
 // antes dele — nenhuma venda isolada leva um custo de afiliado inventado.
@@ -19,11 +22,19 @@ function margemLinhaPercentual(v: VendaFinanceiraShopee): number | null {
   return m !== null && v.receitaTotal > 0 ? (m / v.receitaTotal) * 100 : null;
 }
 
+// Cor do número de margem no tema claro (.rp): abaixo de zero, abaixo de 15% e o resto.
 function classeMargem(margemPercentual: number | null): string {
-  if (margemPercentual === null) return "financeiro-margem-neutra";
-  if (margemPercentual < 0) return "financeiro-margem-negativa";
-  if (margemPercentual < 15) return "financeiro-margem-alerta";
-  return "financeiro-margem-positiva";
+  if (margemPercentual === null) return "fs-neutro";
+  if (margemPercentual < 0) return "fs-ruim";
+  if (margemPercentual < 15) return "fs-alerta";
+  return "fs-bom";
+}
+
+function classePilula(margemPercentual: number | null): string {
+  if (margemPercentual === null) return "fs-pilula-neutra";
+  if (margemPercentual < 0) return "fs-pilula-ruim";
+  if (margemPercentual < 15) return "fs-pilula-alerta";
+  return "fs-pilula-bom";
 }
 
 function dataISO(d: Date): string {
@@ -173,68 +184,147 @@ export function FinanceiroShopee() {
   const margemAposAds = margemTotal - gastoAdsTotal;
   const margemAposAdsPercentual = receitaTotal > 0 ? (margemAposAds / receitaTotal) * 100 : null;
 
+  const custosETaxasTotal =
+    custoTotalGeral +
+    impostoTotalGeral +
+    taxaShopeeTotalGeral +
+    comissaoAfiliadoTotalGeral +
+    afiliadoPendenteEstimadoGeral +
+    cupomVendedorTotalGeral +
+    freteVendedorTotalGeral +
+    outrasTaxasTotalGeral;
+  const afiliadoTotalGeral = comissaoAfiliadoTotalGeral + afiliadoPendenteEstimadoGeral;
+  const demaisDescontosGeral = cupomVendedorTotalGeral + freteVendedorTotalGeral + outrasTaxasTotalGeral;
+  // O que sobra das vendas sem custo cadastrado depois de imposto e taxas: não é
+  // custo nem margem, é faturamento que ficou sem conta.
+  const semContaGeral = Math.max(0, receitaTotal - custosETaxasTotal - margemTotal);
+
+  const periodoEhHoje = dataInicio === hojeISO() && dataFim === hojeISO();
+  const periodoEh7Dias = dataInicio === diasAtrasISO(7) && dataFim === hojeISO();
+
+  // Cores na ordem validada da paleta de gráficos (vizinhas distinguíveis também
+  // pra daltônicos); cada destino mantém sempre a mesma cor.
+  const fatias: FatiaFaturamento[] = [
+    { chave: "custo", label: "Custo do produto", valor: custoTotalGeral, cor: "#2a78d6" },
+    { chave: "taxa", label: "Taxa Shopee", valor: taxaShopeeTotalGeral, cor: "#eb6834" },
+    { chave: "margem", label: "Margem de contribuição", valor: Math.max(0, margemTotal), cor: "#1baf7a" },
+    { chave: "imposto", label: "Imposto", valor: impostoTotalGeral, cor: "#eda100" },
+    {
+      chave: "afiliado",
+      label: "Comissão de afiliado",
+      valor: afiliadoTotalGeral,
+      cor: "#e87ba4",
+      titulo:
+        "Comissão do programa de afiliados da Shopee (AMS) — só vem diferente de zero quando a venda veio de link de afiliado/creator.",
+      detalhes:
+        vendasAfiliadoPendente > 0
+          ? [
+              {
+                label: "Pendente (estimado)",
+                texto: `~${formatCurrency(afiliadoPendenteEstimadoGeral)}`,
+                titulo: `Afiliado ainda não informado pela Shopee em ${vendasAfiliadoPendente} venda(s) recente(s). É uma estimativa pela taxa média de afiliado de cada anúncio nos pedidos já pagos, e já está descontada da margem total. Cada linha mostra o valor estimado dela, marcado como pendente.`,
+              },
+            ]
+          : undefined,
+    },
+    {
+      chave: "demais",
+      label: "Cupom, frete e outras taxas",
+      valor: demaisDescontosGeral,
+      cor: "#6250d6",
+      detalhes: [
+        { label: "Cupom do vendedor", texto: formatCurrency(cupomVendedorTotalGeral) },
+        { label: "Frete do vendedor", texto: formatCurrency(freteVendedorTotalGeral) },
+        {
+          label: "Outras taxas",
+          texto: formatCurrency(outrasTaxasTotalGeral),
+          titulo:
+            "Taxa de Devolução Fácil e qualquer outro desconto do extrato da Shopee que as demais linhas não explicam. Faz a margem bater com o valor que a Shopee de fato repassa.",
+        },
+      ],
+    },
+    {
+      chave: "sem-conta",
+      label: "Sem custo cadastrado",
+      valor: semContaGeral,
+      cor: "#b5b4ac",
+      titulo:
+        "Faturamento das vendas sem custo na planilha, já tirando imposto e taxas. Fica fora da margem até o custo ser cadastrado.",
+    },
+  ];
+
   return (
-    <div className="financeiro-page">
-      <div className="financeiro-topo">
+    <div className="rp fs">
+      <header className="rp-cabecalho">
         <div>
-          <span className="painel-eyebrow">Financeiro</span>
-          <h1>Feed de vendas — Shopee</h1>
-          <p className="painel-sub">
+          <span className="rp-eyebrow">Financeiro · Shopee</span>
+          <h1>Feed de vendas Shopee</h1>
+          <p>
             Receita, custo do produto, comissão + taxa de serviço da Shopee, cupom, frete do vendedor e imposto por
             venda.
           </p>
-          <BotaoPlanilhaCustos />
         </div>
-        <div className="financeiro-filtros">
-          <div className="financeiro-filtro-datas">
-            <input
-              type="date"
-              className="dashboard-select"
-              value={dataInicio}
-              max={dataFim}
-              onChange={(e) => setDataInicio(e.target.value)}
-            />
-            <span>até</span>
-            <input
-              type="date"
-              className="dashboard-select"
-              value={dataFim}
-              min={dataInicio}
-              max={hojeISO()}
-              onChange={(e) => setDataFim(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn-responder financeiro-btn-hoje"
-              onClick={() => {
-                setDataInicio(hojeISO());
-                setDataFim(hojeISO());
-              }}
-            >
-              Hoje
-            </button>
-            <button
-              type="button"
-              className="btn-responder financeiro-btn-hoje"
-              onClick={() => {
-                setDataInicio(diasAtrasISO(7));
-                setDataFim(hojeISO());
-              }}
-            >
-              7 dias
-            </button>
-            <button
-              type="button"
-              className="btn-responder financeiro-btn-hoje"
-              onClick={atualizarAgora}
-              disabled={atualizando}
-              title="Buscar dados novos agora, sem esperar o cache"
-            >
-              {atualizando ? "Atualizando..." : "Atualizar"}
-            </button>
-          </div>
+        <div className="rp-cabecalho-acoes">
+          <BotaoPlanilhaCustos className="rp-botao fs-link" />
+          <button
+            type="button"
+            className="rp-botao rp-botao-primario"
+            onClick={atualizarAgora}
+            disabled={atualizando}
+            title="Buscar dados novos agora, sem esperar o cache"
+          >
+            {atualizando ? "Atualizando…" : "Atualizar"}
+          </button>
+        </div>
+      </header>
+
+      <section className="rp-cartao fs-filtros" aria-label="Filtros">
+        <div className="fs-filtro-grupo">
+          <span className="fs-filtro-rotulo">Período</span>
+          <button
+            type="button"
+            className={periodoEhHoje ? "rp-chip rp-chip-ativo" : "rp-chip"}
+            onClick={() => {
+              setDataInicio(hojeISO());
+              setDataFim(hojeISO());
+            }}
+          >
+            Hoje
+          </button>
+          <button
+            type="button"
+            className={periodoEh7Dias ? "rp-chip rp-chip-ativo" : "rp-chip"}
+            onClick={() => {
+              setDataInicio(diasAtrasISO(7));
+              setDataFim(hojeISO());
+            }}
+          >
+            7 dias
+          </button>
+          <i className="fs-divisor" />
+          <input
+            type="date"
+            className="fs-data"
+            aria-label="Data inicial"
+            value={dataInicio}
+            max={dataFim}
+            onChange={(e) => setDataInicio(e.target.value)}
+          />
+          <span className="fs-ate">até</span>
+          <input
+            type="date"
+            className="fs-data"
+            aria-label="Data final"
+            value={dataFim}
+            min={dataInicio}
+            max={hojeISO()}
+            onChange={(e) => setDataFim(e.target.value)}
+          />
+        </div>
+        <div className="fs-filtro-grupo">
+          <span className="fs-filtro-rotulo">Loja</span>
           <select
-            className="dashboard-select"
+            className="rp-seletor"
             value={lojaFiltro}
             onChange={(e) => {
               const valor = e.target.value;
@@ -250,168 +340,106 @@ export function FinanceiroShopee() {
             ))}
           </select>
         </div>
-      </div>
+      </section>
 
-      {erro && <div className="state-message state-error">{erro}</div>}
-      {!erro && vendasOrdenadas === null && <div className="state-message">Carregando vendas...</div>}
+      {erro && <div className="rp-faixa rp-faixa-erro">{erro}</div>}
       {resultado && resultado.pedidosNaoConciliados > 0 && (
-        <div className="state-message">
+        <div className="rp-faixa rp-faixa-aviso">
           {resultado.pedidosNaoConciliados} pedido{resultado.pedidosNaoConciliados > 1 ? "s" : ""} com diferença grande
           (mais de 10%) entre a conta e o valor que a Shopee repassa. A diferença não entrou na margem desses.
         </div>
       )}
       {resultado && resultado.pedidosReembolsados > 0 && (
-        <div className="state-message">
+        <div className="rp-faixa rp-faixa-aviso">
           {resultado.pedidosReembolsados} pedido{resultado.pedidosReembolsados > 1 ? "s" : ""} concluído
           {resultado.pedidosReembolsados > 1 ? "s" : ""} e depois reembolsado{resultado.pedidosReembolsados > 1 ? "s" : ""} ao
           comprador ficaram fora das vendas e da margem.
         </div>
       )}
       {resultado && resultado.pedidosSemTaxa > 0 && (
-        <div className="state-message state-error">
+        <div className="rp-faixa rp-faixa-erro">
           A Shopee não devolveu o extrato de {resultado.pedidosSemTaxa} pedido{resultado.pedidosSemTaxa > 1 ? "s" : ""} deste
           período (taxas, comissão de afiliado, cupom e frete). Nesses, esses custos aparecem como zero e a margem fica
           maior que a real. Clique em Atualizar para tentar de novo.
         </div>
       )}
 
-      {vendasOrdenadas !== null && (
+      {!erro && vendasOrdenadas === null && <div className="rp-vazio">Carregando vendas…</div>}
+
+      {vendasOrdenadas !== null && vendasOrdenadas.length === 0 && (
+        <div className="rp-vazio">Nenhuma venda encontrada nesse período.</div>
+      )}
+
+      {vendas && vendasOrdenadas && vendasOrdenadas.length > 0 && (
         <>
-          {vendas && vendas.length > 0 && (
-            <div className="financeiro-cards-cor">
-              <div className="financeiro-card-cor financeiro-card-roxo">
-                <div className="financeiro-card-cor-topo">
-                  <span>Vendas</span>
-                </div>
-                <div className="financeiro-card-cor-corpo">
-                  <span className="financeiro-card-cor-valor">{formatCurrency(receitaTotal)}</span>
-                  <span className="financeiro-card-cor-sub">Faturamento Shopee</span>
-                </div>
-              </div>
-              <div className="financeiro-card-cor financeiro-card-vermelho">
-                <div className="financeiro-card-cor-topo">
-                  <span>Custo, Imposto &amp; Taxa</span>
-                </div>
-                <div className="financeiro-card-cor-corpo">
-                  <span className="financeiro-card-cor-valor">
-                    {formatCurrency(
-                      custoTotalGeral +
-                        impostoTotalGeral +
-                        taxaShopeeTotalGeral +
-                        comissaoAfiliadoTotalGeral +
-                        afiliadoPendenteEstimadoGeral +
-                        cupomVendedorTotalGeral +
-                        freteVendedorTotalGeral +
-                        outrasTaxasTotalGeral
-                    )}
-                  </span>
-                  <div className="financeiro-card-cor-linha">
-                    <span>Custo</span>
-                    <b>{formatCurrency(custoTotalGeral)}</b>
-                  </div>
-                  <div className="financeiro-card-cor-linha">
-                    <span>Imposto</span>
-                    <b>{formatCurrency(impostoTotalGeral)}</b>
-                  </div>
-                  <div className="financeiro-card-cor-linha">
-                    <span>Taxa Shopee</span>
-                    <b>{formatCurrency(taxaShopeeTotalGeral)}</b>
-                  </div>
-                  <div className="financeiro-card-cor-linha" title="Comissão do programa de afiliados da Shopee (AMS) — só vem diferente de zero quando a venda veio de link de afiliado/creator.">
-                    <span>Comissão afiliado</span>
-                    <b>{formatCurrency(comissaoAfiliadoTotalGeral)}</b>
-                  </div>
-                  {vendasAfiliadoPendente > 0 && (
-                  <div
-                    className="financeiro-card-cor-linha"
-                    title={`Afiliado ainda não informado pela Shopee em ${vendasAfiliadoPendente} venda(s) recente(s). É uma estimativa pela taxa média de afiliado de cada anúncio nos pedidos já pagos, e já está descontada da margem total. Cada linha mostra o valor estimado dela, marcado como pendente.`}
-                  >
-                    <span>Afiliado pendente (estim.)</span>
-                    <b>~{formatCurrency(afiliadoPendenteEstimadoGeral)}</b>
-                  </div>
-                  )}
-                  <div className="financeiro-card-cor-linha">
-                    <span>Cupom vendedor</span>
-                    <b>{formatCurrency(cupomVendedorTotalGeral)}</b>
-                  </div>
-                  <div className="financeiro-card-cor-linha">
-                    <span>Frete vendedor</span>
-                    <b>{formatCurrency(freteVendedorTotalGeral)}</b>
-                  </div>
-                  <div
-                    className="financeiro-card-cor-linha"
-                    title="Taxa de Devolução Fácil e qualquer outro desconto do extrato da Shopee que as demais linhas não explicam. Faz a margem bater com o valor que a Shopee de fato repassa."
-                  >
-                    <span>Outras taxas</span>
-                    <b>{formatCurrency(outrasTaxasTotalGeral)}</b>
-                  </div>
-                </div>
-              </div>
-              <div className="financeiro-card-cor financeiro-card-verde">
-                <div className="financeiro-card-cor-topo">
-                  <span>Margem de Contribuição</span>
-                </div>
-                <div className="financeiro-card-cor-corpo">
-                  <span className={`financeiro-card-cor-valor ${classeMargem(margemPercentualMedia)}`}>
-                    {formatCurrency(margemTotal)}
-                  </span>
-                  {margemPercentualMedia !== null && (
-                    <span className="financeiro-card-cor-sub">({margemPercentualMedia.toFixed(2)}%)</span>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {vendas && vendas.length > 0 && resumoPedidos && (
-            <div className="financeiro-cards-secundarios">
-              <div className="financeiro-stat-card">
-                <span className="financeiro-stat-label">Qtd Vendas</span>
-                <span className="financeiro-stat-valor">{resumoPedidos.pedidosAprovados}</span>
-                <span className="financeiro-stat-sub">
-                  Total: {resumoPedidos.totalPedidos} · Canceladas: {resumoPedidos.pedidosCancelados}
+          <section className="fs-kpis" aria-label="Resumo do período">
+            <div className="fs-kpi">
+              <span className="fs-kpi-rotulo">Faturamento</span>
+              <strong>{formatCurrency(receitaTotal)}</strong>
+              {resumoPedidos && (
+                <span className="fs-kpi-sub">
+                  {resumoPedidos.pedidosAprovados} {resumoPedidos.pedidosAprovados === 1 ? "venda aprovada" : "vendas aprovadas"}{" "}
+                  · Total: {resumoPedidos.totalPedidos} · Canceladas: {resumoPedidos.pedidosCancelados}
                 </span>
-                {semCustoCadastrado > 0 && (
-                  <span className="financeiro-stat-sub">
-                    {semCustoCadastrado} sem custo cadastrado ({formatCurrency(receitaSemCustoCadastrado)} em vendas
-                    fora da margem)
-                  </span>
-                )}
-              </div>
-              <div className="financeiro-stat-card">
-                <span className="financeiro-stat-label">Margem após Ads</span>
-                <span className={`financeiro-stat-valor ${classeMargem(margemAposAdsPercentual)}`}>
-                  {formatCurrency(margemAposAds)}
-                </span>
-                <span className="financeiro-stat-sub">
-                  Gasto Ads: {formatCurrency(gastoAdsTotal)}
-                  {margemAposAdsPercentual !== null ? ` · ${margemAposAdsPercentual.toFixed(2)}%` : ""}
-                </span>
-              </div>
+              )}
             </div>
-          )}
-
-          {vendas && vendas.length > 0 && (
-            <div className="financeiro-graficos-linha">
-              <Top5Produtos vendas={vendas} />
+            <div className="fs-kpi">
+              <span className="fs-kpi-rotulo">Custo, imposto e taxas</span>
+              <strong>{formatCurrency(custosETaxasTotal)}</strong>
+              <span className="fs-kpi-sub">
+                {receitaTotal > 0
+                  ? `${((custosETaxasTotal / receitaTotal) * 100).toFixed(1).replace(".", ",")}% do faturamento`
+                  : "—"}
+              </span>
             </div>
-          )}
+            <div className="fs-kpi">
+              <span className="fs-kpi-rotulo">Margem de contribuição</span>
+              <strong className={classeMargem(margemPercentualMedia)}>{formatCurrency(margemTotal)}</strong>
+              {margemPercentualMedia !== null && (
+                <span className={`fs-pilula ${classePilula(margemPercentualMedia)}`}>
+                  {margemPercentualMedia.toFixed(2).replace(".", ",")}% do faturamento
+                </span>
+              )}
+              {semCustoCadastrado > 0 && (
+                <span className="fs-kpi-sub fs-alerta">
+                  {semCustoCadastrado} sem custo cadastrado ({formatCurrency(receitaSemCustoCadastrado)} em vendas fora
+                  da margem)
+                </span>
+              )}
+            </div>
+            <div className="fs-kpi">
+              <span className="fs-kpi-rotulo">Margem após Ads</span>
+              <strong className={classeMargem(margemAposAdsPercentual)}>{formatCurrency(margemAposAds)}</strong>
+              <span className="fs-kpi-sub">
+                Gasto Ads: {formatCurrency(gastoAdsTotal)}
+                {margemAposAdsPercentual !== null ? ` · ${margemAposAdsPercentual.toFixed(2).replace(".", ",")}%` : ""}
+              </span>
+            </div>
+          </section>
 
-          {vendasOrdenadas.length === 0 && (
-            <div className="state-message">Nenhuma venda encontrada nesse período.</div>
-          )}
+          <div className="fs-graficos">
+            <DonutFaturamento
+              fatias={fatias}
+              total={receitaTotal}
+              margemNegativa={margemTotal < 0 ? margemTotal : undefined}
+            />
+            <Top5Produtos vendas={vendas} variante="claro" />
+          </div>
 
-          {vendasOrdenadas.length > 0 && (
-            <div className="financeiro-tabela-wrap">
-              <table className="financeiro-tabela">
+          <section className="rp-cartao rp-tabela-cartao">
+            <div className="rp-barra">
+              <h2>Vendas do período</h2>
+              <span className="rp-mudo">
+                {vendasOrdenadas.length} {vendasOrdenadas.length === 1 ? "linha" : "linhas"} · clique no título de uma
+                coluna pra ordenar
+              </span>
+            </div>
+            <div className="rp-tabela-rolagem">
+              <table className="rp-tabela fs-tabela">
                 <thead>
                   <tr>
                     {COLUNAS.map((c) => (
-                      <th
-                        key={c.chave}
-                        className={c.numerica ? "financeiro-th-numero" : ""}
-                        onClick={() => ordenarPor(c.chave)}
-                      >
+                      <th key={c.chave} className={c.numerica ? "rp-num" : undefined} onClick={() => ordenarPor(c.chave)}>
                         {c.label} {ordenacao.chave === c.chave && (ordenacao.direcao === 1 ? "↑" : "↓")}
                       </th>
                     ))}
@@ -420,31 +448,38 @@ export function FinanceiroShopee() {
                 <tbody>
                   {vendasOrdenadas.map((v) => (
                     <tr key={`${v.orderSn}-${v.itemId}-${v.sku}`}>
-                      <td className="financeiro-td-titulo" title={v.titulo}>
-                        {v.titulo}
-                        {v.itemBrinde && (
-                          <span
-                            className="financeiro-tag-brinde"
-                            title="A própria Shopee zerou o preço desse item — é o 'brinde' de uma promoção tipo kit/combo. O custo é real, o faturamento é R$0 por desenho da promoção."
-                          >
-                            Brinde (preço zerado pela Shopee)
-                          </span>
-                        )}
+                      <td>
+                        <div className="rp-anuncio">
+                          {v.thumbnail ? (
+                            <img src={v.thumbnail.replace(/^http:/, "https:")} alt="" loading="lazy" />
+                          ) : (
+                            <div className="rp-thumb-vazia" />
+                          )}
+                          <div>
+                            <span title={v.titulo}>{v.titulo}</span>
+                            {v.itemBrinde && (
+                              <em
+                                className="fs-tag"
+                                title="A própria Shopee zerou o preço desse item — é o 'brinde' de uma promoção tipo kit/combo. O custo é real, o faturamento é R$0 por desenho da promoção."
+                              >
+                                Brinde (preço zerado pela Shopee)
+                              </em>
+                            )}
+                          </div>
+                        </div>
                       </td>
                       <td>{v.lojaNome}</td>
-                      <td className="financeiro-td-sku">{v.sku ?? "—"}</td>
-                      <td className="financeiro-td-sku">{v.orderSn}</td>
+                      <td className="fs-mono">{v.sku ?? "—"}</td>
+                      <td className="fs-mono">{v.orderSn}</td>
                       <td>{formatDataHora(v.dataCriacao)}</td>
-                      <td className="financeiro-th-numero">{formatCurrency(v.valorUnitario)}</td>
-                      <td className="financeiro-th-numero">{v.quantidade}</td>
-                      <td className="financeiro-th-numero">{formatCurrency(v.receitaTotal)}</td>
-                      <td className="financeiro-th-numero financeiro-td-custo">
-                        {v.custoTotal !== null ? formatCurrency(v.custoTotal) : "—"}
-                      </td>
-                      <td className="financeiro-th-numero financeiro-td-custo">{formatCurrency(v.impostoTotal)}</td>
-                      <td className="financeiro-th-numero financeiro-td-custo">{formatCurrency(v.taxaShopeeTotal)}</td>
+                      <td className="rp-num">{formatCurrency(v.valorUnitario)}</td>
+                      <td className="rp-num">{v.quantidade}</td>
+                      <td className="rp-num fs-forte">{formatCurrency(v.receitaTotal)}</td>
+                      <td className="rp-num fs-custo">{v.custoTotal !== null ? formatCurrency(v.custoTotal) : "—"}</td>
+                      <td className="rp-num fs-custo">{formatCurrency(v.impostoTotal)}</td>
+                      <td className="rp-num fs-custo">{formatCurrency(v.taxaShopeeTotal)}</td>
                       <td
-                        className="financeiro-th-numero financeiro-td-custo"
+                        className="rp-num fs-custo"
                         title={
                           v.comissaoAfiliadoEstimada
                             ? "Estimativa: a Shopee ainda não informou o afiliado desta venda (só informa quando o pedido é concluído). O valor é a taxa média de afiliado deste anúncio nos pedidos já pagos aplicada a esta venda. A margem desta linha NÃO desconta esse valor; o total no topo desconta."
@@ -452,27 +487,24 @@ export function FinanceiroShopee() {
                         }
                       >
                         {v.comissaoAfiliadoEstimada ? (
-                          <>
-                            ~{formatCurrency(v.comissaoAfiliadoTotal)}
-                            <br />
-                            <small>
-                              <i>pendente (estim.)</i>
-                            </small>
-                          </>
+                          <div className="rp-celula-dupla">
+                            <span>~{formatCurrency(v.comissaoAfiliadoTotal)}</span>
+                            <small>pendente (estim.)</small>
+                          </div>
                         ) : (
                           formatCurrency(v.comissaoAfiliadoTotal)
                         )}
                       </td>
-                      <td className="financeiro-th-numero financeiro-td-custo">{formatCurrency(v.cupomVendedorTotal)}</td>
-                      <td className="financeiro-th-numero financeiro-td-custo">{formatCurrency(v.freteVendedorTotal)}</td>
+                      <td className="rp-num fs-custo">{formatCurrency(v.cupomVendedorTotal)}</td>
+                      <td className="rp-num fs-custo">{formatCurrency(v.freteVendedorTotal)}</td>
                       <td
-                        className="financeiro-th-numero financeiro-td-custo"
+                        className="rp-num fs-custo"
                         title="Taxa de Devolução Fácil e outros descontos do extrato da Shopee que as outras colunas não explicam."
                       >
                         {formatCurrency(v.outrasTaxasTotal)}
                       </td>
                       <td
-                        className={`financeiro-th-numero financeiro-linha-margem ${classeMargem(margemLinhaPercentual(v))}`}
+                        className={`rp-num fs-forte ${classeMargem(margemLinhaPercentual(v))}`}
                         title={
                           v.comissaoAfiliadoEstimada
                             ? "Margem ANTES do afiliado (pendente). Se esta venda for de afiliado, a margem real será menor."
@@ -483,15 +515,21 @@ export function FinanceiroShopee() {
                           ? `${formatCurrency(margemLinha(v) ?? 0)}${v.comissaoAfiliadoEstimada ? "*" : ""}`
                           : "não cadastrado"}
                       </td>
-                      <td className={`financeiro-th-numero financeiro-linha-margem ${classeMargem(margemLinhaPercentual(v))}`}>
-                        {margemLinhaPercentual(v) !== null ? `${margemLinhaPercentual(v)!.toFixed(2)}%` : "—"}
+                      <td className="rp-num">
+                        {margemLinhaPercentual(v) !== null ? (
+                          <span className={`fs-pilula ${classePilula(margemLinhaPercentual(v))}`}>
+                            {margemLinhaPercentual(v)!.toFixed(2).replace(".", ",")}%
+                          </span>
+                        ) : (
+                          "—"
+                        )}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          )}
+          </section>
         </>
       )}
     </div>

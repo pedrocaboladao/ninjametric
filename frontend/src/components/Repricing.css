@@ -1,5 +1,5 @@
-/* Tema claro isolado em .rp (o resto do painel é escuro), usado pelo Repricing
-   e pela Curva ABC. Não usa as variáveis do site de propósito. */
+/* Tema claro isolado em .rp (o resto do painel é escuro), usado pelo Repricing,
+   pela Curva ABC e pelo Feed de vendas Shopee. Não usa as variáveis do site de propósito. */
 .rp {
   --rp-fundo: #f6f6f3;
   --rp-cartao: #ffffff;
