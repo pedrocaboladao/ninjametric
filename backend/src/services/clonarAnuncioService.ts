@@ -272,6 +272,10 @@ function mesclarAtributosPorId(...listas: MlAttribute[][]): MlAttribute[] {
   return [...porId.values()];
 }
 
+// Guardada junto dos GTINs recusados pra lembrar que o "produto sem código"
+// (EMPTY_GTIN_REASON) já foi tentado — não é um código de verdade.
+const MARCA_MOTIVO_SEM_GTIN = "EMPTY_GTIN_REASON";
+
 // Dígito verificador padrão EAN-13/GTIN-13 (GS1 General Specifications).
 function calcularDigitoVerificadorEan13(doze: string): number {
   let soma = 0;
@@ -308,12 +312,19 @@ async function corrigirPayload(
   atributosOriginaisCompletos: MlAttribute[],
   lojaId: number,
   valoresJaSimplificados: Set<string>,
+  gtinsRecusados: Set<string>,
   tituloOriginal?: string
 ): Promise<NovoItemPayload | null> {
   let payload = payloadEntrada;
   let ajustou = false;
 
     if (requerRemoverGtin(err)) {
+      // Anota o código recusado: se depois a categoria disser que o GTIN é
+      // obrigatório, não pode mandar o mesmo de novo (era o vai-e-volta que
+      // gastava todas as tentativas e terminava em "GTIN obrigatório").
+      for (const a of payload.attributes) {
+        if (a.id === "GTIN" && a.value_name) gtinsRecusados.add(a.value_name);
+      }
       payload = { ...payload, attributes: payload.attributes.filter((a) => a.id !== "GTIN") };
       ajustou = true;
     }
@@ -370,26 +381,44 @@ async function corrigirPayload(
       ajustou = true;
     }
 
-    // GTIN obrigatório e faltando: se o original tinha um GTIN real,
-    // reaproveita. Se não tinha, gera um GTIN-13 válido dentro da faixa
-    // reservada da GS1 pra uso interno (nunca atribuída a produto real de
-    // ninguém) — decisão explícita do dono das lojas, ciente do risco.
+    // GTIN obrigatório e faltando, em ordem: (1) o GTIN do original, se ele
+    // tinha um e o Mercado Livre ainda não recusou; (2) um GTIN-13 válido
+    // dentro da faixa reservada da GS1 pra uso interno (nunca atribuída a
+    // produto real de ninguém) — decisão explícita do dono das lojas, ciente
+    // do risco; (3) se até esse foi recusado, a saída oficial do Mercado
+    // Livre pra GTIN "condicionalmente obrigatório": declarar o motivo de não
+    // ter código (EMPTY_GTIN_REASON = "O produto não tem código cadastrado").
+    // Achado ao vivo (categoria MLB277663): o GTIN do original era recusado,
+    // e o clone ficava reenviando o mesmo código até esgotar as tentativas.
     if (atributoObrigatorioFaltando(err, "GTIN")) {
       const gtinOriginal = atributosOriginaisCompletos.find((a) => a.id === "GTIN");
-      if (gtinOriginal) {
-        payload = { ...payload, attributes: [...payload.attributes, gtinOriginal] };
-      } else {
-        // Inclui loja + título/família na chave pra não gerar o mesmo GTIN
-        // ao clonar o mesmo produto em lojas diferentes ou em várias cópias.
-        const sku = atributosOriginaisCompletos.find((a) => a.id === "SELLER_SKU")?.value_name ?? "";
-        const chave = `${lojaId}|${sku}|${payload.title ?? payload.family_name ?? payload.category_id}`;
-        const gtinGerado = gerarGtinInterno(chave);
+      // Inclui loja + título/família na chave pra não gerar o mesmo GTIN
+      // ao clonar o mesmo produto em lojas diferentes ou em várias cópias.
+      const sku = atributosOriginaisCompletos.find((a) => a.id === "SELLER_SKU")?.value_name ?? "";
+      const chave = `${lojaId}|${sku}|${payload.title ?? payload.family_name ?? payload.category_id}`;
+      const gtinGerado = gerarGtinInterno(chave);
+      const semGtin = payload.attributes.filter((a) => a.id !== "GTIN" && a.id !== "EMPTY_GTIN_REASON");
+
+      if (gtinOriginal?.value_name && !gtinsRecusados.has(gtinOriginal.value_name)) {
+        payload = { ...payload, attributes: [...semGtin, gtinOriginal] };
+        ajustou = true;
+      } else if (!gtinsRecusados.has(gtinGerado)) {
+        payload = { ...payload, attributes: [...semGtin, { id: "GTIN", value_name: gtinGerado }] };
+        ajustou = true;
+      } else if (!gtinsRecusados.has(MARCA_MOTIVO_SEM_GTIN)) {
+        gtinsRecusados.add(MARCA_MOTIVO_SEM_GTIN);
         payload = {
           ...payload,
-          attributes: [...payload.attributes.filter((a) => a.id !== "GTIN"), { id: "GTIN", value_name: gtinGerado }],
+          attributes: [...semGtin, { id: "EMPTY_GTIN_REASON", value_id: "17055160", value_name: "O produto não tem código cadastrado" }],
         };
+        ajustou = true;
+      } else {
+        throw new Error(
+          "A categoria de destino exige o código de barras (GTIN) e o Mercado Livre recusou todos os que deu pra " +
+            "tentar (o do anúncio original, um código interno e a opção \"produto sem código\"). Confira o GTIN do " +
+            "anúncio original no Mercado Livre e clone de novo."
+        );
       }
-      ajustou = true;
     }
 
     // Qualquer OUTRO atributo obrigatório citado no erro (fora os casos
@@ -467,7 +496,9 @@ async function corrigirPayload(
 // Cada rodada de validação do Mercado Livre costuma revelar um problema por
 // vez (corrige o GTIN, aí reclama da cubagem, aí do valor de um atributo...)
 // — por isso tenta algumas vezes, em vez de corrigir uma vez só e desistir.
-const MAX_TENTATIVAS_CRIACAO = 5;
+// Só o GTIN pode gastar até 4 rodadas (original recusado → código interno →
+// recusado → "produto sem código"), daí a folga.
+const MAX_TENTATIVAS_CRIACAO = 7;
 
 async function criarItemComFallbacks(
   lojaId: number,
@@ -489,6 +520,7 @@ async function criarItemComFallbacks(
     })),
   };
   const valoresJaSimplificados = new Set<string>();
+  const gtinsRecusados = new Set<string>();
 
   for (let tentativa = 1; tentativa <= MAX_TENTATIVAS_CRIACAO; tentativa++) {
     try {
@@ -500,6 +532,7 @@ async function criarItemComFallbacks(
         atributosOriginaisCompletos,
         lojaId,
         valoresJaSimplificados,
+        gtinsRecusados,
         tituloOriginal
       );
       // Nada reconhecível pra corrigir: o erro real é mais útil pro dono do
