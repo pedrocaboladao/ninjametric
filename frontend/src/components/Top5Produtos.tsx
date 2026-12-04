@@ -20,7 +20,7 @@ interface ProdutoAgregado {
 }
 
 // "claro" é o visual das telas de tema claro (.rp), hoje o feed da Shopee: cartão
-// branco, foto maior e uma barra fina comparando as unidades com o 1º lugar.
+// branco, foto maior e título em até duas linhas.
 export function Top5Produtos({ vendas, variante = "escuro" }: { vendas: VendaParaTop5[]; variante?: "escuro" | "claro" }) {
   const top5 = useMemo(() => {
     const porItem = new Map<string, ProdutoAgregado>();
@@ -50,7 +50,6 @@ export function Top5Produtos({ vendas, variante = "escuro" }: { vendas: VendaPar
   if (top5.length === 0) return null;
 
   if (variante === "claro") {
-    const maior = top5[0].quantidade;
     return (
       <section className="rp-cartao fs-top5">
         <h2>Top 5 produtos vendidos</h2>
@@ -63,12 +62,9 @@ export function Top5Produtos({ vendas, variante = "escuro" }: { vendas: VendaPar
               ) : (
                 <div className="fs-top5-sem-foto" />
               )}
-              <div className="fs-top5-info">
-                <span title={p.titulo}>{p.titulo}</span>
-                <div className="fs-top5-barra">
-                  <i style={{ width: `${maior > 0 ? Math.max((p.quantidade / maior) * 100, 3) : 0}%` }} />
-                </div>
-              </div>
+              <span className="fs-top5-titulo" title={p.titulo}>
+                {p.titulo}
+              </span>
               <div className="fs-top5-numeros">
                 <b>{p.quantidade} un.</b>
                 <small>{formatCurrency(p.receitaTotal)}</small>

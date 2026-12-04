@@ -318,34 +318,16 @@
   object-fit: cover;
 }
 
-.fs-top5-info {
+.fs-top5-titulo {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.fs-top5-info > span {
   font-size: 13.5px;
   font-weight: 600;
-  white-space: nowrap;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.fs-top5-barra {
-  height: 6px;
-  border-radius: 999px;
-  background: #efeee9;
-  overflow: hidden;
-}
-
-.fs-top5-barra i {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: var(--rp-trilho);
 }
 
 .fs-top5-numeros {
