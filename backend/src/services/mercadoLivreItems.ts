@@ -229,8 +229,6 @@ export interface MlItemFull {
   pictures: MlPicture[];
   attributes: MlAttribute[];
   variations: MlVariation[];
-  // Id do vídeo do YouTube anexado ao anúncio (null quando não tem vídeo).
-  video_id?: string | null;
   // Presente quando a conta é cadastrada como "Marca" (loja oficial) no
   // Mercado Livre — nesse caso, TODO anúncio novo exige esse valor (ver
   // officialStoreIdInvalido/obterOfficialStoreIdDaLoja).

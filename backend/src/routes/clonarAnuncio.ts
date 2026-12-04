@@ -1,7 +1,5 @@
 import { Router } from "express";
-import { spawn } from "child_process";
-import ytdl from "@distube/ytdl-core";
-import { montarPreview, publicarClone, resolverVideoDoAnuncio } from "../services/clonarAnuncioService";
+import { montarPreview, publicarClone } from "../services/clonarAnuncioService";
 import { temAcessoLojaParaClonagem, lojasEfetivasParaClonagem } from "../services/usuariosService";
 import { listLojas } from "../services/tokenStore";
 import {
@@ -199,106 +197,6 @@ clonarAnuncioRouter.get("/promo-diag", async (req, res) => {
   } catch (err: any) {
     res.status(400).json({ error: err?.response?.data?.message ?? err?.message ?? "Falha ao buscar o diagnóstico." });
   }
-});
-
-// Baixa o vídeo do YouTube anexado a um anúncio (campo video_id) — só
-// funciona pra anúncio de uma loja que o usuário tem acesso pra clonagem,
-// mesma regra do resto do módulo. O YouTube não tem endpoint oficial de
-// download; @distube/ytdl-core replica o jeito que o player carrega o vídeo
-// (mesma técnica usada por qualquer downloader — pode quebrar se o YouTube
-// mudar algo do lado deles, sem aviso prévio).
-clonarAnuncioRouter.get("/video", async (req, res) => {
-  const url = typeof req.query.url === "string" ? req.query.url : "";
-  if (!url.trim()) {
-    res.status(400).json({ error: "Informe ?url=<link do anúncio>." });
-    return;
-  }
-  const usuario = req.usuario!;
-
-  try {
-    const video = await resolverVideoDoAnuncio(url.trim(), lojasEfetivasParaClonagem(usuario));
-    const youtubeUrl = `https://www.youtube.com/watch?v=${video.videoId}`;
-    const info = await ytdl.getInfo(youtubeUrl);
-    const formato = ytdl.chooseFormat(info.formats, { quality: "highest", filter: "audioandvideo" });
-    if (!formato) {
-      res.status(500).json({ error: "Não achou um formato de vídeo+áudio combinado pra baixar." });
-      return;
-    }
-
-    const nomeArquivo = `${video.mlb}-${video.titulo}`
-      .replace(/[^\w\s-]/g, "")
-      .trim()
-      .slice(0, 80);
-    res.setHeader("Content-Type", formato.mimeType?.split(";")[0] ?? "video/mp4");
-    res.setHeader("Content-Disposition", `attachment; filename="${nomeArquivo || video.mlb}.mp4"`);
-
-    ytdl.downloadFromInfo(info, { format: formato }).pipe(res);
-  } catch (err) {
-    console.error("Erro ao baixar vídeo do anúncio:", err);
-    const mensagem = err instanceof Error ? err.message : "Falha ao baixar o vídeo.";
-    if (!res.headersSent) res.status(400).json({ error: mensagem });
-  }
-});
-
-// Domínios de CDN estática do Mercado Livre — únicos aceitos aqui. Sem essa
-// checagem, a rota vira um proxy pra baixar QUALQUER url que alguém mandar
-// (SSRF), já que ela só repassa o que o ffmpeg buscar.
-const DOMINIOS_HLS_PERMITIDOS = [".mlstatic.com"];
-
-function dominioPermitido(url: string): boolean {
-  try {
-    const { hostname, protocol } = new URL(url);
-    return protocol === "https:" && DOMINIOS_HLS_PERMITIDOS.some((d) => hostname.endsWith(d));
-  } catch {
-    return false;
-  }
-}
-
-// Baixa o vídeo "Clips" do Mercado Livre (substituiu o YouTube em set/2024,
-// ver comentário em resolverVideoDoAnuncio) a partir da URL do manifesto
-// .m3u8 — não existe API acessível pra descobrir essa URL sozinha pra loja
-// local (só existe uma API de Clips documentada, e é exclusiva do programa
-// Global Selling — devolveu 403 pro nosso app comum). O usuário pega a URL
-// no DevTools do navegador (aba Rede, filtro Media) e cola aqui; o ffmpeg
-// remuxa (sem recodificar, -c copy) pra um mp4 de verdade.
-clonarAnuncioRouter.get("/video-hls", (req, res) => {
-  const url = typeof req.query.url === "string" ? req.query.url : "";
-  if (!dominioPermitido(url)) {
-    res.status(400).json({ error: "Informe uma URL .m3u8 válida do domínio mlstatic.com." });
-    return;
-  }
-
-  res.setHeader("Content-Type", "video/mp4");
-  res.setHeader("Content-Disposition", 'attachment; filename="video.mp4"');
-
-  const ffmpeg = spawn("ffmpeg", [
-    "-i", url,
-    "-c", "copy",
-    "-bsf:a", "aac_adtstoasc",
-    "-movflags", "frag_keyframe+empty_moov",
-    "-f", "mp4",
-    "pipe:1",
-  ]);
-
-  let stderr = "";
-  ffmpeg.stderr.on("data", (chunk) => {
-    stderr += chunk.toString();
-  });
-  ffmpeg.stdout.pipe(res);
-  ffmpeg.on("error", (err) => {
-    console.error("Erro ao rodar ffmpeg:", err);
-    if (!res.headersSent) res.status(500).json({ error: "ffmpeg não encontrado no servidor." });
-  });
-  ffmpeg.on("close", (code) => {
-    if (code !== 0) {
-      console.error(`ffmpeg saiu com código ${code}:`, stderr.slice(-2000));
-      if (!res.headersSent) {
-        res.status(400).json({ error: "Falha ao processar o vídeo — confira se a URL ainda é válida (elas expiram)." });
-      } else {
-        res.end();
-      }
-    }
-  });
 });
 
 clonarAnuncioRouter.post("/preview", async (req, res) => {
