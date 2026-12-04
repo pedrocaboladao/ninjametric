@@ -13,6 +13,16 @@ export interface Discrepancia {
   resposta: string | null;
 }
 
+// Uma das lojas nossas que vendem na mesma página de catálogo — a tela
+// pergunta de qual é a discrepância quando o link não diz.
+export interface OpcaoDeLoja {
+  lojaId: number;
+  lojaNome: string;
+  mlb: string;
+  preco: number;
+  tipo: string | null;
+}
+
 export interface VendaRecente {
   margemPercentual: number | null;
   dataVenda: string;

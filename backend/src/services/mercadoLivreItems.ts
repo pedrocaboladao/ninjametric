@@ -301,6 +301,42 @@ export async function extrairItemIdDaUrl(url: string): Promise<IdentificadorAnun
   return resolvido;
 }
 
+export interface LinkDeCatalogo {
+  // código da PÁGINA de catálogo (o que vem depois de "/p/")
+  produtoId: string;
+  // anúncio que a página estava mostrando, quando o link diz
+  itemIdNoLink: string | null;
+}
+
+function lerLinkDeCatalogo(url: string): LinkDeCatalogo | null {
+  const caminho = url.split(/[?#]/)[0];
+  const produto = caminho.match(/\/p\/(MLB\d+)/i);
+  if (!produto) return null;
+
+  let resto = url.slice(caminho.length);
+  try {
+    resto = decodeURIComponent(resto);
+  } catch {
+    // parâmetro mal formado: procura no texto cru mesmo
+  }
+  // "pdp_filters=item_id:MLB..." é o anúncio que a página foi aberta mostrando;
+  // "wid=MLB..." é o anúncio do cartão clicado na busca.
+  const item = resto.match(/item_id[:=](MLB\d+)/i) ?? resto.match(/[?&#]wid=(MLB\d+)/i);
+  return { produtoId: produto[1].toUpperCase(), itemIdNoLink: item ? item[1].toUpperCase() : null };
+}
+
+// Link de página de catálogo ("mercadolivre.com.br/<nome>/p/MLB123"): o código
+// do caminho é o da PÁGINA, dividida por todos os vendedores, e não o de um
+// anúncio — por isso extrairItemIdDaUrl não serve pra ele (devolveria o código
+// da página como se fosse anúncio, e nenhuma loja é dona dele). Devolve null
+// quando o link não é de catálogo.
+export async function extrairCatalogoDaUrl(url: string): Promise<LinkDeCatalogo | null> {
+  const direto = lerLinkDeCatalogo(url);
+  if (direto) return direto;
+  if (extrairDoCaminho(url)) return null;
+  return lerLinkDeCatalogo(await resolveRedirect(url));
+}
+
 // Resolve um user_product_id (link "/up/MLBU...") pro item_id de fato — só
 // funciona com o token da conta dona do produto (mesma regra dos itens).
 export async function resolverItemIdPorUserProduct(

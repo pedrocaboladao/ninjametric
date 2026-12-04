@@ -63,6 +63,10 @@ The Product Ads endpoints require a path the public docs don't show correctly: `
 
 ML's Ads API does **not** expose spend from deleted/excluded campaigns through any known mechanism — the live API "forgets" a campaign's history once it's deleted. This is why `ads_gasto_diario` exists: a snapshot table populated every 4h (`capturarGastoAdsDoDia`, scheduled via `iniciarSnapshotAds` in `adsService.ts`) that preserves cost before a deletion can erase it. `obterGastoAdsHistorico` merges snapshot (for closed/past days — immune to deletion) with a live fetch (always for "today", since today's snapshot can be stale by design; uses `max(live, snapshot)` per loja to avoid losing same-day-deleted-campaign history).
 
+Página de catálogo (`mercadolivre.com.br/<nome>/p/MLB123`): o código do link é o da **página**, dividida por vários vendedores, não o de um anúncio — e o ML não diz quem vende nela (`/products/{id}/items` dá 403 PolicyAgent, `/products/{id}` vem com `buy_box_winner` nulo, e o filtro `catalog_product_id` em `/users/{id}/items/search` é ignorado). Pra achar o anúncio nosso a partir desse link, o caminho é o inverso: listar os anúncios de catálogo de cada loja (`listarAnunciosDeCatalogoAtivos`) e casar pelo `catalog_product_id`. Hoje só a Discrepância faz isso (`localizarAnuncio` em `discrepanciasService.ts`), e pergunta a loja na tela quando mais de uma nossa vende na mesma página; o clonador ainda não entende link de catálogo.
+
+Alguns anúncios fazem o lote `/items?ids=` **inteiro** voltar 403 `ResourceDeprecated` (medido: 13 de 233 anúncios de catálogo da Catedral, sempre os mesmos), mas respondem normal lidos um a um por `/items/{id}`. `getItemsBasicInfo` tenta o plano B item por item ainda pelo lote, então esses anúncios ficam de fora de quem depende dela.
+
 ### Financeiro vs Contas a pagar/receber
 
 These are deliberately separate and non-overlapping:

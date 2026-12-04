@@ -1,4 +1,10 @@
-import type { Discrepancia, RankingDiscrepancias, UltimasVendasResposta, DiscrepanciaCorrigida } from "../types/discrepancias";
+import type {
+  Discrepancia,
+  RankingDiscrepancias,
+  UltimasVendasResposta,
+  DiscrepanciaCorrigida,
+  OpcaoDeLoja,
+} from "../types/discrepancias";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4000";
 
@@ -16,13 +22,33 @@ export async function fetchDiscrepancias(): Promise<Discrepancia[]> {
   return data.discrepancias;
 }
 
-export async function criarDiscrepancia(link: string): Promise<Discrepancia> {
+// O link é de uma página de catálogo com anúncio de mais de uma loja nossa:
+// o servidor devolve as opções em vez de adivinhar.
+export class EscolhaDeLojaNecessaria extends Error {
+  opcoes: OpcaoDeLoja[];
+  constructor(mensagem: string, opcoes: OpcaoDeLoja[]) {
+    super(mensagem);
+    this.opcoes = opcoes;
+  }
+}
+
+export async function criarDiscrepancia(
+  link: string,
+  escolha?: { lojaId: number; mlb: string }
+): Promise<Discrepancia> {
   const res = await fetch(`${API_BASE}/api/discrepancias`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "include",
-    body: JSON.stringify({ link }),
+    body: JSON.stringify(escolha ? { link, escolha } : { link }),
   });
+  if (res.status === 409) {
+    const data = await res.json().catch(() => null);
+    if (Array.isArray(data?.opcoes)) {
+      throw new EscolhaDeLojaNecessaria(data.error ?? "Escolha a loja.", data.opcoes);
+    }
+    throw new Error(data?.error ?? "Erro 409");
+  }
   const data = await tratarResposta<{ discrepancia: Discrepancia }>(res);
   return data.discrepancia;
 }

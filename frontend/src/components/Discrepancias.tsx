@@ -7,6 +7,7 @@ import {
   fetchUltimasVendas,
   salvarRespostaDiscrepancia,
   fetchDiscrepanciasCorrigidas,
+  EscolhaDeLojaNecessaria,
 } from "../api/discrepancias";
 import type {
   Discrepancia,
@@ -15,6 +16,7 @@ import type {
   VendaRecente,
   PrecoOficial,
   DiscrepanciaCorrigida,
+  OpcaoDeLoja,
 } from "../types/discrepancias";
 import type { Usuario } from "../types/usuarios";
 import { corDaLoja, formatDataHora, formatCurrency } from "../utils/format";
@@ -184,6 +186,9 @@ function ListaDiscrepancias({ usuario }: Props) {
   const [link, setLink] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  // Link de página de catálogo com anúncio de mais de uma loja nossa: o
+  // servidor não adivinha, devolve as lojas e a pessoa escolhe aqui.
+  const [opcoes, setOpcoes] = useState<OpcaoDeLoja[] | null>(null);
 
   const carregar = useCallback(async () => {
     try {
@@ -197,20 +202,29 @@ function ListaDiscrepancias({ usuario }: Props) {
     carregar();
   }, [carregar]);
 
-  async function handleCadastrar(e: React.FormEvent) {
-    e.preventDefault();
+  async function cadastrar(escolha?: OpcaoDeLoja) {
     if (!link.trim() || enviando) return;
     setEnviando(true);
     setErro(null);
     try {
-      await criarDiscrepancia(link.trim());
+      await criarDiscrepancia(link.trim(), escolha ? { lojaId: escolha.lojaId, mlb: escolha.mlb } : undefined);
       setLink("");
+      setOpcoes(null);
       await carregar();
     } catch (err) {
-      setErro(err instanceof Error ? err.message : "Falha ao cadastrar.");
+      if (err instanceof EscolhaDeLojaNecessaria) {
+        setOpcoes(err.opcoes);
+      } else {
+        setErro(err instanceof Error ? err.message : "Falha ao cadastrar.");
+      }
     } finally {
       setEnviando(false);
     }
+  }
+
+  function handleCadastrar(e: React.FormEvent) {
+    e.preventDefault();
+    cadastrar();
   }
 
   async function handleExcluir(id: number) {
@@ -229,7 +243,10 @@ function ListaDiscrepancias({ usuario }: Props) {
           className="clonar-input"
           placeholder="Cole o link do anúncio com preço discrepante"
           value={link}
-          onChange={(e) => setLink(e.target.value)}
+          onChange={(e) => {
+            setLink(e.target.value);
+            setOpcoes(null);
+          }}
         />
         <button type="submit" className="btn-responder" disabled={!link.trim() || enviando}>
           {enviando ? "Cadastrando..." : "Cadastrar"}
@@ -237,6 +254,35 @@ function ListaDiscrepancias({ usuario }: Props) {
       </form>
 
       {erro && <div className="state-message state-error">{erro}</div>}
+
+      {opcoes && (
+        <div className="pergunta-item discrepancia-escolha">
+          <p className="pergunta-texto">
+            <b>De qual loja é a discrepância?</b>
+          </p>
+          <div className="pergunta-meta">
+            Esse link é de uma página de catálogo do Mercado Livre, onde mais de uma loja nossa vende. Escolha a que
+            está com o preço fora do combinado:
+          </div>
+          <div className="discrepancia-escolha-lista">
+            {opcoes.map((o) => (
+              <button
+                key={o.mlb}
+                type="button"
+                className="btn-secundario discrepancia-escolha-opcao"
+                disabled={enviando}
+                onClick={() => cadastrar(o)}
+              >
+                <i className="ranking-dot" style={{ background: corDaLoja(o.lojaId) }} />
+                <b>{o.lojaNome}</b>
+                <span>{formatCurrency(o.preco)}</span>
+                {o.tipo && <span className="discrepancia-escolha-detalhe">{o.tipo}</span>}
+                <span className="discrepancia-escolha-detalhe">{o.mlb}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {itens === null && <div className="state-message">Carregando...</div>}
       {itens !== null && itens.length === 0 && (

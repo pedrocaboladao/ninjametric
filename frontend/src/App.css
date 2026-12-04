@@ -7599,3 +7599,23 @@ button.contas-cartao:hover {
   color: #fbbf24;
   white-space: nowrap;
 }
+
+/* Discrepâncias: pergunta "de qual loja?" quando o link é de página de catálogo */
+.discrepancia-escolha-lista {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.discrepancia-escolha-opcao {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.discrepancia-escolha-detalhe {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+

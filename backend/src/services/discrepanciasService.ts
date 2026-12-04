@@ -2,6 +2,7 @@ import { pool } from "../db/pool";
 import { listLojas } from "./tokenStore";
 import {
   extrairItemIdDaUrl,
+  extrairCatalogoDaUrl,
   getItemFullComToken,
   resolverItemIdPorUserProduct,
   extrairSkuDoItem,
@@ -10,6 +11,7 @@ import {
 } from "./mercadoLivreItems";
 import { listarVendasFinanceiras, normalizarSku } from "./financeiroService";
 import { listarProdutos } from "./produtosService";
+import { listarAnunciosDeCatalogoAtivos } from "./mercadoLivreApi";
 
 // Mesmo padrão de "tentar o token de cada loja até achar a dona" já usado
 // (duplicado, não exportado) em clonarAnuncioService.ts e
@@ -34,6 +36,158 @@ async function encontrarLojaDoAnuncio(identificador: IdentificadorAnuncio): Prom
   }
 
   throw new Error("Esse anúncio não pertence a nenhuma das nossas lojas — confira o link.");
+}
+
+// ---------------------------------------------------------------------------
+// Link de página de catálogo
+//
+// Quem abre um anúncio de catálogo como comprador cai em
+// "mercadolivre.com.br/<nome>/p/MLB123", e é esse link que a pessoa cola. O
+// código ali é o da PÁGINA, dividida por todos os vendedores — não é de
+// anúncio nenhum, então a busca "de quem é esse MLB" nunca achava dono e a
+// tela respondia que o anúncio não era nosso. Achado com a Imperium Collor,
+// que tem bastante anúncio em catálogo: até então nenhuma discrepância tinha
+// sido cadastrada por link de catálogo, de loja nenhuma.
+//
+// O Mercado Livre não diz quem vende numa página: /products/{id}/items dá 403
+// (PolicyAgent), /products/{id} vem com buy_box_winner nulo e o filtro
+// catalog_product_id em /users/{id}/items/search é ignorado (devolve a loja
+// inteira). O caminho que sobra é o inverso: listar os anúncios de catálogo
+// de cada loja nossa (são poucos) e ver quais apontam pra página do link.
+// ---------------------------------------------------------------------------
+
+export interface OpcaoDeLoja {
+  lojaId: number;
+  lojaNome: string;
+  mlb: string;
+  preco: number;
+  // "Clássico" / "Premium", pra separar dois anúncios da mesma loja na mesma página
+  tipo: string | null;
+}
+
+// A página de catálogo tem anúncio de mais de uma loja nossa e o link não diz
+// qual a pessoa estava vendo. A rota devolve as opções e a tela pergunta.
+export class EscolhaDeLojaNecessaria extends Error {
+  opcoes: OpcaoDeLoja[];
+  constructor(opcoes: OpcaoDeLoja[]) {
+    super("Essa página de catálogo tem anúncio de mais de uma loja nossa. Escolha de qual é a discrepância.");
+    this.opcoes = opcoes;
+  }
+}
+
+const TTL_CATALOGO_MS = 15 * 60 * 1000;
+const NOME_TIPO_ANUNCIO: Record<string, string> = { gold_special: "Clássico", gold_pro: "Premium" };
+
+type AnuncioDeCatalogo = Omit<OpcaoDeLoja, "lojaId" | "lojaNome">;
+const cacheCatalogoPorLoja = new Map<number, { em: number; porPagina: Map<string, AnuncioDeCatalogo[]> }>();
+
+async function catalogoDaLoja(lojaId: number, mlUserId: number, ignorarCache: boolean): Promise<Map<string, AnuncioDeCatalogo[]>> {
+  const guardado = cacheCatalogoPorLoja.get(lojaId);
+  if (!ignorarCache && guardado && Date.now() - guardado.em < TTL_CATALOGO_MS) return guardado.porPagina;
+
+  const itens = await listarAnunciosDeCatalogoAtivos(lojaId, mlUserId);
+  const porPagina = new Map<string, AnuncioDeCatalogo[]>();
+  for (const item of itens) {
+    if (!item.catalog_product_id) continue;
+    const lista = porPagina.get(item.catalog_product_id) ?? [];
+    lista.push({
+      mlb: item.id,
+      preco: item.price,
+      tipo: item.listing_type_id ? NOME_TIPO_ANUNCIO[item.listing_type_id] ?? null : null,
+    });
+    porPagina.set(item.catalog_product_id, lista);
+  }
+  cacheCatalogoPorLoja.set(lojaId, { em: Date.now(), porPagina });
+  return porPagina;
+}
+
+async function anunciosNossosNaPagina(produtoId: string, ignorarCache = false): Promise<OpcaoDeLoja[]> {
+  const lojas = (await listLojas()).filter((l) => l.ml_user_id !== null);
+  let usouCache = false;
+  const porLoja = await Promise.all(
+    lojas.map(async (loja): Promise<OpcaoDeLoja[]> => {
+      try {
+        const guardado = cacheCatalogoPorLoja.get(loja.id);
+        if (!ignorarCache && guardado && Date.now() - guardado.em < TTL_CATALOGO_MS) usouCache = true;
+        const porPagina = await catalogoDaLoja(loja.id, loja.ml_user_id as number, ignorarCache);
+        return (porPagina.get(produtoId) ?? []).map((a) => ({ lojaId: loja.id, lojaNome: loja.nome, ...a }));
+      } catch (err) {
+        // loja com token vencido não pode derrubar a busca nas outras
+        console.error(`Discrepâncias: falha ao ler o catálogo da loja ${loja.id}:`, err);
+        return [];
+      }
+    })
+  );
+  // A mesma loja às vezes tem vários anúncios iguais na mesma página (mesmo
+  // preço e tipo). Pra discrepância de preço tanto faz qual deles — fica um só,
+  // senão a tela perguntaria entre opções idênticas.
+  const vistos = new Set<string>();
+  const achados = porLoja
+    .flat()
+    .sort((a, b) => a.preco - b.preco || a.lojaId - b.lojaId || a.mlb.localeCompare(b.mlb))
+    .filter((a) => {
+      const chave = `${a.lojaId}|${a.preco}|${a.tipo}`;
+      if (vistos.has(chave)) return false;
+      vistos.add(chave);
+      return true;
+    });
+  // Anúncio que entrou em catálogo depois da última leitura: relê uma vez
+  // antes de dizer que não é nosso.
+  if (achados.length === 0 && usouCache) return anunciosNossosNaPagina(produtoId, true);
+  return achados;
+}
+
+// null quando nenhuma loja nossa vende nessa página.
+async function localizarPelaPagina(produtoId: string): Promise<{ lojaId: number; item: MlItemFull } | null> {
+  const opcoes = await anunciosNossosNaPagina(produtoId);
+  if (opcoes.length === 0) return null;
+  if (opcoes.length > 1) throw new EscolhaDeLojaNecessaria(opcoes);
+  return { lojaId: opcoes[0].lojaId, item: await getItemFullComToken(opcoes[0].lojaId, opcoes[0].mlb) };
+}
+
+export interface EscolhaDeAnuncio {
+  lojaId: number;
+  mlb: string;
+}
+
+async function localizarAnuncio(link: string, escolha?: EscolhaDeAnuncio): Promise<{ lojaId: number; item: MlItemFull }> {
+  // Resposta da pergunta "de qual loja?". O token de uma loja só lê anúncio
+  // dela mesma, então não tem como a escolha apontar pra anúncio de fora.
+  if (escolha) {
+    try {
+      return { lojaId: escolha.lojaId, item: await getItemFullComToken(escolha.lojaId, escolha.mlb) };
+    } catch {
+      throw new Error("Não consegui abrir o anúncio escolhido. Cole o link de novo e tente outra vez.");
+    }
+  }
+
+  const catalogo = await extrairCatalogoDaUrl(link);
+  if (catalogo) {
+    if (catalogo.itemIdNoLink) {
+      try {
+        return await encontrarLojaDoAnuncio({ tipo: "item", id: catalogo.itemIdNoLink });
+      } catch {
+        // o anúncio em destaque no link é de concorrente; segue pela página
+      }
+    }
+    const achado = await localizarPelaPagina(catalogo.produtoId);
+    if (achado) return achado;
+    throw new Error(
+      "Esse link é de uma página de catálogo do Mercado Livre e nenhuma das nossas lojas tem anúncio ativo nela — confira o link."
+    );
+  }
+
+  const identificador = await extrairItemIdDaUrl(link);
+  try {
+    return await encontrarLojaDoAnuncio(identificador);
+  } catch (err) {
+    // Código de página de catálogo colado sem o "/p/" (só o MLB, por exemplo)
+    // parece código de anúncio e não acha dono: tenta como página antes de recusar.
+    if (identificador.tipo !== "item") throw err;
+    const achado = await localizarPelaPagina(identificador.id);
+    if (!achado) throw err;
+    return achado;
+  }
 }
 
 export interface Discrepancia {
@@ -103,9 +257,12 @@ function extrairSkuComFallback(item: MlItemFull): string | null {
   return extrairSkuDoItem(item) ?? (item.variations?.[0] ? extrairSkuDoItem(item.variations[0]) ?? null : null);
 }
 
-export async function registrarDiscrepancia(usuarioId: number, link: string): Promise<Discrepancia> {
-  const identificador = await extrairItemIdDaUrl(link);
-  const { lojaId, item } = await encontrarLojaDoAnuncio(identificador);
+export async function registrarDiscrepancia(
+  usuarioId: number,
+  link: string,
+  escolha?: EscolhaDeAnuncio
+): Promise<Discrepancia> {
+  const { lojaId, item } = await localizarAnuncio(link, escolha);
   const sku = extrairSkuComFallback(item);
 
   const { rows } = await pool.query<{ id: number }>(

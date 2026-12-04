@@ -245,6 +245,81 @@ export interface MlItemCampanha {
 // promocoesService.descobrirCampanhas): não tem outro jeito de achar
 // "quais anúncios estão em promoção" sem checar anúncio por anúncio, já
 // que o Mercado Livre não tem endpoint de "listar minhas campanhas".
+// Só os anúncios ativos que estão em página de catálogo. Separado de
+// listarItensAtivos porque a Discrepância precisa só destes (pra descobrir de
+// qual loja é o anúncio quando o link colado é o da página de catálogo) e ler
+// a loja inteira pra isso seria caro à toa.
+export async function listarItensDeCatalogoAtivos(lojaId: number, mlUserId: number): Promise<string[]> {
+  const accessToken = await getValidAccessToken(lojaId);
+  const itens: string[] = [];
+  for (let offset = 0; offset < 1000; offset += 50) {
+    const { data } = await axios.get<{ results: string[] }>(`${ML_API_BASE}/users/${mlUserId}/items/search`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      params: { status: "active", catalog_listing: "true", offset, limit: 50 },
+    });
+    itens.push(...data.results);
+    if (data.results.length < 50) break;
+  }
+  return itens;
+}
+
+export interface AnuncioDeCatalogoResumo {
+  id: string;
+  price: number;
+  catalog_product_id?: string | null;
+  listing_type_id?: string;
+}
+
+// Página de catálogo, preço e tipo de cada anúncio de catálogo ativo da loja.
+//
+// Lê em lotes de 20 (/items?ids=). Alguns anúncios fazem o lote INTEIRO voltar
+// 403 "ResourceDeprecated" — medido na Catedral: 13 de 233, sempre os mesmos,
+// e pedir o lote só com eles dá 403 também. Lidos um a um por /items/{id}
+// esses mesmos anúncios respondem normal, então é esse o plano B do lote que
+// falha. Pede só os campos usados ("attributes"), que é mais leve.
+export async function listarAnunciosDeCatalogoAtivos(lojaId: number, mlUserId: number): Promise<AnuncioDeCatalogoResumo[]> {
+  const ids = await listarItensDeCatalogoAtivos(lojaId, mlUserId);
+  const accessToken = await getValidAccessToken(lojaId);
+  const headers = { Authorization: `Bearer ${accessToken}` };
+  const attributes = "id,price,catalog_product_id,listing_type_id";
+
+  const lerUmPorUm = async (lote: string[]): Promise<AnuncioDeCatalogoResumo[]> => {
+    const lidos = await Promise.all(
+      lote.map(async (id) => {
+        try {
+          const { data } = await axios.get<AnuncioDeCatalogoResumo>(`${ML_API_BASE}/items/${id}`, {
+            headers,
+            params: { attributes },
+          });
+          return data;
+        } catch (err) {
+          console.error(
+            `Falha ao ler o anúncio de catálogo ${id} (loja ${lojaId}), pulando:`,
+            err instanceof Error ? err.message : err
+          );
+          return null;
+        }
+      })
+    );
+    return lidos.filter((a): a is AnuncioDeCatalogoResumo => a !== null);
+  };
+
+  const anuncios: AnuncioDeCatalogoResumo[] = [];
+  for (let i = 0; i < ids.length; i += 20) {
+    const lote = ids.slice(i, i + 20);
+    try {
+      const { data } = await axios.get<Array<{ code: number; body: AnuncioDeCatalogoResumo }>>(`${ML_API_BASE}/items`, {
+        headers,
+        params: { ids: lote.join(","), attributes },
+      });
+      anuncios.push(...data.filter((e) => e.code === 200).map((e) => e.body));
+    } catch {
+      anuncios.push(...(await lerUmPorUm(lote)));
+    }
+  }
+  return anuncios;
+}
+
 export async function listarItensAtivos(lojaId: number, mlUserId: number): Promise<string[]> {
   const accessToken = await getValidAccessToken(lojaId);
   const itemIds: string[] = [];
@@ -279,15 +354,7 @@ export async function listarItensAtivos(lojaId: number, mlUserId: number): Promi
   // pra cobrir esse buraco — paginação por offset de novo aqui é segura
   // porque catálogo costuma ser um subconjunto pequeno da loja inteira,
   // bem longe do teto de 1000 que motivou trocar pro scan em primeiro lugar.
-  const itensCatalogo: string[] = [];
-  for (let offset = 0; offset < 1000; offset += 50) {
-    const { data } = await axios.get<{ results: string[] }>(`${ML_API_BASE}/users/${mlUserId}/items/search`, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-      params: { status: "active", catalog_listing: "true", offset, limit: 50 },
-    });
-    itensCatalogo.push(...data.results);
-    if (data.results.length < 50) break;
-  }
+  const itensCatalogo = await listarItensDeCatalogoAtivos(lojaId, mlUserId);
 
   // Paginação por scroll pode repetir item entre páginas (comportamento
   // conhecido desse tipo de paginação, se o catálogo muda durante a

@@ -9,6 +9,8 @@ import {
   buscarPrecoOficial,
   recalcularSkusFaltantes,
   listarDiscrepanciasCorrigidas,
+  EscolhaDeLojaNecessaria,
+  type EscolhaDeAnuncio,
 } from "../services/discrepanciasService";
 
 export const discrepanciasRouter = Router();
@@ -44,15 +46,29 @@ discrepanciasRouter.get("/corrigidas", async (_req, res) => {
 });
 
 discrepanciasRouter.post("/", async (req, res) => {
-  const { link } = req.body ?? {};
+  const { link, escolha } = req.body ?? {};
   if (typeof link !== "string" || !link.trim()) {
     res.status(400).json({ error: "Cole o link do anúncio." });
     return;
   }
+  // Só vem quando a tela perguntou "de qual loja?" (link de página de
+  // catálogo com anúncio de mais de uma loja nossa).
+  let escolhido: EscolhaDeAnuncio | undefined;
+  if (escolha !== undefined && escolha !== null) {
+    if (!Number.isInteger(escolha.lojaId) || typeof escolha.mlb !== "string" || !/^MLB\d+$/.test(escolha.mlb)) {
+      res.status(400).json({ error: "Escolha de loja inválida." });
+      return;
+    }
+    escolhido = { lojaId: escolha.lojaId, mlb: escolha.mlb };
+  }
   try {
-    const discrepancia = await registrarDiscrepancia(req.usuario!.id, link.trim());
+    const discrepancia = await registrarDiscrepancia(req.usuario!.id, link.trim(), escolhido);
     res.json({ discrepancia });
   } catch (err) {
+    if (err instanceof EscolhaDeLojaNecessaria) {
+      res.status(409).json({ error: err.message, opcoes: err.opcoes });
+      return;
+    }
     erro(res, err, "Falha ao registrar a discrepância.");
   }
 });
