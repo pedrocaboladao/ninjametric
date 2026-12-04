@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   fetchDiscrepancias,
   criarDiscrepancia,
@@ -9,6 +9,7 @@ import {
   fetchDiscrepanciasCorrigidas,
   EscolhaDeLojaNecessaria,
 } from "../api/discrepancias";
+import { fetchLojas, type Loja } from "../api/lojas";
 import type {
   Discrepancia,
   RankingDiscrepancias,
@@ -181,7 +182,92 @@ interface Props {
   usuario: Usuario;
 }
 
-function ListaDiscrepancias({ usuario }: Props) {
+// Filtro por loja das abas Lista e Corrigidos. É só um jeito de enxergar: o
+// módulo continua aberto (todo mundo vê a discrepância de todas as lojas), e
+// o filtro fica guardado no navegador pra cada pessoa reabrir já na loja dela.
+type FiltroLoja = "todas" | "minhas" | number;
+
+const CHAVE_FILTRO_LOJA = "discrepancias:filtroLoja";
+
+function lerFiltroSalvo(usuario: Usuario): FiltroLoja {
+  try {
+    const salvo = localStorage.getItem(CHAVE_FILTRO_LOJA);
+    if (salvo === "minhas") return usuario.lojas.length > 0 ? "minhas" : "todas";
+    if (salvo && /^\d+$/.test(salvo)) return Number(salvo);
+  } catch {
+    // navegador sem armazenamento: começa em "todas"
+  }
+  return "todas";
+}
+
+function passaNoFiltro(lojaId: number | null, filtro: FiltroLoja, usuario: Usuario): boolean {
+  if (filtro === "todas") return true;
+  if (filtro === "minhas") return lojaId !== null && usuario.lojas.includes(lojaId);
+  return lojaId === filtro;
+}
+
+interface PropsSeletorDeLoja {
+  // o que a aba tem carregado, pra contar quantas cada loja tem
+  linhas: Array<{ lojaId: number | null; lojaNome: string | null }>;
+  // lojas a que a pessoa tem acesso: entram na lista mesmo sem discrepância
+  lojasDoUsuario: Loja[];
+  filtro: FiltroLoja;
+  onChange: (filtro: FiltroLoja) => void;
+  usuario: Usuario;
+}
+
+function SeletorDeLoja({ linhas, lojasDoUsuario, filtro, onChange, usuario }: PropsSeletorDeLoja) {
+  const lojas = useMemo(() => {
+    const mapa = new Map<number, { nome: string; quantidade: number }>();
+    for (const l of lojasDoUsuario) mapa.set(l.id, { nome: l.nome, quantidade: 0 });
+    for (const linha of linhas) {
+      if (linha.lojaId === null) continue;
+      const atual = mapa.get(linha.lojaId);
+      mapa.set(linha.lojaId, {
+        nome: atual?.nome ?? linha.lojaNome ?? `Loja ${linha.lojaId}`,
+        quantidade: (atual?.quantidade ?? 0) + 1,
+      });
+    }
+    return [...mapa.entries()]
+      .map(([id, l]) => ({ id, ...l }))
+      .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+  }, [linhas, lojasDoUsuario]);
+
+  const quantidadeMinhas = linhas.filter((l) => l.lojaId !== null && usuario.lojas.includes(l.lojaId)).length;
+
+  return (
+    <label className="discrepancia-filtro">
+      <span>Loja</span>
+      <select
+        className="dashboard-select"
+        value={String(filtro)}
+        onChange={(e) => {
+          const v = e.target.value;
+          onChange(v === "todas" || v === "minhas" ? v : Number(v));
+        }}
+      >
+        <option value="todas">Todas as lojas ({linhas.length})</option>
+        {usuario.lojas.length > 0 && <option value="minhas">Minhas lojas ({quantidadeMinhas})</option>}
+        {lojas.map((l) => (
+          <option key={l.id} value={l.id}>
+            {l.nome} ({l.quantidade})
+          </option>
+        ))}
+        {typeof filtro === "number" && !lojas.some((l) => l.id === filtro) && (
+          <option value={filtro}>Loja escolhida (0)</option>
+        )}
+      </select>
+    </label>
+  );
+}
+
+interface PropsAba extends Props {
+  filtro: FiltroLoja;
+  onFiltro: (filtro: FiltroLoja) => void;
+  lojasDoUsuario: Loja[];
+}
+
+function ListaDiscrepancias({ usuario, filtro, onFiltro, lojasDoUsuario }: PropsAba) {
   const [itens, setItens] = useState<Discrepancia[] | null>(null);
   const [link, setLink] = useState("");
   const [enviando, setEnviando] = useState(false);
@@ -201,6 +287,8 @@ function ListaDiscrepancias({ usuario }: Props) {
   useEffect(() => {
     carregar();
   }, [carregar]);
+
+  const visiveis = (itens ?? []).filter((d) => passaNoFiltro(d.lojaId, filtro, usuario));
 
   async function cadastrar(escolha?: OpcaoDeLoja) {
     if (!link.trim() || enviando) return;
@@ -289,7 +377,22 @@ function ListaDiscrepancias({ usuario }: Props) {
         <div className="state-message">Nenhuma discrepância cadastrada ainda.</div>
       )}
 
-      {itens?.map((d) => (
+      {itens !== null && itens.length > 0 && (
+        <SeletorDeLoja
+          linhas={itens}
+          lojasDoUsuario={lojasDoUsuario}
+          filtro={filtro}
+          onChange={onFiltro}
+          usuario={usuario}
+        />
+      )}
+      {itens !== null && itens.length > 0 && visiveis.length === 0 && (
+        <div className="state-message">
+          {filtro === "minhas" ? "Nenhuma discrepância aberta nas suas lojas." : "Nenhuma discrepância aberta nessa loja."}
+        </div>
+      )}
+
+      {visiveis.map((d) => (
         <div key={d.id} className="pergunta-item">
           <div className="pergunta-meta">
             {d.lojaId !== null && <i className="ranking-dot" style={{ background: corDaLoja(d.lojaId) }} />}{" "}
@@ -385,7 +488,7 @@ function RankingDiscrepanciasView() {
   );
 }
 
-function CorrigidasView() {
+function CorrigidasView({ usuario, filtro, onFiltro, lojasDoUsuario }: PropsAba) {
   const [corrigidas, setCorrigidas] = useState<DiscrepanciaCorrigida[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -401,10 +504,24 @@ function CorrigidasView() {
     return <div className="state-message">Nenhum MLB corrigido ainda — exclua uma discrepância na aba Lista assim que corrigir o preço.</div>;
   }
 
+  const visiveis = corrigidas.filter((c) => passaNoFiltro(c.lojaId, filtro, usuario));
+
   return (
     <>
-      <span className="painel-eyebrow func-secao-titulo">MLBs já corrigidos ({corrigidas.length})</span>
-      {corrigidas.map((c) => (
+      <SeletorDeLoja
+        linhas={corrigidas}
+        lojasDoUsuario={lojasDoUsuario}
+        filtro={filtro}
+        onChange={onFiltro}
+        usuario={usuario}
+      />
+      <span className="painel-eyebrow func-secao-titulo">MLBs já corrigidos ({visiveis.length})</span>
+      {visiveis.length === 0 && (
+        <div className="state-message">
+          {filtro === "minhas" ? "Nenhum MLB corrigido nas suas lojas." : "Nenhum MLB corrigido nessa loja."}
+        </div>
+      )}
+      {visiveis.map((c) => (
         <div key={c.id} className="pergunta-item">
           <a href={c.link} target="_blank" rel="noreferrer" className="financeiro-td-titulo">
             {c.mlb}
@@ -428,6 +545,25 @@ function CorrigidasView() {
 
 export function Discrepancias({ usuario }: Props) {
   const [aba, setAba] = useState<"lista" | "ranking" | "corrigidas">("lista");
+  const [filtro, setFiltro] = useState<FiltroLoja>(() => lerFiltroSalvo(usuario));
+  const [lojasDoUsuario, setLojasDoUsuario] = useState<Loja[]>([]);
+
+  // Só pra dar nome às lojas da pessoa que ainda não têm discrepância; se a
+  // busca falhar, a lista fica com as lojas que aparecem nas discrepâncias.
+  useEffect(() => {
+    fetchLojas()
+      .then(setLojasDoUsuario)
+      .catch(() => setLojasDoUsuario([]));
+  }, []);
+
+  function trocarFiltro(novo: FiltroLoja) {
+    setFiltro(novo);
+    try {
+      localStorage.setItem(CHAVE_FILTRO_LOJA, String(novo));
+    } catch {
+      // sem armazenamento: o filtro vale só enquanto a tela está aberta
+    }
+  }
 
   return (
     <div className="financeiro-page">
@@ -465,9 +601,13 @@ export function Discrepancias({ usuario }: Props) {
         </button>
       </div>
 
-      {aba === "lista" && <ListaDiscrepancias usuario={usuario} />}
+      {aba === "lista" && (
+        <ListaDiscrepancias usuario={usuario} filtro={filtro} onFiltro={trocarFiltro} lojasDoUsuario={lojasDoUsuario} />
+      )}
       {aba === "ranking" && <RankingDiscrepanciasView />}
-      {aba === "corrigidas" && <CorrigidasView />}
+      {aba === "corrigidas" && (
+        <CorrigidasView usuario={usuario} filtro={filtro} onFiltro={trocarFiltro} lojasDoUsuario={lojasDoUsuario} />
+      )}
     </div>
   );
 }

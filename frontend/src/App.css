@@ -7619,3 +7619,13 @@ button.contas-cartao:hover {
   font-size: 12px;
 }
 
+/* Discrepâncias: filtro por loja em cima da lista */
+.discrepancia-filtro {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 4px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
