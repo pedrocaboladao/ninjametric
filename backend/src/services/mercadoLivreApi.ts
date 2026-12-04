@@ -240,11 +240,6 @@ export interface MlItemCampanha {
 // (consultarPromocoesDoItem, que já roda pra achar a campanha) — mais
 // confiável, e sem chamada extra por item.
 
-// Lista o item_id de todos os anúncios ATIVOS de uma loja — usada só pra
-// descoberta automática de campanhas já existentes (ver
-// promocoesService.descobrirCampanhas): não tem outro jeito de achar
-// "quais anúncios estão em promoção" sem checar anúncio por anúncio, já
-// que o Mercado Livre não tem endpoint de "listar minhas campanhas".
 // Só os anúncios ativos que estão em página de catálogo. Separado de
 // listarItensAtivos porque a Discrepância precisa só destes (pra descobrir de
 // qual loja é o anúncio quando o link colado é o da página de catálogo) e ler
@@ -320,6 +315,11 @@ export async function listarAnunciosDeCatalogoAtivos(lojaId: number, mlUserId: n
   return anuncios;
 }
 
+// Lista o item_id de todos os anúncios ATIVOS de uma loja — usada só pra
+// descoberta automática de campanhas já existentes (ver
+// promocoesService.descobrirCampanhas): não tem outro jeito de achar
+// "quais anúncios estão em promoção" sem checar anúncio por anúncio, já
+// que o Mercado Livre não tem endpoint de "listar minhas campanhas".
 export async function listarItensAtivos(lojaId: number, mlUserId: number): Promise<string[]> {
   const accessToken = await getValidAccessToken(lojaId);
   const itemIds: string[] = [];
