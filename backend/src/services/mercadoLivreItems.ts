@@ -221,6 +221,8 @@ export interface MlItemFull {
   title: string;
   category_id: string;
   price: number;
+  // Preço cheio, quando o anúncio está em promoção (aí "price" é o promocional).
+  original_price?: number | null;
   currency_id: string;
   available_quantity: number;
   condition: string;

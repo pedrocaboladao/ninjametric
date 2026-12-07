@@ -35,6 +35,10 @@ export interface PublicarParams {
   imagensPersonalizadas?: string[];
   imagensPorVariacao?: Record<number, string[]>;
   vincularCatalogo?: boolean;
+  // Só vão quando o preço foi alterado na tela; sem eles o clone sai com o
+  // preço do original.
+  preco?: number;
+  precosPorVariacao?: Record<number, number>;
 }
 
 export async function publicarClone(params: PublicarParams): Promise<ResultadoClone[]> {

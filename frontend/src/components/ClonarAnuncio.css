@@ -385,6 +385,70 @@
   color: var(--text-primary);
 }
 
+/* Preço */
+.cl-preco-entrada {
+  position: relative;
+  max-width: 220px;
+}
+
+.cl-preco-entrada > span {
+  position: absolute;
+  top: 50%;
+  left: 13px;
+  transform: translateY(-50%);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.cl-preco-entrada .cl-entrada {
+  padding-left: 42px;
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.cl-precos-variacao {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 14px 12px;
+}
+
+.cl-precos-variacao > div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cl-precos-variacao > div > span:first-child {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cl-dica b {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.cl-link-solto {
+  align-self: flex-start;
+}
+
+.cl-preco-linha {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cl-preco-linha s {
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
 /* Títulos */
 .cl-titulo-rotulo {
   display: flex;
@@ -634,11 +698,20 @@
   font-size: 12.5px;
 }
 
-/* Resumo da publicação: dois itens por linha, cada um com rótulo em cima. */
+/* Resumo da publicação, cada item com rótulo em cima. Cinco itens em duas
+   linhas de quatro colunas: a loja (nome comprido) e os extras ocupam mais. */
 .cl-ficha-grade {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
+}
+
+.cl-ficha-grade > div:first-child {
+  grid-column: span 2;
+}
+
+.cl-ficha-grade > div:last-child {
+  grid-column: span 3;
 }
 
 .cl-ficha-grade > div,
@@ -894,6 +967,10 @@
 
   .cl-ficha-grade {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cl-ficha-grade > div:last-child {
+    grid-column: span 1;
   }
 
   .cl-criados li {

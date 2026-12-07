@@ -598,6 +598,13 @@ export interface PreviewAnuncio {
   categoriaId: string;
   categoriaNome: string;
   preco: number;
+  // Preço cheio do original quando ele está em promoção ("preco" é o
+  // promocional). O clone nasce sem a promoção, então a tela avisa.
+  precoCheio: number | null;
+  // Família no modelo User Product: cada variação é um anúncio separado e
+  // pode ter preço próprio. No modelo clássico o Mercado Livre exige o mesmo
+  // preço em todas as variações.
+  familia: boolean;
   moeda: string;
   quantidadeDisponivel: number;
   condicao: string;
@@ -605,7 +612,7 @@ export interface PreviewAnuncio {
   fotos: string[];
   numAtributos: number;
   numVariacoes: number;
-  variacoes: Array<{ index: number; resumo: string }>;
+  variacoes: Array<{ index: number; resumo: string; preco: number }>;
   frete: { modo: string; freteGratis: boolean; retiradaLocal: boolean };
   descricao: string;
   linkOriginal: string;
@@ -633,6 +640,8 @@ export async function montarPreview(url: string, lojasPermitidas?: number[]): Pr
     categoriaId: item.category_id,
     categoriaNome,
     preco: item.price,
+    precoCheio: item.original_price && item.original_price > item.price ? item.original_price : null,
+    familia: temFamilia,
     moeda: item.currency_id,
     quantidadeDisponivel: item.available_quantity,
     condicao: item.condition,
@@ -641,8 +650,12 @@ export async function montarPreview(url: string, lojasPermitidas?: number[]): Pr
     numAtributos: item.attributes.length,
     numVariacoes: temFamilia ? itensFamilia.length : item.variations?.length ?? 0,
     variacoes: temFamilia
-      ? itensFamilia.map((it, index) => ({ index, resumo: resumoItemDaFamilia(it) }))
-      : (item.variations ?? []).map((v, index) => ({ index, resumo: resumoVariacao(v.attribute_combinations) })),
+      ? itensFamilia.map((it, index) => ({ index, resumo: resumoItemDaFamilia(it), preco: it.price }))
+      : (item.variations ?? []).map((v, index) => ({
+          index,
+          resumo: resumoVariacao(v.attribute_combinations),
+          preco: v.price,
+        })),
     frete: {
       modo: item.shipping.mode,
       freteGratis: item.shipping.free_shipping,
@@ -665,6 +678,13 @@ export interface OpcoesClone {
   vincularCatalogo?: boolean;
   imagensPersonalizadas?: string[];
   imagensPorVariacao?: Record<number, string[]>;
+  // Preço digitado na tela antes de publicar. Sem nenhum dos dois, o clone
+  // sai com o preço do original, como sempre foi.
+  // "preco" vale pro anúncio inteiro (e pra todas as variações);
+  // "precosPorVariacao" (mesma posição de PreviewAnuncio.variacoes) só existe
+  // pra família, onde cada variação é um anúncio e pode ter preço próprio.
+  preco?: number;
+  precosPorVariacao?: Record<number, number>;
 }
 
 export interface ResultadoClone {
@@ -708,7 +728,7 @@ async function publicarUmaCopia(
   const payload: NovoItemPayload = {
     title: titulo,
     category_id: original.category_id,
-    price: original.price,
+    price: opcoes.preco ?? original.price,
     currency_id: original.currency_id,
     available_quantity: original.available_quantity,
     buying_mode: original.buying_mode,
@@ -739,7 +759,9 @@ async function publicarUmaCopia(
       const skuVariacao = extrairSkuDoItem(v);
       return {
         attribute_combinations: v.attribute_combinations,
-        price: v.price,
+        // Mesmo preço em todas: o Mercado Livre não aceita variação com
+        // preço diferente no modelo clássico.
+        price: opcoes.preco ?? v.price,
         available_quantity: v.available_quantity,
         // O SKU que vale é o atributo SELLER_SKU da variação (o "Código de
         // identificação" da tela) — o seller_custom_field vai junto só por
@@ -765,7 +787,7 @@ async function publicarUmaCopia(
     // esse campo preenchido, sem precisar quebrar em vários anúncios.
     if (temVariacoes) {
       const fontes: FonteFamiliaItem[] = original.variations.map((v, index) => ({
-        price: v.price,
+        price: opcoes.precosPorVariacao?.[index] ?? opcoes.preco ?? v.price,
         available_quantity: v.available_quantity,
         category_id: original.category_id,
         currency_id: original.currency_id,
@@ -1012,7 +1034,7 @@ export async function publicarClone(
   for (const titulo of titulos) {
     if (itensFamilia.length > 1) {
       const fontes: FonteFamiliaItem[] = itensFamilia.map((it, index) => ({
-        price: it.price,
+        price: opcoes.precosPorVariacao?.[index] ?? opcoes.preco ?? it.price,
         available_quantity: it.available_quantity,
         category_id: it.category_id,
         currency_id: it.currency_id,

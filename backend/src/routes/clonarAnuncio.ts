@@ -232,6 +232,8 @@ clonarAnuncioRouter.post("/publicar", async (req, res) => {
     imagensPersonalizadas,
     imagensPorVariacao,
     vincularCatalogo,
+    preco,
+    precosPorVariacao,
   } = req.body;
   const usuario = req.usuario!;
 
@@ -252,6 +254,25 @@ clonarAnuncioRouter.post("/publicar", async (req, res) => {
     return;
   }
 
+  // Preço digitado na tela (opcional). Qualquer valor que não seja um preço
+  // de verdade é recusado aqui: publicar com preço errado é o tipo de erro
+  // que só aparece depois que o anúncio já está no ar.
+  const precoValido = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0 && v < 10_000_000;
+  const arredondar = (v: number) => Math.round(v * 100) / 100;
+  if (preco !== undefined && preco !== null && !precoValido(preco)) {
+    res.status(400).json({ error: "O preço informado não é válido." });
+    return;
+  }
+  let precosDasVariacoes: Record<number, number> | undefined;
+  if (precosPorVariacao !== undefined && precosPorVariacao !== null) {
+    const entradas = typeof precosPorVariacao === "object" ? Object.entries(precosPorVariacao) : null;
+    if (!entradas || entradas.some(([indice, valor]) => !/^\d+$/.test(indice) || !precoValido(valor))) {
+      res.status(400).json({ error: "Um dos preços por variação não é válido." });
+      return;
+    }
+    precosDasVariacoes = Object.fromEntries(entradas.map(([indice, valor]) => [Number(indice), arredondar(valor as number)]));
+  }
+
   try {
     const resultados = await publicarClone(
       url.trim(),
@@ -264,6 +285,8 @@ clonarAnuncioRouter.post("/publicar", async (req, res) => {
         imagensPorVariacao:
           imagensPorVariacao && typeof imagensPorVariacao === "object" ? imagensPorVariacao : undefined,
         vincularCatalogo: Boolean(vincularCatalogo),
+        preco: precoValido(preco) ? arredondar(preco) : undefined,
+        precosPorVariacao: precosDasVariacoes,
       },
       lojasEfetivasParaClonagem(usuario)
     );

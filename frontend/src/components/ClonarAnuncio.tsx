@@ -21,6 +21,36 @@ function lerUltimaLoja(): number | "" {
   }
 }
 
+// Lê o que a pessoa digitou no campo de preço: "289,90", "1.289,90",
+// "R$ 289,9" e também "289.90". Ponto seguido de exatamente três dígitos
+// ("1.289") é separador de milhar, como se escreve no Brasil. Devolve null
+// quando não dá um preço.
+function lerPreco(texto: string): number | null {
+  const limpo = texto.replace(/[^\d.,]/g, "");
+  if (!limpo) return null;
+  let normal = limpo;
+  if (limpo.includes(",")) normal = limpo.replace(/\./g, "").replace(",", ".");
+  else if (/^\d{1,3}(\.\d{3})+$/.test(limpo)) normal = limpo.replace(/\./g, "");
+  const valor = Number(normal);
+  return Number.isFinite(valor) && valor > 0 ? Math.round(valor * 100) / 100 : null;
+}
+
+function precoParaTexto(valor: number): string {
+  return valor.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+// "8,5% abaixo do original" — null quando o preço é o mesmo.
+function diferencaDoOriginal(novo: number | null, original: number): string | null {
+  if (novo === null || original <= 0 || novo === original) return null;
+  const pct = (novo / original - 1) * 100;
+  return `${Math.abs(pct).toFixed(1).replace(".", ",")}% ${pct < 0 ? "abaixo" : "acima"} do original`;
+}
+
+// Menos da metade ou mais que o dobro: quase sempre é erro de digitação.
+function longeDoOriginal(novo: number | null, original: number): boolean {
+  return novo !== null && original > 0 && (novo < original * 0.5 || novo > original * 2);
+}
+
 function textoParaLista(texto: string): string[] {
   return texto
     .split("\n")
@@ -94,6 +124,11 @@ export function ClonarAnuncio() {
   const [imagensPorVariacaoTexto, setImagensPorVariacaoTexto] = useState<Record<number, string>>({});
 
   const [titulosClones, setTitulosClones] = useState<string[]>([]);
+  // Preço do clone, como texto do jeito que a pessoa digita. Começa no preço
+  // do original; por variação só existe em família (cada cor é um anúncio).
+  const [precoTexto, setPrecoTexto] = useState("");
+  const [precosVariacaoTexto, setPrecosVariacaoTexto] = useState<Record<number, string>>({});
+  const [precoPorVariacao, setPrecoPorVariacao] = useState(false);
   const [preview, setPreview] = useState<PreviewAnuncio | null>(null);
   const [fotoAtiva, setFotoAtiva] = useState(0);
 
@@ -143,6 +178,7 @@ export function ClonarAnuncio() {
         if (anuncioDosTitulosRef.current !== dados.itemOriginalId) {
           anuncioDosTitulosRef.current = dados.itemOriginalId;
           setTitulosClones([]);
+          precosDoOriginal(dados);
         }
       } catch (err) {
         setErro(err instanceof Error ? err.message : "Erro ao buscar anúncio.");
@@ -176,6 +212,27 @@ export function ClonarAnuncio() {
     }
   }
 
+  // Volta os campos de preço pro que o anúncio original tem. Família com
+  // preços diferentes entre as variações já abre com um campo por variação.
+  function precosDoOriginal(dados: PreviewAnuncio) {
+    setPrecoTexto(precoParaTexto(dados.preco));
+    setPrecosVariacaoTexto(Object.fromEntries(dados.variacoes.map((v) => [v.index, precoParaTexto(v.preco)])));
+    setPrecoPorVariacao(dados.familia && dados.variacoes.some((v) => v.preco !== dados.variacoes[0].preco));
+    setConfirmando(false);
+  }
+
+  function alternarPrecoPorVariacao() {
+    if (!preview) return;
+    // Indo pra "por variação" com um preço único já alterado: ele vira o
+    // ponto de partida de todas, em vez de jogar fora o que foi digitado.
+    const unico = lerPreco(precoTexto);
+    if (!precoPorVariacao && unico !== null && unico !== preview.preco) {
+      setPrecosVariacaoTexto(Object.fromEntries(preview.variacoes.map((v) => [v.index, precoParaTexto(unico)])));
+    }
+    setPrecoPorVariacao((atual) => !atual);
+    setConfirmando(false);
+  }
+
   function mudarQuantidade(valor: number) {
     setQuantidadeClones(Math.max(1, Math.min(MAX_CLONES, Math.round(valor) || 1)));
     setConfirmando(false);
@@ -199,6 +256,9 @@ export function ClonarAnuncio() {
     setImagensTexto("");
     setImagensPorVariacaoTexto({});
     setTitulosClones([]);
+    setPrecoTexto("");
+    setPrecosVariacaoTexto({});
+    setPrecoPorVariacao(false);
     anuncioDosTitulosRef.current = null;
     setPreview(null);
     setErro(null);
@@ -240,6 +300,18 @@ export function ClonarAnuncio() {
         imagensPersonalizadas,
         imagensPorVariacao,
         vincularCatalogo,
+        // Só manda preço quando ele foi alterado: clone sem mexer no preço
+        // continua saindo exatamente como saía antes.
+        preco: !usaPrecoPorVariacao && precoMudou && precoUnico !== null ? precoUnico : undefined,
+        precosPorVariacao:
+          usaPrecoPorVariacao && precoMudou
+            ? Object.fromEntries(
+                preview.variacoes.flatMap((v, i) => {
+                  const valor = precosVariacao[i];
+                  return valor !== null && valor !== v.preco ? [[v.index, valor]] : [];
+                })
+              )
+            : undefined,
       });
       setResultados(resultado);
     } catch (err) {
@@ -249,6 +321,30 @@ export function ClonarAnuncio() {
       setConfirmando(false);
     }
   }
+
+  const usaPrecoPorVariacao = Boolean(preview?.familia) && precoPorVariacao;
+  const precoUnico = lerPreco(precoTexto);
+  const precosVariacao = preview ? preview.variacoes.map((v) => lerPreco(precosVariacaoTexto[v.index] ?? "")) : [];
+  const precoInvalido = Boolean(preview) && (usaPrecoPorVariacao ? precosVariacao.some((p) => p === null) : precoUnico === null);
+  // Diferente do original em algum ponto (num preço único, basta uma variação
+  // do original ter outro valor).
+  const precoMudou = !preview
+    ? false
+    : usaPrecoPorVariacao
+      ? preview.variacoes.some((v, i) => precosVariacao[i] !== v.preco)
+      : precoUnico !== preview.preco || preview.variacoes.some((v) => v.preco !== precoUnico);
+  const precoLonge = !preview
+    ? false
+    : usaPrecoPorVariacao
+      ? preview.variacoes.some((v, i) => longeDoOriginal(precosVariacao[i], v.preco))
+      : longeDoOriginal(precoUnico, preview.preco);
+  const resumoPreco = !preview
+    ? "—"
+    : usaPrecoPorVariacao
+      ? "Por variação"
+      : precoUnico !== null
+        ? formatCurrency(precoUnico)
+        : "—";
 
   const lojaDestino = lojas.find((l) => l.id === lojaDestinoId) ?? null;
   const tipoLabel = TIPOS_ANUNCIO.find((t) => t.value === listingType)?.label ?? listingType;
@@ -318,7 +414,10 @@ export function ClonarAnuncio() {
   if (preview && titulosVazios > 0) {
     pendencias.push(titulosVazios === 1 ? "Preencha o título que ficou vazio" : `Preencha ${titulosVazios} títulos vazios`);
   }
-  const prontoPraPublicar = Boolean(preview) && lojaDestinoId !== "" && todosOsTitulosPreenchidos;
+  if (preview && precoInvalido) {
+    pendencias.push(usaPrecoPorVariacao ? "Informe o preço de todas as variações" : "Informe um preço válido");
+  }
+  const prontoPraPublicar = Boolean(preview) && lojaDestinoId !== "" && todosOsTitulosPreenchidos && !precoInvalido;
 
   const fotoPrincipal = preview ? (preview.fotos[fotoAtiva] ?? preview.fotos[0]) : undefined;
   const rotuloPublicar = `Clonar ${titulosClones.length > 1 ? `${titulosClones.length} anúncios` : "anúncio"}`;
@@ -329,8 +428,8 @@ export function ClonarAnuncio() {
         <span className="cl-eyebrow">Criação</span>
         <h1>Clonar anúncio</h1>
         <p className="cl-sub">
-          Cole o link de um anúncio do Mercado Livre e clone-o para a loja de destino com fotos, atributos e preço
-          originais.
+          Cole o link de um anúncio do Mercado Livre e clone-o para a loja de destino com fotos e atributos
+          originais. O preço você pode ajustar antes de publicar.
         </p>
       </header>
 
@@ -496,7 +595,133 @@ export function ClonarAnuncio() {
             )}
           </Secao>
 
-          <Secao numero={3} titulo="Títulos" feito={Boolean(preview) && todosOsTitulosPreenchidos && titulosLongos === 0}>
+          <Secao numero={3} titulo="Preço" feito={Boolean(preview) && !precoInvalido}>
+            {!preview ? (
+              <p className="cl-dica">O preço aparece aqui assim que o anúncio for encontrado.</p>
+            ) : (
+              <>
+                {preview.precoCheio !== null && (
+                  <div className="cl-aviso">
+                    O anúncio original está em promoção por <b>{formatCurrency(preview.preco)}</b> (preço cheio{" "}
+                    {formatCurrency(preview.precoCheio)}). O clone nasce sem a promoção, com o preço que estiver aqui.
+                    {!usaPrecoPorVariacao && (
+                      <>
+                        {" "}
+                        <button
+                          type="button"
+                          className="cl-link"
+                          onClick={() => {
+                            setPrecoTexto(precoParaTexto(preview.precoCheio ?? preview.preco));
+                            setConfirmando(false);
+                          }}
+                        >
+                          Usar o preço cheio
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {!usaPrecoPorVariacao ? (
+                  <div className="cl-campo">
+                    <div className="cl-titulo-rotulo">
+                      <label htmlFor="cl-preco">
+                        {preview.numVariacoes > 1
+                          ? `Preço do clone (vale pras ${preview.numVariacoes} variações)`
+                          : "Preço do clone"}
+                      </label>
+                      {precoMudou && (
+                        <button type="button" className="cl-link" onClick={() => precosDoOriginal(preview)}>
+                          Voltar ao original
+                        </button>
+                      )}
+                    </div>
+                    <div className="cl-preco-entrada">
+                      <span aria-hidden="true">R$</span>
+                      <input
+                        id="cl-preco"
+                        className={precoUnico === null ? "cl-entrada cl-entrada-excedida" : "cl-entrada"}
+                        inputMode="decimal"
+                        autoComplete="off"
+                        value={precoTexto}
+                        onChange={(e) => {
+                          setPrecoTexto(e.target.value);
+                          setConfirmando(false);
+                        }}
+                      />
+                    </div>
+                    <span className="cl-dica">
+                      Original: {formatCurrency(preview.preco)}
+                      {diferencaDoOriginal(precoUnico, preview.preco) && (
+                        <>
+                          {" · "}
+                          <b>{diferencaDoOriginal(precoUnico, preview.preco)}</b>
+                        </>
+                      )}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="cl-campo">
+                    <div className="cl-titulo-rotulo">
+                      <label>Preço de cada variação</label>
+                      {precoMudou && (
+                        <button type="button" className="cl-link" onClick={() => precosDoOriginal(preview)}>
+                          Voltar ao original
+                        </button>
+                      )}
+                    </div>
+                    <div className="cl-precos-variacao">
+                      {preview.variacoes.map((v, i) => (
+                        <div key={v.index}>
+                          <span>{v.resumo}</span>
+                          <div className="cl-preco-entrada">
+                            <span aria-hidden="true">R$</span>
+                            <input
+                              className={precosVariacao[i] === null ? "cl-entrada cl-entrada-excedida" : "cl-entrada"}
+                              inputMode="decimal"
+                              autoComplete="off"
+                              aria-label={`Preço da variação ${v.resumo}`}
+                              value={precosVariacaoTexto[v.index] ?? ""}
+                              onChange={(e) => {
+                                setPrecosVariacaoTexto((atual) => ({ ...atual, [v.index]: e.target.value }));
+                                setConfirmando(false);
+                              }}
+                            />
+                          </div>
+                          <span className="cl-dica">
+                            Original: {formatCurrency(v.preco)}
+                            {diferencaDoOriginal(precosVariacao[i], v.preco) && (
+                              <>
+                                {" · "}
+                                <b>{diferencaDoOriginal(precosVariacao[i], v.preco)}</b>
+                              </>
+                            )}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {preview.familia && preview.variacoes.length > 1 && (
+                  <button type="button" className="cl-link cl-link-solto" onClick={alternarPrecoPorVariacao}>
+                    {usaPrecoPorVariacao
+                      ? "Usar um preço só pra todas as variações"
+                      : "Definir um preço diferente por variação"}
+                  </button>
+                )}
+
+                {precoLonge && (
+                  <p className="cl-dica cl-dica-alerta">
+                    O preço está bem diferente do original (menos da metade ou mais que o dobro). Confira antes de
+                    publicar.
+                  </p>
+                )}
+              </>
+            )}
+          </Secao>
+
+          <Secao numero={4} titulo="Títulos" feito={Boolean(preview) && todosOsTitulosPreenchidos && titulosLongos === 0}>
             {!preview ? (
               <p className="cl-dica">Os campos de título aparecem aqui assim que o anúncio for encontrado.</p>
             ) : (
@@ -549,7 +774,7 @@ export function ClonarAnuncio() {
             )}
           </Secao>
 
-          <Secao numero={4} titulo="Publicar" feito={false}>
+          <Secao numero={5} titulo="Publicar" feito={false}>
             <dl className="cl-ficha cl-ficha-grade">
               <div>
                 <dt>Loja de destino</dt>
@@ -558,6 +783,10 @@ export function ClonarAnuncio() {
               <div>
                 <dt>Tipo</dt>
                 <dd>{tipoLabel}</dd>
+              </div>
+              <div>
+                <dt>Preço</dt>
+                <dd>{resumoPreco}</dd>
               </div>
               <div>
                 <dt>Clones</dt>
@@ -581,7 +810,7 @@ export function ClonarAnuncio() {
               <p className="cl-dica">
                 {usarImagensPersonalizadas
                   ? "Cada variação vai usar as fotos que você definiu (ou as originais, nas que ficaram em branco)."
-                  : "As variações serão recriadas com preço e estoque, usando as fotos gerais do anúncio original."}
+                  : "As variações serão recriadas com o estoque do original, usando as fotos gerais do anúncio original."}
               </p>
             )}
 
@@ -612,8 +841,17 @@ export function ClonarAnuncio() {
               <div className="cl-confirmar">
                 <p>
                   {titulosClones.length > 1 ? "Os anúncios serão publicados" : "O anúncio será publicado"} <b>ATIVO
-                  {titulosClones.length > 1 ? "S" : ""}</b> na loja <b>{lojaDestino?.nome.toUpperCase()}</b> em poucos
-                  segundos.
+                  {titulosClones.length > 1 ? "S" : ""}</b> na loja <b>{lojaDestino?.nome.toUpperCase()}</b>
+                  {usaPrecoPorVariacao ? (
+                    ", com o preço de cada variação que você definiu,"
+                  ) : (
+                    <>
+                      {" "}
+                      por <b>{precoUnico !== null ? formatCurrency(precoUnico) : "—"}</b>
+                      {precoMudou ? ` (o original está por ${formatCurrency(preview?.preco ?? 0)})` : ""}
+                    </>
+                  )}{" "}
+                  em poucos segundos.
                 </p>
                 <div className="cl-confirmar-acoes">
                   <button
@@ -687,7 +925,10 @@ export function ClonarAnuncio() {
                 )}
 
                 <h3>{preview.tituloOriginal}</h3>
-                <strong className="cl-preco">{formatCurrency(preview.preco)}</strong>
+                <div className="cl-preco-linha">
+                  <strong className="cl-preco">{formatCurrency(preview.preco)}</strong>
+                  {preview.precoCheio !== null && <s>{formatCurrency(preview.precoCheio)}</s>}
+                </div>
 
                 <div className="cl-etiquetas">
                   <span>{CONDICAO_LABEL[preview.condicao] ?? preview.condicao}</span>
@@ -696,6 +937,7 @@ export function ClonarAnuncio() {
                   {preview.frete.retiradaLocal && <span>Retirada local</span>}
                   {preview.numVariacoes > 0 && <span>{preview.numVariacoes} variações</span>}
                   {preview.catalogProductId && <span>Catálogo</span>}
+                  {preview.precoCheio !== null && <span>Em promoção</span>}
                 </div>
 
                 <dl className="cl-ficha">

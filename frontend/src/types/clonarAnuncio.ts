@@ -9,6 +9,10 @@ export interface PreviewAnuncio {
   categoriaId: string;
   categoriaNome: string;
   preco: number;
+  // Preço cheio do original quando ele está em promoção ("preco" é o promocional).
+  precoCheio: number | null;
+  // Família (cada variação é um anúncio separado): aceita preço por variação.
+  familia: boolean;
   moeda: string;
   quantidadeDisponivel: number;
   condicao: string;
@@ -16,7 +20,7 @@ export interface PreviewAnuncio {
   fotos: string[];
   numAtributos: number;
   numVariacoes: number;
-  variacoes: Array<{ index: number; resumo: string }>;
+  variacoes: Array<{ index: number; resumo: string; preco: number }>;
   frete: { modo: string; freteGratis: boolean; retiradaLocal: boolean };
   descricao: string;
   linkOriginal: string;
