@@ -46,6 +46,14 @@ import {
   marcarMuralVisto,
 } from "../services/agendaService";
 
+import {
+  listarAnunciosPorConta,
+  criarAnuncioPorConta,
+  atualizarAnuncioPorConta,
+  excluirAnuncioPorConta,
+  marcarAnuncioNaConta,
+} from "../services/agendaAnunciosService";
+
 const REGEX_DATA = /^\d{4}-\d{2}-\d{2}$/;
 
 export const agendaRouter = Router();
@@ -570,5 +578,75 @@ agendaRouter.delete("/avisos/:id", async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     erro(res, err, "Falha ao excluir o aviso.");
+  }
+});
+
+// Aba "Anúncios por conta": lista manual de anúncios e em quais contas cada
+// um já foi feito (ver agendaAnunciosService.ts).
+agendaRouter.get("/anuncios-contas", async (_req, res) => {
+  try {
+    res.json(await listarAnunciosPorConta());
+  } catch (err) {
+    erro(res, err, "Falha ao carregar os anúncios por conta.");
+  }
+});
+
+agendaRouter.post("/anuncios-contas", async (req, res) => {
+  const nome = typeof req.body?.nome === "string" ? req.body.nome : "";
+  try {
+    await criarAnuncioPorConta(req.usuario!.id, nome);
+    res.json({ ok: true });
+  } catch (err) {
+    erro(res, err, "Falha ao adicionar o anúncio.");
+  }
+});
+
+agendaRouter.patch("/anuncios-contas/:id", async (req, res) => {
+  const id = Number(req.params.id);
+  const { nome, observacao } = req.body ?? {};
+  if (
+    !Number.isInteger(id) ||
+    (nome !== undefined && typeof nome !== "string") ||
+    (observacao !== undefined && observacao !== null && typeof observacao !== "string") ||
+    (nome === undefined && observacao === undefined)
+  ) {
+    res.status(400).json({ error: "Parâmetros inválidos." });
+    return;
+  }
+  try {
+    await atualizarAnuncioPorConta(id, { nome, observacao });
+    res.json({ ok: true });
+  } catch (err) {
+    erro(res, err, "Falha ao salvar o anúncio.");
+  }
+});
+
+agendaRouter.delete("/anuncios-contas/:id", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) {
+    res.status(400).json({ error: "Parâmetros inválidos." });
+    return;
+  }
+  try {
+    await excluirAnuncioPorConta(id);
+    res.json({ ok: true });
+  } catch (err) {
+    erro(res, err, "Falha ao apagar o anúncio.");
+  }
+});
+
+agendaRouter.put("/anuncios-contas/:id/contas/:lojaId", async (req, res) => {
+  const id = Number(req.params.id);
+  const lojaId = Number(req.params.lojaId);
+  const feito = req.body?.feito;
+  if (!Number.isInteger(id) || !Number.isInteger(lojaId) || typeof feito !== "boolean") {
+    res.status(400).json({ error: "Parâmetros inválidos." });
+    return;
+  }
+  try {
+    await marcarAnuncioNaConta(id, lojaId, feito, req.usuario!.id);
+    res.json({ ok: true });
+  } catch (err) {
+    erro(res, err, "Falha ao marcar a conta.");
   }
 });

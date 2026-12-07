@@ -129,3 +129,20 @@ export interface AvisoAgenda {
   criadoEm: string;
   podeExcluir: boolean;
 }
+
+// Aba "Anúncios por conta": lista escrita à mão e em quais contas cada
+// anúncio já foi feito.
+export interface AnuncioPorConta {
+  id: number;
+  nome: string;
+  observacao: string | null;
+  // lojaId das contas em que está ticado
+  feitos: number[];
+  criadoEm: string;
+}
+
+export interface QuadroAnunciosPorConta {
+  // as colunas da tela, na ordem em que aparecem
+  contas: Array<{ lojaId: number; nome: string }>;
+  anuncios: AnuncioPorConta[];
+}

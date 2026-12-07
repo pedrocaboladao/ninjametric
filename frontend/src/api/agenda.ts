@@ -11,6 +11,7 @@ import type {
   ColunaQuadroAgenda,
   DadosCardQuadroAgenda,
   AnexoCardAgenda,
+  QuadroAnunciosPorConta,
 } from "../types/agenda";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4000";
@@ -259,5 +260,48 @@ export async function fetchAvisosNaoVistosAgenda(): Promise<number> {
 
 export async function marcarMuralVistoAgenda(): Promise<void> {
   const res = await fetch(`${API_BASE}/api/agenda/mural/visto`, { method: "POST", credentials: "include" });
+  await tratarResposta<{ ok: true }>(res);
+}
+
+export async function fetchAnunciosPorConta(): Promise<QuadroAnunciosPorConta> {
+  const res = await fetch(`${API_BASE}/api/agenda/anuncios-contas`, { credentials: "include" });
+  return tratarResposta<QuadroAnunciosPorConta>(res);
+}
+
+export async function criarAnuncioPorConta(nome: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/agenda/anuncios-contas`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ nome }),
+  });
+  await tratarResposta<{ ok: true }>(res);
+}
+
+export async function atualizarAnuncioPorConta(
+  id: number,
+  dados: { nome?: string; observacao?: string }
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/agenda/anuncios-contas/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(dados),
+  });
+  await tratarResposta<{ ok: true }>(res);
+}
+
+export async function excluirAnuncioPorConta(id: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/agenda/anuncios-contas/${id}`, { method: "DELETE", credentials: "include" });
+  await tratarResposta<{ ok: true }>(res);
+}
+
+export async function marcarAnuncioNaConta(id: number, lojaId: number, feito: boolean): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/agenda/anuncios-contas/${id}/contas/${lojaId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ feito }),
+  });
   await tratarResposta<{ ok: true }>(res);
 }

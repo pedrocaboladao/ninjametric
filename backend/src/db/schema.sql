@@ -2136,6 +2136,25 @@ CREATE TABLE IF NOT EXISTS agenda_mural_visto (
   ultimo_visto TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Agenda, aba "Anúncios por conta": lista escrita à mão dos anúncios e em
+-- quais contas cada um já foi feito. Uma linha em "_feitos" = ticado; sem
+-- linha = ainda falta. Quais contas viram coluna na tela está em
+-- CONTAS_DOS_ANUNCIOS (agendaAnunciosService.ts), não aqui.
+CREATE TABLE IF NOT EXISTS agenda_anuncios_contas (
+  id SERIAL PRIMARY KEY,
+  nome TEXT NOT NULL,
+  observacao TEXT,
+  usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS agenda_anuncios_contas_feitos (
+  anuncio_id INTEGER NOT NULL REFERENCES agenda_anuncios_contas(id) ON DELETE CASCADE,
+  loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,
+  usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+  feito_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (anuncio_id, loja_id)
+);
+
 -- Metas de margem pós Ads por loja do Controle de Ads (pessoal). Sem linha =
 -- usa o padrão de adsPainelService.ts (motor a partir de 10%, atenção a partir de 0%).
 CREATE TABLE IF NOT EXISTS controle_ads_metas (

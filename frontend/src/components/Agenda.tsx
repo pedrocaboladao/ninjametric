@@ -29,6 +29,7 @@ import {
 import { AgendaTarefaModal } from "./AgendaTarefaModal";
 import { AgendaQuadro } from "./AgendaQuadro";
 import { AgendaMural } from "./AgendaMural";
+import { AgendaAnuncios } from "./AgendaAnuncios";
 import { IconPlus, IconCheck, IconCalendar } from "./icons";
 import { formatDataHora } from "../utils/format";
 
@@ -141,7 +142,7 @@ function TermometroDiario({ dia }: { dia: DiaSemanaAgenda | undefined }) {
 }
 
 export function Agenda({ onOcorrenciaAlterada }: Props) {
-  const [aba, setAba] = useState<"semana" | "gerenciar" | "relatorio" | "mural">("semana");
+  const [aba, setAba] = useState<"semana" | "gerenciar" | "relatorio" | "mural" | "anuncios">("semana");
   const [semana, setSemana] = useState<SemanaAgenda | null>(null);
   const [tarefas, setTarefas] = useState<TarefaAgenda[] | null>(null);
   const [usuarios, setUsuarios] = useState<UsuarioParaAtribuir[]>([]);
@@ -380,6 +381,9 @@ export function Agenda({ onOcorrenciaAlterada }: Props) {
             Mural de avisos
             {avisosNaoVistos > 0 && <span className="agenda-mural-badge">{avisosNaoVistos}</span>}
           </button>
+          <button className={`tarefas-aba ${aba === "anuncios" ? "tarefas-aba-ativa" : ""}`} onClick={() => setAba("anuncios")}>
+            Anúncios por conta
+          </button>
         </div>
         <div className="agenda-topo-direita">
           <ResumoPromocoes promocoes={promocoes} />
@@ -601,6 +605,8 @@ export function Agenda({ onOcorrenciaAlterada }: Props) {
       {aba === "semana" && <AgendaQuadro usuarios={usuarios} lojas={lojas} />}
 
       {aba === "mural" && <AgendaMural />}
+
+      {aba === "anuncios" && <AgendaAnuncios />}
 
       {modalAberto && (
         <AgendaTarefaModal
