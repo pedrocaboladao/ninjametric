@@ -1,0 +1,72 @@
+const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4000";
+
+export interface VariacaoEditavel {
+  id: number;
+  nome: string;
+  sku: string | null;
+  custo: number | null;
+}
+
+export interface AnuncioEditavel {
+  lojaId: number;
+  lojaNome: string;
+  itemId: string;
+  titulo: string;
+  foto: string | null;
+  preco: number;
+  sku: string | null;
+  custo: number | null;
+  variacoes: VariacaoEditavel[];
+}
+
+export interface HistoricoSku {
+  id: number;
+  lojaNome: string;
+  itemId: string;
+  variacaoId: string | null;
+  skuAntigo: string | null;
+  skuNovo: string;
+  usuarioNome: string | null;
+  criadoEm: string;
+}
+
+async function tratar<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new Error(data?.error ?? `Erro ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function buscarAnuncio(lojaId: number, anuncio: string): Promise<AnuncioEditavel> {
+  const params = new URLSearchParams({ lojaId: String(lojaId), anuncio });
+  return tratar(await fetch(`${API_BASE}/api/editar-anuncio?${params}`, { credentials: "include" }));
+}
+
+export async function consultarCusto(sku: string): Promise<number | null> {
+  const params = new URLSearchParams({ sku });
+  const r = await tratar<{ custo: number | null }>(
+    await fetch(`${API_BASE}/api/editar-anuncio/custo?${params}`, { credentials: "include" })
+  );
+  return r.custo;
+}
+
+export async function alterarSku(corpo: {
+  lojaId: number;
+  itemId: string;
+  sku?: string;
+  variacoes?: { id: number; sku: string }[];
+}): Promise<AnuncioEditavel> {
+  return tratar(
+    await fetch(`${API_BASE}/api/editar-anuncio/sku`, {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(corpo),
+    })
+  );
+}
+
+export async function fetchHistoricoSku(): Promise<HistoricoSku[]> {
+  return tratar(await fetch(`${API_BASE}/api/editar-anuncio/historico`, { credentials: "include" }));
+}

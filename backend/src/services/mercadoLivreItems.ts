@@ -725,7 +725,12 @@ export async function atualizarPrecoItem(lojaId: number, itemId: string, novoPre
 // conta", segundo a documentação) — o seller_custom_field vai junto só por
 // compatibilidade com integrações antigas. O PUT de "attributes" atualiza
 // por id (não apaga os demais atributos).
-export async function definirSkuDoItem(lojaId: number, itemId: string, sku: string): Promise<void> {
+export async function definirSkuDoItem(
+  lojaId: number,
+  itemId: string,
+  sku: string,
+  contexto = "Anúncio criado, mas falhou ao gravar o SKU"
+): Promise<void> {
   const accessToken = await getValidAccessToken(lojaId);
   try {
     await axios.put(
@@ -734,7 +739,7 @@ export async function definirSkuDoItem(lojaId: number, itemId: string, sku: stri
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
   } catch (err) {
-    throw mensagemErroMl(err, "Anúncio criado, mas falhou ao gravar o SKU");
+    throw mensagemErroMl(err, contexto);
   }
 }
 
@@ -746,7 +751,8 @@ export async function definirSkuDoItem(lojaId: number, itemId: string, sku: stri
 export async function definirSkusDasVariacoes(
   lojaId: number,
   itemId: string,
-  variacoes: Array<{ id: number; sku?: string }>
+  variacoes: Array<{ id: number; sku?: string }>,
+  contexto = "Anúncio criado, mas falhou ao gravar o SKU das variações"
 ): Promise<void> {
   const accessToken = await getValidAccessToken(lojaId);
   try {
@@ -762,7 +768,7 @@ export async function definirSkusDasVariacoes(
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
   } catch (err) {
-    throw mensagemErroMl(err, "Anúncio criado, mas falhou ao gravar o SKU das variações");
+    throw mensagemErroMl(err, contexto);
   }
 }
 

@@ -1,0 +1,100 @@
+/* Tela "Editar anúncio". Usa o tema claro .rp (Repricing.css); aqui só o que é dela. */
+.rp.ea {
+  min-height: 0;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ea-busca {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ea-entrada {
+  font: inherit;
+  font-size: 15px;
+  color: var(--rp-texto);
+  background: var(--rp-cartao);
+  border: 1px solid var(--rp-borda-forte);
+  border-radius: 8px;
+  padding: 9px 12px;
+  outline: none;
+  min-width: 0;
+}
+
+.ea-entrada:focus {
+  border-color: var(--rp-coral-forte);
+}
+
+.ea-busca .ea-entrada[type="text"] {
+  flex: 1;
+  min-width: 220px;
+}
+
+.ea-anuncio {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.ea-anuncio img {
+  width: 72px;
+  height: 72px;
+  object-fit: contain;
+  border-radius: 8px;
+  border: 1px solid var(--rp-borda);
+  background: #fff;
+}
+
+.ea-linha {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(160px, 1.4fr) minmax(200px, 2fr);
+  gap: 12px;
+  align-items: start;
+  padding: 12px 0;
+  border-top: 1px solid var(--rp-borda);
+}
+
+.ea-linha .ea-entrada {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.ea-sku {
+  overflow-wrap: anywhere;
+}
+
+.ea-acoes {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+}
+
+.ea-historico {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.ea-historico th,
+.ea-historico td {
+  text-align: left;
+  padding: 6px 8px;
+  border-top: 1px solid var(--rp-borda);
+  overflow-wrap: anywhere;
+}
+
+.ea-rolagem {
+  overflow-x: auto;
+}
+
+@media (max-width: 640px) {
+  .ea-linha {
+    grid-template-columns: 1fr;
+  }
+}

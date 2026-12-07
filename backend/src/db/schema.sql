@@ -2427,3 +2427,17 @@ BEGIN
     INSERT INTO curva_abc_marcos (chave) VALUES ('custos-tabela-de-precos-2026-11-30');
   END IF;
 END $$;
+
+-- Trocas de SKU feitas pela tela "Editar anúncio" (API oficial do Mercado
+-- Livre). Guarda o SKU antigo pra dar pra desfazer e saber quem trocou.
+CREATE TABLE IF NOT EXISTS anuncio_sku_historico (
+  id SERIAL PRIMARY KEY,
+  loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,
+  variacao_id BIGINT,
+  sku_antigo TEXT,
+  sku_novo TEXT NOT NULL,
+  usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+  usuario_nome TEXT,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);

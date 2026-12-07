@@ -1,0 +1,229 @@
+import { pool } from "../db/pool";
+import { listLojas } from "./tokenStore";
+import { listarProdutos } from "./produtosService";
+import { normalizarSku } from "./financeiroService";
+import {
+  extrairItemIdDaUrl,
+  extrairCatalogoDaUrl,
+  resolverItemIdPorUserProduct,
+  getItemFullComToken,
+  definirSkuDoItem,
+  definirSkusDasVariacoes,
+  extrairSkuDoItem,
+  MlItemFull,
+} from "./mercadoLivreItems";
+
+// Edição de anúncio pela API oficial — hoje só o SKU. Regras que esta tela segue:
+// só muda quando uma pessoa confirma; grava apenas o SKU (preço, estoque, fotos
+// e título não são enviados); confere no ML depois de gravar; e guarda o SKU
+// antigo em anuncio_sku_historico pra dar pra desfazer.
+
+export interface VariacaoEditavel {
+  id: number;
+  nome: string;
+  sku: string | null;
+  custo: number | null;
+}
+
+export interface AnuncioEditavel {
+  lojaId: number;
+  lojaNome: string;
+  itemId: string;
+  titulo: string;
+  foto: string | null;
+  preco: number;
+  // SKU do anúncio quando ele não tem variações (null se vazio).
+  sku: string | null;
+  custo: number | null;
+  variacoes: VariacaoEditavel[];
+}
+
+export interface HistoricoSku {
+  id: number;
+  lojaNome: string;
+  itemId: string;
+  variacaoId: string | null;
+  skuAntigo: string | null;
+  skuNovo: string;
+  usuarioNome: string | null;
+  criadoEm: string;
+}
+
+const TAMANHO_MAXIMO_SKU = 100;
+
+async function lojaDoMercadoLivre(lojaId: number) {
+  const loja = (await listLojas()).find((l) => l.id === lojaId);
+  if (!loja || loja.ml_user_id === null) throw new Error("Essa loja não tem conta do Mercado Livre conectada.");
+  return loja;
+}
+
+async function custosPorSku(): Promise<Map<string, number>> {
+  const produtos = await listarProdutos();
+  const mapa = new Map<string, number>();
+  for (const p of produtos) {
+    if (p.custo !== null && p.custo !== undefined) mapa.set(normalizarSku(p.sku), p.custo);
+  }
+  return mapa;
+}
+
+export async function custoDoSku(sku: string): Promise<number | null> {
+  return (await custosPorSku()).get(normalizarSku(sku)) ?? null;
+}
+
+// Aceita o código (MLB123 ou só os números) ou o link do anúncio.
+async function descobrirItemId(lojaId: number, mlUserId: number, entrada: string): Promise<string> {
+  const texto = entrada.trim();
+  if (/^\d{6,}$/.test(texto)) return `MLB${texto}`;
+  if (/^https?:/i.test(texto) && (await extrairCatalogoDaUrl(texto))) {
+    throw new Error("Esse é o link da página de catálogo, não do seu anúncio. Cole o código MLB do anúncio.");
+  }
+  const id = await extrairItemIdDaUrl(texto);
+  if (id.tipo === "item") return id.id;
+  const itemId = await resolverItemIdPorUserProduct(lojaId, mlUserId, id.id);
+  if (!itemId) throw new Error("Não achei anúncio desse produto nessa loja.");
+  return itemId;
+}
+
+async function lerItem(lojaId: number, itemId: string): Promise<MlItemFull> {
+  try {
+    return await getItemFullComToken(lojaId, itemId);
+  } catch (err) {
+    const status = (err as { response?: { status?: number } }).response?.status;
+    if (status === 403 || status === 404) {
+      throw new Error(`O anúncio ${itemId} não foi encontrado nessa loja. Confira o código e a loja escolhida.`);
+    }
+    throw err;
+  }
+}
+
+function nomeDaVariacao(v: MlItemFull["variations"][number]): string {
+  const partes = (v.attribute_combinations ?? []).map((a) => a.value_name).filter(Boolean);
+  return partes.length > 0 ? partes.join(" · ") : `Variação ${v.id}`;
+}
+
+export async function buscarAnuncio(lojaId: number, entrada: string): Promise<AnuncioEditavel> {
+  const loja = await lojaDoMercadoLivre(lojaId);
+  const itemId = await descobrirItemId(lojaId, loja.ml_user_id as number, entrada);
+  const [item, custos] = await Promise.all([lerItem(lojaId, itemId), custosPorSku()]);
+  const custoDe = (sku: string | null) => (sku ? custos.get(normalizarSku(sku)) ?? null : null);
+
+  const variacoes = (item.variations ?? []).map((v) => {
+    const sku = extrairSkuDoItem(v) ?? null;
+    return { id: v.id, nome: nomeDaVariacao(v), sku, custo: custoDe(sku) };
+  });
+  const sku = variacoes.length > 0 ? null : extrairSkuDoItem(item) ?? null;
+
+  return {
+    lojaId,
+    lojaNome: loja.nome,
+    itemId,
+    titulo: item.title,
+    foto: item.pictures?.[0]?.secure_url ?? null,
+    preco: item.price,
+    sku,
+    custo: custoDe(sku),
+    variacoes,
+  };
+}
+
+function validarSku(valor: unknown): string {
+  const sku = typeof valor === "string" ? valor.trim() : "";
+  if (!sku) throw new Error("O SKU novo não pode ficar vazio.");
+  if (sku.length > TAMANHO_MAXIMO_SKU || /[\r\n\t]/.test(sku)) {
+    throw new Error(`SKU inválido (máximo de ${TAMANHO_MAXIMO_SKU} caracteres, sem quebra de linha).`);
+  }
+  return sku;
+}
+
+export async function alterarSku(
+  usuario: { id: number; nome: string },
+  lojaId: number,
+  itemId: string,
+  mudancas: { sku?: unknown; variacoes?: { id: unknown; sku: unknown }[] }
+): Promise<AnuncioEditavel> {
+  await lojaDoMercadoLivre(lojaId);
+  if (!/^MLB\d+$/.test(itemId)) throw new Error("Código de anúncio inválido.");
+
+  // Relê na hora de gravar: o anúncio pode ter mudado desde que a tela abriu.
+  const item = await lerItem(lojaId, itemId);
+  const variacoes = item.variations ?? [];
+  const registros: { variacaoId: number | null; antigo: string | null; novo: string }[] = [];
+
+  if (variacoes.length > 0) {
+    const novos = new Map<number, string>();
+    for (const m of mudancas.variacoes ?? []) {
+      const v = variacoes.find((x) => x.id === Number(m.id));
+      if (!v) throw new Error("Uma das variações não existe mais nesse anúncio. Busque o anúncio de novo.");
+      const novo = validarSku(m.sku);
+      const antigo = extrairSkuDoItem(v) ?? null;
+      if (novo === antigo) continue;
+      novos.set(v.id, novo);
+      registros.push({ variacaoId: v.id, antigo, novo });
+    }
+    if (registros.length === 0) throw new Error("Nenhum SKU foi alterado.");
+    // Manda TODAS as variações: o ML apaga as que não forem enviadas. As que
+    // não mudam vão só com o id e ficam intactas.
+    await definirSkusDasVariacoes(
+      lojaId,
+      itemId,
+      variacoes.map((v) => ({ id: v.id, sku: novos.get(v.id) })),
+      "O Mercado Livre não aceitou o SKU novo"
+    );
+  } else {
+    const novo = validarSku(mudancas.sku);
+    const antigo = extrairSkuDoItem(item) ?? null;
+    if (novo === antigo) throw new Error("O SKU novo é igual ao atual.");
+    registros.push({ variacaoId: null, antigo, novo });
+    await definirSkuDoItem(lojaId, itemId, novo, "O Mercado Livre não aceitou o SKU novo");
+  }
+
+  for (const r of registros) {
+    await pool.query(
+      `INSERT INTO anuncio_sku_historico (loja_id, item_id, variacao_id, sku_antigo, sku_novo, usuario_id, usuario_nome)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [lojaId, itemId, r.variacaoId, r.antigo, r.novo, usuario.id, usuario.nome]
+    );
+  }
+
+  // Confere se mudou de verdade: o ML às vezes aceita a chamada e ignora o campo.
+  const depois = await buscarAnuncio(lojaId, itemId);
+  const naoMudou = registros.some((r) => {
+    const atual = r.variacaoId === null ? depois.sku : depois.variacoes.find((v) => v.id === r.variacaoId)?.sku;
+    return atual !== r.novo;
+  });
+  if (naoMudou) {
+    throw new Error("O Mercado Livre recebeu o pedido, mas o SKU ainda não mudou. Confira o anúncio em alguns minutos.");
+  }
+  return depois;
+}
+
+export async function listarHistoricoSku(lojasPermitidas?: number[]): Promise<HistoricoSku[]> {
+  const { rows } = await pool.query<{
+    id: number;
+    loja_nome: string;
+    item_id: string;
+    variacao_id: string | null;
+    sku_antigo: string | null;
+    sku_novo: string;
+    usuario_nome: string | null;
+    criado_em: Date;
+  }>(
+    `SELECT h.id, l.nome AS loja_nome, h.item_id, h.variacao_id, h.sku_antigo, h.sku_novo, h.usuario_nome, h.criado_em
+     FROM anuncio_sku_historico h
+     JOIN lojas l ON l.id = h.loja_id
+     WHERE $1::int[] IS NULL OR h.loja_id = ANY($1)
+     ORDER BY h.id DESC
+     LIMIT 50`,
+    [lojasPermitidas ?? null]
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    lojaNome: r.loja_nome,
+    itemId: r.item_id,
+    variacaoId: r.variacao_id,
+    skuAntigo: r.sku_antigo,
+    skuNovo: r.sku_novo,
+    usuarioNome: r.usuario_nome,
+    criadoEm: new Date(r.criado_em).toISOString(),
+  }));
+}

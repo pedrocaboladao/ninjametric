@@ -46,6 +46,7 @@ import { promocoesRouter } from "./routes/promocoes";
 import { pesquisaRouter } from "./routes/pesquisa";
 import { repricingRouter } from "./routes/repricing";
 import { curvaAbcRouter } from "./routes/curvaAbc";
+import { editarAnuncioRouter } from "./routes/editarAnuncio";
 import { agentesRouter } from "./routes/agentes";
 import { whatsappRouter } from "./routes/whatsapp";
 import { marketIntelligenceRouter } from "./routes/marketIntelligence";
@@ -153,6 +154,7 @@ app.use("/api/promocoes", requireAuth, requirePermissao("promocoes"), promocoesR
 app.use("/api/pesquisa", requireAuth, requirePermissao("pesquisa"), pesquisaRouter);
 app.use("/api/repricing", requireAuth, requirePermissao("repricing"), repricingRouter);
 app.use("/api/curva-abc", requireAuth, requirePermissao("curva_abc"), curvaAbcRouter);
+app.use("/api/editar-anuncio", requireAuth, requirePermissao("editar_anuncio"), editarAnuncioRouter);
 // Admin-only (mesmo padrão de /api/usuarios) — não é módulo comum, não
 // aparece como checkbox liberável pra equipe.
 app.use("/api/agentes", requireAuth, requireAdmin, agentesRouter);

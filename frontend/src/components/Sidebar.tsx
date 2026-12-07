@@ -36,6 +36,7 @@ export type View =
   | "dashboard"
   | "perguntas"
   | "clonar"
+  | "editar_anuncio"
   | "produtos"
   | "financeiro"
   | "financeiro_shopee"
@@ -96,6 +97,7 @@ export function Sidebar({ view, onChangeView, perguntasPendentes, mensagensNaoLi
   const podeDashboard = temPermissao(usuario, "dashboard");
   const podePerguntas = temPermissao(usuario, "perguntas");
   const podeClonar = temPermissao(usuario, "clonar");
+  const podeEditarAnuncio = temPermissao(usuario, "editar_anuncio");
   const podeProdutos = temPermissao(usuario, "produtos");
   const podeFinanceiro = temPermissao(usuario, "financeiro");
   const podeFinanceiroShopee = temPermissao(usuario, "financeiro_shopee");
@@ -135,7 +137,7 @@ export function Sidebar({ view, onChangeView, perguntasPendentes, mensagensNaoLi
   const podePesquisa = temPermissao(usuario, "pesquisa");
   const podeDiscrepancias = temPermissao(usuario, "discrepancias");
   const podeMensagens = temPermissao(usuario, "mensagens");
-  const mostrarLojas = podeDashboard || podePerguntas || podeClonar || podeProdutos || podeCorrecoes || podeEan;
+  const mostrarLojas = podeDashboard || podePerguntas || podeClonar || podeEditarAnuncio || podeProdutos || podeCorrecoes || podeEan;
   // Fabrica Distribuidora: operacao propria, separada das 20 lojas.
   // Esta lista cresce a cada modulo novo da fabrica (produtos, pedidos, financeiro...).
   const mostrarFabrica = podeFabricacao || podeFabricaProdutos || podeFabricaClientes || podeFabricaEmbalagens || podeFabricaEstoque;
@@ -514,6 +516,15 @@ export function Sidebar({ view, onChangeView, perguntasPendentes, mensagensNaoLi
                   >
                     <IconCopy size={16} />
                     <span>Clonar Anúncio</span>
+                  </button>
+                )}
+                {podeEditarAnuncio && (
+                  <button
+                    className={`sidebar-item ${view === "editar_anuncio" ? "sidebar-item-ativo" : ""}`}
+                    onClick={() => trocarView("editar_anuncio")}
+                  >
+                    <IconCopy size={16} />
+                    <span>Editar Anúncio</span>
                   </button>
                 )}
                 {podeProdutos && (
