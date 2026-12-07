@@ -5,7 +5,6 @@ export const MODULOS_VALIDOS = [
   "dashboard",
   "perguntas",
   "clonar",
-  "editar_anuncio",
   "tarefas",
   "funcionarios",
   "produtos",

@@ -7,7 +7,6 @@ export const MODULOS: Modulo[] = [
   { chave: "dashboard", label: "Dashboard (Painel ao vivo)" },
   { chave: "perguntas", label: "Perguntas" },
   { chave: "clonar", label: "Clonar Anúncio" },
-  { chave: "editar_anuncio", label: "Editar anúncio (SKU)" },
   { chave: "produtos", label: "Produtos" },
   { chave: "correcoes", label: "Correções" },
   { chave: "ean", label: "Gerador de EAN" },
@@ -42,4 +41,10 @@ export const MODULOS: Modulo[] = [
 export function temPermissao(usuario: { admin: boolean; permissoes: string[] } | null, modulo: string): boolean {
   if (!usuario) return false;
   return usuario.admin || usuario.permissoes.includes(modulo);
+}
+
+// "Editar anúncio" por enquanto é só do dono: não entra na lista de módulos da
+// tela de Usuários e não vale a permissão de admin. O servidor confere o mesmo.
+export function podeEditarAnuncio(usuario: { username: string }): boolean {
+  return usuario.username === "pedroca";
 }

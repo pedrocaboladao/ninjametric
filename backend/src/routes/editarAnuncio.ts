@@ -4,6 +4,17 @@ import { buscarAnuncio, alterarSku, custoDoSku, listarHistoricoSku } from "../se
 
 export const editarAnuncioRouter = Router();
 
+// Por enquanto o módulo é só do dono (pedido dele): nem outro admin entra.
+const USUARIO_DONO = "pedroca";
+
+editarAnuncioRouter.use((req, res, next) => {
+  if (req.usuario?.username !== USUARIO_DONO) {
+    res.status(403).json({ error: "Módulo disponível apenas para o dono." });
+    return;
+  }
+  next();
+});
+
 function lojaPermitida(req: Request, res: Response, valor: unknown): number | null {
   const lojaId = Number(valor);
   if (!Number.isInteger(lojaId)) {
