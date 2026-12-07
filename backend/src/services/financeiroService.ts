@@ -73,6 +73,34 @@ const CUSTO_MANUAL_TEMP_POR_PEDIDO: Record<number, number> = {
   2000017713024336: 110,
 };
 
+// SKU antigo → SKU novo da Tabela de Preços (07/12/2026). Pedido feito não
+// muda de SKU: as vendas de antes da troca dos anúncios (a maioria da Maringá
+// Full, ago–set) ficaram com a grafia antiga e saíam "sem custo". Só serve
+// pra ACHAR O CUSTO — o custo continua vindo da Tabela, e o SKU da venda não
+// é trocado (quem lê o SKU, como a conferência da Fábrica, vê o original).
+// SILICONEHYDRO-3.6L-INCOLOR ficou de fora: não tem equivalente na Tabela.
+const SKU_ANTIGO_PARA_NOVO: Record<string, string> = Object.fromEntries(
+  [
+    ...[
+      "CONFETT1", "CONFETT2", "CINZA", "OUROIMPERIAL", "BRANCO", "CARVALHO",
+      "PRETO", "BLACKIMPERIAL", "BRAZA", "OUROPRETO", "DUBAI",
+    ].map((cor) => [`PEDRANATURAL-REV-20KG-PRIMER900ML-${cor}`, `PEDRAREVCOLLOR-20KG-PRIMER900ML-${cor}`]),
+    ["RECICLADA-18L-CINZA", "RECICLADA-18L-CINZAMEDIO"],
+    ["RESIFLEX-18KG+50M-PALHA", "RESIFLEX-18KG-50M-PALHA"],
+    ["BRILHACOR-16L-CINZA", "BRILHACOR-16L-CINZAMEDIO"],
+    ["BRILHATELHA-3.6-MARROM", "BRILHATELHA-3.6L-MARROM"],
+    ["BRILHATELHA-3.6-VERMELHOXIDO", "BRILHATELHA-3.6L-VERMELHOXIDO"],
+  ].map(([antigo, novo]) => [normalizarSku(antigo), novo])
+);
+
+function custoDoSku(custoPorSku: Map<string, number | null>, sku: string): number | null {
+  const chave = normalizarSku(sku);
+  const direto = custoPorSku.get(chave);
+  if (direto !== undefined && direto !== null) return direto;
+  const novo = SKU_ANTIGO_PARA_NOVO[chave];
+  return novo ? custoPorSku.get(normalizarSku(novo)) ?? null : null;
+}
+
 export interface VendaFinanceira {
   orderId: number;
   itemId: string;
@@ -288,14 +316,14 @@ export async function listarVendasFinanceiras(
       let sku = item.item.seller_sku ?? null;
       let custoUnitario =
         CUSTO_MANUAL_TEMP_POR_PEDIDO[order.id] ??
-        (sku !== null ? custoPorSku.get(normalizarSku(sku)) ?? null : null);
+        (sku !== null ? custoDoSku(custoPorSku, sku) : null);
       if (custoUnitario === null) {
         // Só entra aqui quando o SKU do pedido não achou custo (vazio, errado ou
         // fora da planilha) — venda que já tinha custo nunca é alterada.
         const skuAtual =
           (item.item.variation_id ? skuAtualPorVariacao.get(`${item.item.id}:${item.item.variation_id}`) : undefined) ??
           skuAtualPorItem.get(item.item.id);
-        const custoDoSkuAtual = skuAtual ? custoPorSku.get(normalizarSku(skuAtual)) : undefined;
+        const custoDoSkuAtual = skuAtual ? custoDoSku(custoPorSku, skuAtual) : undefined;
         if (skuAtual && custoDoSkuAtual !== undefined && custoDoSkuAtual !== null) {
           sku = skuAtual;
           custoUnitario = custoDoSkuAtual;
