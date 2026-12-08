@@ -91,6 +91,26 @@ const SKU_ANTIGO_PARA_NOVO: Record<string, string> = Object.fromEntries(
     ["BRILHATELHA-3.6-MARROM", "BRILHATELHA-3.6L-MARROM"],
     ["BRILHATELHA-3.6-VERMELHOXIDO", "BRILHATELHA-3.6L-VERMELHOXIDO"],
     ["SILICONEHYDRO-3.6L-INCOLOR", "RESINAHYD-3.6L-INCOLOR"],
+    // Collor Mix (08/12) — mesmas decisões do Nivelar do Mercado Turbo de 07/12.
+    // Piso 16L sem "EMBORRACHADO"; CINZA é o CINZAMEDIO.
+    ...["AZUL", "CHUMBO", "CINZAMEDIO", "CONCRETO", "MARROM", "PRETO", "VERDE", "VERMELHOXIDO"].map(
+      (cor) => [`RESIFLEXPISO-16L-${cor}`, `RESIFLEXPISO-EMBORRACHADO-16L-${cor}`]
+    ),
+    ["RESIFLEXPISO-16L-CINZA", "RESIFLEXPISO-EMBORRACHADO-16L-CINZAMEDIO"],
+    // Primer: o anúncio vende por cor, a Tabela cadastra por combo.
+    ...["INGA", "REVCOLLOR", "RESIFLEX"].flatMap((marca) =>
+      ["900ML", "3.6L"].flatMap((tam) =>
+        Object.entries({
+          CINZA: 1, CONFETT2: 1, NEBRASKA: 1,
+          CONFETT1: 2, BRANCO: 2, DUBAI: 2,
+          OUROPRETO: 3,
+          BRAZA: 4, PRETO: 4, BLACKESTRELADO: 4, BLACKIMPERIAL: 4,
+          PALHA: 5, OUROIMPERIAL: 5, CARVALHO: 5, BARCELONA: 5,
+        }).map(([cor, combo]) => [`PRIMER${marca}-${tam}-${cor}`, `PRIMER${marca}-${tam}-COMBO${combo}`])
+      )
+    ),
+    // Lixa no formato antigo do anúncio (com furo e sem furo custam igual).
+    ["SA331-POL5-KIT10-GRAO1500", "SA331-SF-P5-K10-G1500"],
   ].map(([antigo, novo]) => [normalizarSku(antigo), novo])
 );
 
