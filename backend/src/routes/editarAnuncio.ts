@@ -4,12 +4,14 @@ import { buscarAnuncio, alterarSku, custoDoSku, listarHistoricoSku } from "../se
 
 export const editarAnuncioRouter = Router();
 
-// Por enquanto o módulo é só do dono (pedido dele): nem outro admin entra.
-const USUARIO_DONO = "pedroca";
+// Por enquanto o módulo é só de quem o dono liberou pelo nome (pedido dele):
+// nem outro admin entra. A mesma lista está em podeEditarAnuncio
+// (frontend/src/constants/modulos.ts) — mudar nas duas.
+const USUARIOS_LIBERADOS = ["pedroca", "hudson"];
 
 editarAnuncioRouter.use((req, res, next) => {
-  if (req.usuario?.username !== USUARIO_DONO) {
-    res.status(403).json({ error: "Módulo disponível apenas para o dono." });
+  if (!req.usuario || !USUARIOS_LIBERADOS.includes(req.usuario.username)) {
+    res.status(403).json({ error: "Módulo disponível apenas para quem o dono liberou." });
     return;
   }
   next();

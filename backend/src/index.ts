@@ -154,7 +154,7 @@ app.use("/api/promocoes", requireAuth, requirePermissao("promocoes"), promocoesR
 app.use("/api/pesquisa", requireAuth, requirePermissao("pesquisa"), pesquisaRouter);
 app.use("/api/repricing", requireAuth, requirePermissao("repricing"), repricingRouter);
 app.use("/api/curva-abc", requireAuth, requirePermissao("curva_abc"), curvaAbcRouter);
-app.use("/api/editar-anuncio", requireAuth, editarAnuncioRouter); // só o dono (ver a rota)
+app.use("/api/editar-anuncio", requireAuth, editarAnuncioRouter); // só quem o dono liberou (ver a rota)
 // Admin-only (mesmo padrão de /api/usuarios) — não é módulo comum, não
 // aparece como checkbox liberável pra equipe.
 app.use("/api/agentes", requireAuth, requireAdmin, agentesRouter);

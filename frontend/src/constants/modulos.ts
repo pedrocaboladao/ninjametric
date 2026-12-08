@@ -43,8 +43,11 @@ export function temPermissao(usuario: { admin: boolean; permissoes: string[] } |
   return usuario.admin || usuario.permissoes.includes(modulo);
 }
 
-// "Editar anúncio" por enquanto é só do dono: não entra na lista de módulos da
-// tela de Usuários e não vale a permissão de admin. O servidor confere o mesmo.
+// "Editar anúncio" por enquanto é só de quem o dono liberou pelo nome: não
+// entra na lista de módulos da tela de Usuários e não vale a permissão de
+// admin. O servidor confere a mesma lista (routes/editarAnuncio.ts).
+const USUARIOS_EDITAR_ANUNCIO = ["pedroca", "hudson"];
+
 export function podeEditarAnuncio(usuario: { username: string }): boolean {
-  return usuario.username === "pedroca";
+  return USUARIOS_EDITAR_ANUNCIO.includes(usuario.username);
 }
