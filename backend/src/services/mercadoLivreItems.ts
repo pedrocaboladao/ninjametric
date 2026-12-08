@@ -451,7 +451,9 @@ export interface NovoItemPayload {
   buying_mode: string;
   condition: string;
   listing_type_id: string;
-  pictures: Array<{ source: string }>;
+  // "source" = endereço da imagem (o Mercado Livre baixa de lá); "id" = foto
+  // que já foi enviada pra conta por enviarFoto.
+  pictures: Array<{ source: string } | { id: string }>;
   attributes: MlAttribute[];
   seller_custom_field?: string | null;
   family_name?: string;
@@ -483,6 +485,49 @@ export async function createItem(lojaId: number, payload: NovoItemPayload): Prom
   } catch (err) {
     throw mensagemErroMl(err, "Falha ao criar o anúncio no Mercado Livre");
   }
+}
+
+interface MlFotoEnviada {
+  id: string;
+  variations?: Array<{ size?: string; url?: string; secure_url?: string }>;
+}
+
+// Guarda uma foto do computador na conta da loja, sem ligar a anúncio nenhum
+// (ela só aparece pra alguém quando um anúncio passa a usá-la). Devolve o id
+// e o endereço da maior versão que o Mercado Livre gerou.
+export async function enviarFoto(
+  lojaId: number,
+  arquivo: { buffer: Buffer; mimetype: string; nome: string }
+): Promise<{ id: string; url: string }> {
+  const accessToken = await getValidAccessToken(lojaId);
+  const corpo = new FormData();
+  corpo.append("file", new Blob([new Uint8Array(arquivo.buffer)], { type: arquivo.mimetype }), arquivo.nome);
+
+  let data: MlFotoEnviada;
+  try {
+    ({ data } = await axios.post<MlFotoEnviada>(`${ML_API_BASE}/pictures/items/upload`, corpo, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      maxBodyLength: Infinity,
+      maxContentLength: Infinity,
+    }));
+  } catch (err) {
+    const corpoErro = axios.isAxiosError(err) ? (err.response?.data as { message?: unknown } | undefined) : undefined;
+    if (corpoErro && typeof corpoErro === "object" && typeof corpoErro.message === "string") {
+      throw new Error(`O Mercado Livre recusou a foto: ${corpoErro.message}`);
+    }
+    throw mensagemErroMl(err, "O Mercado Livre recusou a foto");
+  }
+
+  const area = (tamanho?: string): number => {
+    const [largura, altura] = (tamanho ?? "").split("x").map(Number);
+    return Number.isFinite(largura) && Number.isFinite(altura) ? largura * altura : 0;
+  };
+  const maior = [...(data.variations ?? [])].sort((a, b) => area(b.size) - area(a.size))[0];
+  const url = maior?.secure_url ?? maior?.url?.replace(/^http:/, "https:");
+  if (!data.id || !url) {
+    throw new Error("O Mercado Livre recebeu a foto, mas não devolveu o endereço dela. Tente enviar de novo.");
+  }
+  return { id: data.id, url };
 }
 
 export async function setItemDescription(lojaId: number, itemId: string, plainText: string): Promise<void> {

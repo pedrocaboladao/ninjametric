@@ -3,6 +3,8 @@ import type { Loja, PreviewAnuncio, ResultadoClone } from "../types/clonarAnunci
 import { TIPOS_ANUNCIO } from "../types/clonarAnuncio";
 import { fetchLojas, buscarPreview, publicarClone } from "../api/clonarAnuncio";
 import { formatCurrency } from "../utils/format";
+import { mesmasFotos } from "../utils/fotosDoClone";
+import { FotosDoClone } from "./FotosDoClone";
 import "./ClonarAnuncio.css";
 
 const CONDICAO_LABEL: Record<string, string> = { new: "Novo", used: "Usado" };
@@ -49,13 +51,6 @@ function diferencaDoOriginal(novo: number | null, original: number): string | nu
 // Menos da metade ou mais que o dobro: quase sempre é erro de digitação.
 function longeDoOriginal(novo: number | null, original: number): boolean {
   return novo !== null && original > 0 && (novo < original * 0.5 || novo > original * 2);
-}
-
-function textoParaLista(texto: string): string[] {
-  return texto
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean);
 }
 
 function Interruptor({
@@ -119,9 +114,13 @@ export function ClonarAnuncio() {
   const [listingType, setListingType] = useState<string>(TIPOS_ANUNCIO[0].value);
   const [ativarFlex, setAtivarFlex] = useState(false);
   const [vincularCatalogo, setVincularCatalogo] = useState(false);
-  const [usarImagensPersonalizadas, setUsarImagensPersonalizadas] = useState(false);
-  const [imagensTexto, setImagensTexto] = useState("");
-  const [imagensPorVariacaoTexto, setImagensPorVariacaoTexto] = useState<Record<number, string>>({});
+  // Fotos do clone. Começam iguais às do original; "por variação" já vem
+  // ligado em família, onde cada variação é um anúncio com fotos próprias.
+  const [fotosGerais, setFotosGerais] = useState<string[]>([]);
+  const [fotosVariacao, setFotosVariacao] = useState<Record<number, string[]>>({});
+  const [fotosPorVariacao, setFotosPorVariacao] = useState(false);
+  const [variacaoAberta, setVariacaoAberta] = useState<number | null>(null);
+  const [enviosDeFoto, setEnviosDeFoto] = useState(0);
 
   const [titulosClones, setTitulosClones] = useState<string[]>([]);
   // Preço do clone, como texto do jeito que a pessoa digita. Começa no preço
@@ -179,6 +178,7 @@ export function ClonarAnuncio() {
           anuncioDosTitulosRef.current = dados.itemOriginalId;
           setTitulosClones([]);
           precosDoOriginal(dados);
+          fotosDoOriginal(dados);
         }
       } catch (err) {
         setErro(err instanceof Error ? err.message : "Erro ao buscar anúncio.");
@@ -221,6 +221,29 @@ export function ClonarAnuncio() {
     setConfirmando(false);
   }
 
+  // Volta as fotos pro que o anúncio original tem.
+  function fotosDoOriginal(dados: PreviewAnuncio) {
+    setFotosGerais(dados.fotos);
+    setFotosVariacao(Object.fromEntries(dados.variacoes.map((v) => [v.index, v.fotos])));
+    setFotosPorVariacao(dados.familia);
+    setVariacaoAberta(null);
+    setConfirmando(false);
+  }
+
+  function mudarFotosGerais(atualizar: (atual: string[]) => string[]) {
+    setFotosGerais(atualizar);
+    setConfirmando(false);
+  }
+
+  function mudarFotosDaVariacao(index: number, atualizar: (atual: string[]) => string[]) {
+    setFotosVariacao((atual) => ({ ...atual, [index]: atualizar(atual[index] ?? []) }));
+    setConfirmando(false);
+  }
+
+  function contarEnviosDeFoto(delta: number) {
+    setEnviosDeFoto((n) => Math.max(0, n + delta));
+  }
+
   function alternarPrecoPorVariacao() {
     if (!preview) return;
     // Indo pra "por variação" com um preço único já alterado: ele vira o
@@ -252,9 +275,10 @@ export function ClonarAnuncio() {
     setListingType(TIPOS_ANUNCIO[0].value);
     setAtivarFlex(false);
     setVincularCatalogo(false);
-    setUsarImagensPersonalizadas(false);
-    setImagensTexto("");
-    setImagensPorVariacaoTexto({});
+    setFotosGerais([]);
+    setFotosVariacao({});
+    setFotosPorVariacao(false);
+    setVariacaoAberta(null);
     setTitulosClones([]);
     setPrecoTexto("");
     setPrecosVariacaoTexto({});
@@ -279,17 +303,19 @@ export function ClonarAnuncio() {
     setPublicando(true);
     setErro(null);
     try {
-      const temFotosPorVariacao = usarImagensPersonalizadas && preview.numVariacoes > 0;
-      const imagensPorVariacao = temFotosPorVariacao
-        ? Object.fromEntries(
-            Object.entries(imagensPorVariacaoTexto)
-              .map(([idx, texto]) => [Number(idx), textoParaLista(texto)])
-              .filter(([, lista]) => (lista as string[]).length > 0)
-          )
-        : undefined;
-
-      const imagensPersonalizadas =
-        usarImagensPersonalizadas && preview.numVariacoes === 0 ? textoParaLista(imagensTexto) : undefined;
+      // Só manda fotos quando elas foram alteradas: clone sem mexer nas fotos
+      // continua saindo exatamente como saía antes. Em família, variação que
+      // ficou igual à original nem vai (o servidor usa as fotos dela).
+      const imagensPersonalizadas = !usaFotosPorVariacao && fotosMudaram ? fotosGerais : undefined;
+      const imagensPorVariacao =
+        usaFotosPorVariacao && fotosMudaram
+          ? Object.fromEntries(
+              preview.variacoes.flatMap((v) => {
+                const lista = fotosVariacao[v.index] ?? [];
+                return preview.familia && mesmasFotos(lista, v.fotos) ? [] : [[v.index, lista]];
+              })
+            )
+          : undefined;
 
       const resultado = await publicarClone({
         url: url.trim(),
@@ -345,6 +371,28 @@ export function ClonarAnuncio() {
       : precoUnico !== null
         ? formatCurrency(precoUnico)
         : "—";
+
+  // Fotos. Com mais de uma variação dá pra escolher entre uma lista só (vale
+  // pra todas) e uma lista por variação.
+  const variasVariacoes = (preview?.variacoes.length ?? 0) > 1;
+  const usaFotosPorVariacao = variasVariacoes && fotosPorVariacao;
+  const listasDeFotos = !preview
+    ? []
+    : usaFotosPorVariacao
+      ? preview.variacoes.map((v) => fotosVariacao[v.index] ?? [])
+      : [fotosGerais];
+  const fotosFaltando = listasDeFotos.some((lista) => lista.length === 0);
+  // Diferente do que o clone publicaria sozinho. Em família o padrão é cada
+  // variação com as suas fotos; no anúncio com as variações dentro, o padrão
+  // é todas dividirem as fotos do anúncio.
+  const fotosMudaram = !preview
+    ? false
+    : usaFotosPorVariacao
+      ? !preview.familia || preview.variacoes.some((v) => !mesmasFotos(fotosVariacao[v.index] ?? [], v.fotos))
+      : (variasVariacoes && preview.familia) || !mesmasFotos(fotosGerais, preview.fotos);
+  // Anúncio com as variações dentro tem um limite só pro anúncio inteiro.
+  const fotosDiferentesNoTotal = new Set(listasDeFotos.flat()).size;
+  const fotosPassamDoLimite = Boolean(preview) && !preview?.familia && usaFotosPorVariacao && fotosDiferentesNoTotal > 12;
 
   const lojaDestino = lojas.find((l) => l.id === lojaDestinoId) ?? null;
   const tipoLabel = TIPOS_ANUNCIO.find((t) => t.value === listingType)?.label ?? listingType;
@@ -417,7 +465,18 @@ export function ClonarAnuncio() {
   if (preview && precoInvalido) {
     pendencias.push(usaPrecoPorVariacao ? "Informe o preço de todas as variações" : "Informe um preço válido");
   }
-  const prontoPraPublicar = Boolean(preview) && lojaDestinoId !== "" && todosOsTitulosPreenchidos && !precoInvalido;
+  if (preview && enviosDeFoto > 0) {
+    pendencias.push("Aguarde o envio das fotos terminar");
+  } else if (preview && fotosFaltando) {
+    pendencias.push(usaFotosPorVariacao ? "Deixe pelo menos uma foto em cada variação" : "Deixe pelo menos uma foto");
+  }
+  const prontoPraPublicar =
+    Boolean(preview) &&
+    lojaDestinoId !== "" &&
+    todosOsTitulosPreenchidos &&
+    !precoInvalido &&
+    !fotosFaltando &&
+    enviosDeFoto === 0;
 
   const fotoPrincipal = preview ? (preview.fotos[fotoAtiva] ?? preview.fotos[0]) : undefined;
   const rotuloPublicar = `Clonar ${titulosClones.length > 1 ? `${titulosClones.length} anúncios` : "anúncio"}`;
@@ -429,7 +488,7 @@ export function ClonarAnuncio() {
         <h1>Clonar anúncio</h1>
         <p className="cl-sub">
           Cole o link de um anúncio do Mercado Livre e clone-o para a loja de destino com fotos e atributos
-          originais. O preço você pode ajustar antes de publicar.
+          originais. O preço e as fotos você pode ajustar antes de publicar.
         </p>
       </header>
 
@@ -548,51 +607,7 @@ export function ClonarAnuncio() {
                 titulo="Ativar Envio Flex"
                 descricao="Publica com Flex ativo no Mercado Livre. Desligado, o anúncio sai sem tag de Flex."
               />
-              <Interruptor
-                ligado={usarImagensPersonalizadas}
-                onMudar={setUsarImagensPersonalizadas}
-                titulo="Usar imagens personalizadas"
-                descricao="Clona toda a estrutura do anúncio (título, atributos, variações, preço, frete, descrição), mas troca as fotos pelas que você informar — 1 conjunto por variação."
-              />
             </div>
-
-            {usarImagensPersonalizadas && (!preview || preview.numVariacoes === 0) && (
-              <div className="cl-campo">
-                <label htmlFor="cl-imagens">URLs das imagens (uma por linha)</label>
-                <textarea
-                  id="cl-imagens"
-                  className="cl-entrada cl-texto-longo"
-                  rows={3}
-                  value={imagensTexto}
-                  onChange={(e) => setImagensTexto(e.target.value)}
-                  placeholder={"https://...\nhttps://..."}
-                />
-              </div>
-            )}
-
-            {usarImagensPersonalizadas && preview && preview.numVariacoes > 0 && (
-              <div className="cl-campo">
-                <label>Fotos por variação (uma URL por linha, em cada campo)</label>
-                <div className="cl-variacoes-fotos">
-                  {preview.variacoes.map((v) => (
-                    <div key={v.index}>
-                      <span>{v.resumo}</span>
-                      <textarea
-                        className="cl-entrada cl-texto-longo"
-                        rows={2}
-                        aria-label={`Fotos da variação ${v.resumo}`}
-                        placeholder={"https://...\nhttps://..."}
-                        value={imagensPorVariacaoTexto[v.index] ?? ""}
-                        onChange={(e) =>
-                          setImagensPorVariacaoTexto((atual) => ({ ...atual, [v.index]: e.target.value }))
-                        }
-                      />
-                    </div>
-                  ))}
-                </div>
-                <span className="cl-dica">Variação deixada em branco usa as fotos originais.</span>
-              </div>
-            )}
           </Secao>
 
           <Secao numero={3} titulo="Preço" feito={Boolean(preview) && !precoInvalido}>
@@ -721,7 +736,98 @@ export function ClonarAnuncio() {
             )}
           </Secao>
 
-          <Secao numero={4} titulo="Títulos" feito={Boolean(preview) && todosOsTitulosPreenchidos && titulosLongos === 0}>
+          <Secao numero={4} titulo="Fotos" feito={Boolean(preview) && !fotosFaltando && enviosDeFoto === 0}>
+            {!preview ? (
+              <p className="cl-dica">As fotos aparecem aqui assim que o anúncio for encontrado.</p>
+            ) : (
+              <>
+                <p className="cl-dica">
+                  O clone sai com estas fotos. Tire as que não quiser, mude a ordem (a primeira é a capa) e adicione
+                  fotos do seu computador — JPG, PNG ou WEBP, até 10 MB cada.
+                  {vincularCatalogo && " Com o catálogo ligado, quem compra vê as fotos do catálogo do Mercado Livre."}
+                </p>
+
+                {!usaFotosPorVariacao ? (
+                  <FotosDoClone
+                    titulo={
+                      variasVariacoes
+                        ? `Fotos do clone (valem pras ${preview.variacoes.length} variações)`
+                        : "Fotos do clone"
+                    }
+                    fotos={fotosGerais}
+                    originais={preview.fotos}
+                    lojaDestinoId={lojaDestinoId}
+                    onMudar={mudarFotosGerais}
+                    onEnviando={contarEnviosDeFoto}
+                  />
+                ) : (
+                  <div className="cl-fotos-variacoes">
+                    {preview.variacoes.map((v) => {
+                      const lista = fotosVariacao[v.index] ?? [];
+                      const aberta = variacaoAberta === v.index;
+                      const alterada = !mesmasFotos(lista, v.fotos);
+                      return (
+                        <div key={v.index} className="cl-fotos-variacao">
+                          <button
+                            type="button"
+                            className="cl-fotos-variacao-topo"
+                            aria-expanded={aberta}
+                            onClick={() => setVariacaoAberta(aberta ? null : v.index)}
+                          >
+                            <span className="cl-fotos-variacao-capa">
+                              {lista[0] && <img src={lista[0]} alt="" loading="lazy" />}
+                            </span>
+                            <span className="cl-fotos-variacao-nome">
+                              <b>{v.resumo}</b>
+                              <span>
+                                {lista.length === 0 ? "Sem foto" : lista.length === 1 ? "1 foto" : `${lista.length} fotos`}
+                                {alterada && " · alterada"}
+                              </span>
+                            </span>
+                            <span className="cl-link">{aberta ? "Fechar" : "Alterar fotos"}</span>
+                          </button>
+                          <div className="cl-fotos-variacao-corpo" hidden={!aberta}>
+                            <FotosDoClone
+                              titulo="Fotos desta variação"
+                              fotos={lista}
+                              originais={v.fotos}
+                              lojaDestinoId={lojaDestinoId}
+                              onMudar={(atualizar) => mudarFotosDaVariacao(v.index, atualizar)}
+                              onEnviando={contarEnviosDeFoto}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {variasVariacoes && (
+                  <button
+                    type="button"
+                    className="cl-link cl-link-solto"
+                    onClick={() => {
+                      setFotosPorVariacao((atual) => !atual);
+                      setConfirmando(false);
+                    }}
+                  >
+                    {usaFotosPorVariacao
+                      ? "Usar as mesmas fotos em todas as variações"
+                      : "Escolher fotos diferentes por variação"}
+                  </button>
+                )}
+
+                {fotosPassamDoLimite && (
+                  <p className="cl-dica cl-dica-alerta">
+                    Somando as variações são {fotosDiferentesNoTotal} fotos diferentes. Se o Mercado Livre publicar
+                    este anúncio com as variações dentro dele, só cabem 12 no total e as últimas ficam de fora.
+                  </p>
+                )}
+              </>
+            )}
+          </Secao>
+
+          <Secao numero={5} titulo="Títulos" feito={Boolean(preview) && todosOsTitulosPreenchidos && titulosLongos === 0}>
             {!preview ? (
               <p className="cl-dica">Os campos de título aparecem aqui assim que o anúncio for encontrado.</p>
             ) : (
@@ -774,7 +880,7 @@ export function ClonarAnuncio() {
             )}
           </Secao>
 
-          <Secao numero={5} titulo="Publicar" feito={false}>
+          <Secao numero={6} titulo="Publicar" feito={false}>
             <dl className="cl-ficha cl-ficha-grade">
               <div>
                 <dt>Loja de destino</dt>
@@ -793,24 +899,26 @@ export function ClonarAnuncio() {
                 <dd>{quantidadeClones}</dd>
               </div>
               <div>
+                <dt>Fotos</dt>
+                <dd>{!preview ? "—" : fotosMudaram ? "Alteradas" : "Do original"}</dd>
+              </div>
+              <div>
                 <dt>Extras</dt>
                 <dd>
-                  {[
-                    ativarFlex ? "Flex" : null,
-                    vincularCatalogo ? "Catálogo" : null,
-                    usarImagensPersonalizadas ? "Fotos próprias" : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ") || "Nenhum"}
+                  {[ativarFlex ? "Flex" : null, vincularCatalogo ? "Catálogo" : null].filter(Boolean).join(" · ") ||
+                    "Nenhum"}
                 </dd>
               </div>
             </dl>
 
             {preview && preview.numVariacoes > 0 && (
               <p className="cl-dica">
-                {usarImagensPersonalizadas
-                  ? "Cada variação vai usar as fotos que você definiu (ou as originais, nas que ficaram em branco)."
-                  : "As variações serão recriadas com o estoque do original, usando as fotos gerais do anúncio original."}
+                As variações serão recriadas com o estoque do original.{" "}
+                {usaFotosPorVariacao
+                  ? "Cada variação sai com as fotos da lista dela."
+                  : variasVariacoes
+                    ? "Todas saem com as mesmas fotos."
+                    : ""}
               </p>
             )}
 
@@ -852,6 +960,7 @@ export function ClonarAnuncio() {
                     </>
                   )}{" "}
                   em poucos segundos.
+                  {fotosMudaram && " As fotos serão as que você escolheu, não as do original."}
                 </p>
                 <div className="cl-confirmar-acoes">
                   <button
@@ -920,9 +1029,7 @@ export function ClonarAnuncio() {
                     {preview.fotos.length > 8 && <span className="cl-mais">+{preview.fotos.length - 8}</span>}
                   </div>
                 )}
-                {usarImagensPersonalizadas && (
-                  <p className="cl-dica">As fotos do clone serão as que você informar, não estas.</p>
-                )}
+                {fotosMudaram && <p className="cl-dica">O clone vai sair com as fotos que você escolheu, não com estas.</p>}
 
                 <h3>{preview.tituloOriginal}</h3>
                 <div className="cl-preco-linha">

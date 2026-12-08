@@ -1,5 +1,6 @@
 import { Router } from "express";
-import { montarPreview, publicarClone } from "../services/clonarAnuncioService";
+import multer from "multer";
+import { montarPreview, publicarClone, enviarFotoDoClone, MAX_FOTOS } from "../services/clonarAnuncioService";
 import { temAcessoLojaParaClonagem, lojasEfetivasParaClonagem } from "../services/usuariosService";
 import { listLojas } from "../services/tokenStore";
 import {
@@ -13,6 +14,25 @@ import { consultarPromocoesDoItem } from "../services/mercadoLivreApi";
 import { getValidAccessToken } from "../services/tokenStore";
 
 export const clonarAnuncioRouter = Router();
+
+// Limite do próprio Mercado Livre pra uma foto.
+const TAMANHO_MAXIMO_FOTO = 10 * 1024 * 1024;
+const FORMATOS_DE_FOTO = ["image/jpeg", "image/png", "image/webp"];
+const uploadFoto = multer({ storage: multer.memoryStorage(), limits: { fileSize: TAMANHO_MAXIMO_FOTO, files: 1 } });
+
+// Lista de fotos vinda da tela: endereços http(s), sem repetição, no máximo
+// MAX_FOTOS. Devolve null quando o que veio não é isso.
+function lerListaDeFotos(valor: unknown): string[] | null {
+  if (!Array.isArray(valor) || valor.length === 0 || valor.length > MAX_FOTOS) return null;
+  const fotos: string[] = [];
+  for (const item of valor) {
+    if (typeof item !== "string") return null;
+    const url = item.trim();
+    if (!/^https?:\/\/\S+$/i.test(url) || url.length > 2000) return null;
+    if (!fotos.includes(url)) fotos.push(url);
+  }
+  return fotos;
+}
 
 // Lista de lojas disponíveis como destino do clone — usa a regra específica de
 // clonagem (temAcessoLojaParaClonagem), que pode ser mais ampla que a lista
@@ -222,6 +242,56 @@ clonarAnuncioRouter.post("/preview", async (req, res) => {
   }
 });
 
+// Foto escolhida no computador: vai pro Mercado Livre (na conta da loja de
+// destino) e volta o endereço dela, que a tela junta às outras fotos do clone.
+// Nenhum anúncio é criado nem alterado aqui.
+clonarAnuncioRouter.post(
+  "/fotos",
+  (req, res, next) => {
+    uploadFoto.single("foto")(req, res, (err: unknown) => {
+      if (err) {
+        const grandeDemais = err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE";
+        res.status(400).json({
+          error: grandeDemais
+            ? "A foto passa de 10 MB, que é o máximo que o Mercado Livre aceita."
+            : "Não deu pra ler a foto enviada.",
+        });
+        return;
+      }
+      next();
+    });
+  },
+  async (req, res) => {
+    const usuario = req.usuario!;
+    const lojaDestinoId = Number(req.body?.lojaDestinoId);
+
+    if (!Number.isInteger(lojaDestinoId) || !req.file) {
+      res.status(400).json({ error: "Escolha a loja de destino e envie a foto." });
+      return;
+    }
+    if (!temAcessoLojaParaClonagem(usuario, lojaDestinoId)) {
+      res.status(403).json({ error: "Você não tem acesso a essa loja de destino." });
+      return;
+    }
+    if (!FORMATOS_DE_FOTO.includes(req.file.mimetype)) {
+      res.status(400).json({ error: "Formato não aceito. Envie a foto em JPG, PNG ou WEBP." });
+      return;
+    }
+
+    try {
+      const foto = await enviarFotoDoClone(lojaDestinoId, {
+        buffer: req.file.buffer,
+        mimetype: req.file.mimetype,
+        nome: req.file.originalname || "foto",
+      });
+      res.json(foto);
+    } catch (err) {
+      console.error("Erro ao enviar foto do clone:", err);
+      res.status(500).json({ error: err instanceof Error ? err.message : "Falha ao enviar a foto." });
+    }
+  }
+);
+
 clonarAnuncioRouter.post("/publicar", async (req, res) => {
   const {
     url,
@@ -273,6 +343,30 @@ clonarAnuncioRouter.post("/publicar", async (req, res) => {
     precosDasVariacoes = Object.fromEntries(entradas.map(([indice, valor]) => [Number(indice), arredondar(valor as number)]));
   }
 
+  // Fotos escolhidas na tela (opcionais). Lista torta é recusada inteira:
+  // publicar sem foto, ou com a foto errada, só aparece com o anúncio no ar.
+  let fotosDoAnuncio: string[] | undefined;
+  if (imagensPersonalizadas !== undefined && imagensPersonalizadas !== null) {
+    const lidas = lerListaDeFotos(imagensPersonalizadas);
+    if (!lidas) {
+      res.status(400).json({ error: `As fotos informadas não são válidas (de 1 a ${MAX_FOTOS} endereços de imagem).` });
+      return;
+    }
+    fotosDoAnuncio = lidas;
+  }
+  let fotosDasVariacoes: Record<number, string[]> | undefined;
+  if (imagensPorVariacao !== undefined && imagensPorVariacao !== null) {
+    const entradas = typeof imagensPorVariacao === "object" ? Object.entries(imagensPorVariacao) : null;
+    const lidas = entradas?.map(([indice, valor]) => [indice, lerListaDeFotos(valor)] as const);
+    if (!lidas || lidas.some(([indice, fotos]) => !/^\d+$/.test(indice) || !fotos)) {
+      res.status(400).json({ error: `As fotos de uma das variações não são válidas (de 1 a ${MAX_FOTOS} endereços de imagem).` });
+      return;
+    }
+    if (lidas.length > 0) {
+      fotosDasVariacoes = Object.fromEntries(lidas.map(([indice, fotos]) => [Number(indice), fotos as string[]]));
+    }
+  }
+
   try {
     const resultados = await publicarClone(
       url.trim(),
@@ -281,9 +375,8 @@ clonarAnuncioRouter.post("/publicar", async (req, res) => {
         titulos: titulos.map((t: string) => t.trim()),
         listingType,
         ativarFlex: Boolean(ativarFlex),
-        imagensPersonalizadas: Array.isArray(imagensPersonalizadas) ? imagensPersonalizadas : undefined,
-        imagensPorVariacao:
-          imagensPorVariacao && typeof imagensPorVariacao === "object" ? imagensPorVariacao : undefined,
+        imagensPersonalizadas: fotosDoAnuncio,
+        imagensPorVariacao: fotosDasVariacoes,
         vincularCatalogo: Boolean(vincularCatalogo),
         preco: precoValido(preco) ? arredondar(preco) : undefined,
         precosPorVariacao: precosDasVariacoes,

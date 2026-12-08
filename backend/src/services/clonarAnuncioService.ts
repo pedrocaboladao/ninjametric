@@ -7,6 +7,7 @@ import {
   setItemDescription,
   ativarEnviosFlex,
   atualizarFotosDasVariacoes,
+  enviarFoto,
   requerModeloUserProduct,
   requerRemoverGtin,
   officialStoreIdInvalido,
@@ -590,7 +591,44 @@ function resumoItemDaFamilia(item: MlItemFull): string {
 }
 
 // O Mercado Livre limita a 12 fotos por anúncio.
-const MAX_FOTOS = 12;
+export const MAX_FOTOS = 12;
+
+// Fotos enviadas do computador pela tela do clonador: endereço -> id da foto
+// e a loja que recebeu. Na mesma loja o anúncio usa a foto pelo id (o caminho
+// que o Mercado Livre documenta pra foto enviada); em outra loja, ou depois
+// que o servidor reinicia e esquece a lista, vai pelo endereço, como as fotos
+// do anúncio original sempre foram.
+const FOTOS_ENVIADAS_VALIDADE_MS = 24 * 60 * 60 * 1000;
+const fotosEnviadas = new Map<string, { id: string; lojaId: number; em: number }>();
+
+export async function enviarFotoDoClone(
+  lojaDestinoId: number,
+  arquivo: { buffer: Buffer; mimetype: string; nome: string }
+): Promise<{ url: string }> {
+  const { id, url } = await enviarFoto(lojaDestinoId, arquivo);
+  const agora = Date.now();
+  for (const [chave, foto] of fotosEnviadas) {
+    if (agora - foto.em > FOTOS_ENVIADAS_VALIDADE_MS) fotosEnviadas.delete(chave);
+  }
+  fotosEnviadas.set(url, { id, lojaId: lojaDestinoId, em: agora });
+  return { url };
+}
+
+function montarPictures(urls: string[], lojaDestinoId: number): NovoItemPayload["pictures"] {
+  return urls.map((url) => {
+    const enviada = fotosEnviadas.get(url);
+    return enviada && enviada.lojaId === lojaDestinoId ? { id: enviada.id } : { source: url };
+  });
+}
+
+// Fotos que o anúncio original mostra numa variação (modelo clássico, em que
+// as variações moram dentro do mesmo anúncio). Variação sem foto própria usa
+// todas as do anúncio.
+function fotosDaVariacaoOriginal(item: MlItemFull, variacao: MlVariation): string[] {
+  const porId = new Map(item.pictures.map((p) => [p.id, p.secure_url]));
+  const proprias = (variacao.picture_ids ?? []).map((id) => porId.get(id)).filter((u): u is string => Boolean(u));
+  return proprias.length > 0 ? proprias : item.pictures.map((p) => p.secure_url);
+}
 
 export interface PreviewAnuncio {
   itemOriginalId: string;
@@ -612,7 +650,9 @@ export interface PreviewAnuncio {
   fotos: string[];
   numAtributos: number;
   numVariacoes: number;
-  variacoes: Array<{ index: number; resumo: string; preco: number }>;
+  // "fotos" de cada variação: na família, as do anúncio daquela variação; no
+  // modelo clássico, as que o original liga àquela variação.
+  variacoes: Array<{ index: number; resumo: string; preco: number; fotos: string[] }>;
   frete: { modo: string; freteGratis: boolean; retiradaLocal: boolean };
   descricao: string;
   linkOriginal: string;
@@ -650,11 +690,17 @@ export async function montarPreview(url: string, lojasPermitidas?: number[]): Pr
     numAtributos: item.attributes.length,
     numVariacoes: temFamilia ? itensFamilia.length : item.variations?.length ?? 0,
     variacoes: temFamilia
-      ? itensFamilia.map((it, index) => ({ index, resumo: resumoItemDaFamilia(it), preco: it.price }))
+      ? itensFamilia.map((it, index) => ({
+          index,
+          resumo: resumoItemDaFamilia(it),
+          preco: it.price,
+          fotos: it.pictures.map((p) => p.secure_url),
+        }))
       : (item.variations ?? []).map((v, index) => ({
           index,
           resumo: resumoVariacao(v.attribute_combinations),
           preco: v.price,
+          fotos: fotosDaVariacaoOriginal(item, v),
         })),
     frete: {
       modo: item.shipping.mode,
@@ -676,6 +722,11 @@ export interface OpcoesClone {
   // PreviewAnuncio.catalogProductId) — vincula o clone ao mesmo produto de
   // catálogo em vez de criar um anúncio solto.
   vincularCatalogo?: boolean;
+  // Fotos escolhidas na tela antes de publicar (endereços, na ordem; a
+  // primeira é a capa). Sem nenhum dos dois, o clone sai com as fotos do
+  // original. "imagensPersonalizadas" vale pro anúncio inteiro (e pra todas
+  // as variações); "imagensPorVariacao" usa a mesma posição de
+  // PreviewAnuncio.variacoes, e variação que não vier usa as originais.
   imagensPersonalizadas?: string[];
   imagensPorVariacao?: Record<number, string[]>;
   // Preço digitado na tela antes de publicar. Sem nenhum dos dois, o clone
@@ -705,18 +756,31 @@ async function publicarUmaCopia(
 
   let fotosGerais: string[];
   const faixaPorVariacao: number[][] = [];
+  let fotosQueNaoCouberam = 0;
 
   if (usaFotosPorVariacao) {
-    // fotos gerais do item = a primeira foto de cada variação (capa), e o restante fica só na variação
+    // As fotos do anúncio são a soma das fotos das variações, na ordem, e
+    // depois cada variação é ligada às suas. Foto usada por mais de uma
+    // variação entra uma vez só, pra não gastar o limite à toa.
     const combinadas: string[] = [];
+    const posicaoDaFoto = new Map<string, number>();
     original.variations.forEach((_, index) => {
       const fotosDaVariacao = opcoes.imagensPorVariacao?.[index]?.length
         ? opcoes.imagensPorVariacao[index]
         : original.pictures.map((p) => p.secure_url);
-      const inicio = combinadas.length;
-      combinadas.push(...fotosDaVariacao);
-      faixaPorVariacao.push(Array.from({ length: fotosDaVariacao.length }, (_, i) => inicio + i));
+      faixaPorVariacao.push(
+        fotosDaVariacao.map((url) => {
+          let posicao = posicaoDaFoto.get(url);
+          if (posicao === undefined) {
+            posicao = combinadas.length;
+            combinadas.push(url);
+            posicaoDaFoto.set(url, posicao);
+          }
+          return posicao;
+        })
+      );
     });
+    fotosQueNaoCouberam = Math.max(0, combinadas.length - MAX_FOTOS);
     fotosGerais = combinadas.slice(0, MAX_FOTOS);
   } else {
     fotosGerais = (opcoes.imagensPersonalizadas?.length
@@ -734,7 +798,7 @@ async function publicarUmaCopia(
     buying_mode: original.buying_mode,
     condition: original.condition,
     listing_type_id: opcoes.listingType,
-    pictures: fotosGerais.map((source) => ({ source })),
+    pictures: montarPictures(fotosGerais, lojaDestinoId),
     attributes: original.attributes,
     seller_custom_field: extrairSkuDoItem(original),
     shipping: {
@@ -828,6 +892,13 @@ async function publicarUmaCopia(
 
   const avisos: string[] = [];
 
+  if (fotosQueNaoCouberam > 0) {
+    avisos.push(
+      `Somando as variações eram ${fotosQueNaoCouberam + MAX_FOTOS} fotos diferentes, e nesse formato de anúncio só ` +
+        `cabem ${MAX_FOTOS}: ${fotosQueNaoCouberam === 1 ? "a última ficou" : `as ${fotosQueNaoCouberam} últimas ficaram`} de fora em ${novoItem.id}.`
+    );
+  }
+
   if (opcoes.ativarFlex) {
     // Melhor esforço: se o flex não ativar (já vimos bloqueios pontuais do
     // próprio Mercado Livre nesse endpoint), o anúncio continua válido e
@@ -847,7 +918,16 @@ async function publicarUmaCopia(
       id: v.id,
       picture_ids: faixaPorVariacao[index].map((i) => idsDasFotosNovas[i]).filter(Boolean),
     }));
-    await atualizarFotosDasVariacoes(lojaDestinoId, novoItem.id, variacoesComFotos);
+    // O anúncio já existe nesse ponto: se a ligação falhar, ele fica com
+    // todas as fotos em todas as variações e a tela avisa, em vez de dizer
+    // que a clonagem inteira deu errado.
+    try {
+      await atualizarFotosDasVariacoes(lojaDestinoId, novoItem.id, variacoesComFotos);
+    } catch (err) {
+      avisos.push(
+        `${novoItem.id} foi criado, mas as fotos não ficaram separadas por variação: ${err instanceof Error ? err.message : "erro desconhecido"}`
+      );
+    }
   }
 
   // Por último de propósito: gravar o SKU das variações é um PUT no mesmo
@@ -950,7 +1030,7 @@ async function publicarFamiliaDeItens(
       buying_mode: fonte.buying_mode,
       condition: fonte.condition,
       listing_type_id: opcoes.listingType,
-      pictures: fotos.map((source) => ({ source })),
+      pictures: montarPictures(fotos, lojaDestinoId),
       attributes: atributosComSku,
       seller_custom_field: fonte.sellerCustomField,
       family_name: familyName,
@@ -1043,6 +1123,8 @@ export async function publicarClone(
         attributes: it.attributes,
         pictures: (opcoes.imagensPorVariacao?.[index]?.length
           ? opcoes.imagensPorVariacao[index]
+          : opcoes.imagensPersonalizadas?.length
+          ? opcoes.imagensPersonalizadas
           : it.pictures.map((p) => p.secure_url)
         ).slice(0, MAX_FOTOS),
         siteId: it.site_id,

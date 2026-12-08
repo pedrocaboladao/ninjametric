@@ -20,7 +20,9 @@ export interface PreviewAnuncio {
   fotos: string[];
   numAtributos: number;
   numVariacoes: number;
-  variacoes: Array<{ index: number; resumo: string; preco: number }>;
+  // "fotos" de cada variação: na família, as do anúncio daquela variação; no
+  // anúncio com variações dentro, as que o original liga àquela variação.
+  variacoes: Array<{ index: number; resumo: string; preco: number; fotos: string[] }>;
   frete: { modo: string; freteGratis: boolean; retiradaLocal: boolean };
   descricao: string;
   linkOriginal: string;

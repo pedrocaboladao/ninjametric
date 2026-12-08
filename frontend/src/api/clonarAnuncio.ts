@@ -32,6 +32,8 @@ export interface PublicarParams {
   titulos: string[];
   listingType: string;
   ativarFlex: boolean;
+  // Só vão quando as fotos foram alteradas na tela; sem elas o clone sai com
+  // as fotos do original.
   imagensPersonalizadas?: string[];
   imagensPorVariacao?: Record<number, string[]>;
   vincularCatalogo?: boolean;
@@ -39,6 +41,22 @@ export interface PublicarParams {
   // preço do original.
   preco?: number;
   precosPorVariacao?: Record<number, number>;
+}
+
+// Manda uma foto do computador pro Mercado Livre (na conta da loja de
+// destino) e devolve o endereço dela. Não cria nem altera anúncio.
+export async function enviarFoto(lojaDestinoId: number, arquivo: File): Promise<string> {
+  const corpo = new FormData();
+  corpo.append("lojaDestinoId", String(lojaDestinoId));
+  corpo.append("foto", arquivo);
+  const res = await fetch(`${API_BASE}/api/clonar-anuncio/fotos`, {
+    method: "POST",
+    credentials: "include",
+    body: corpo,
+  });
+  if (!res.ok) return tratarErro(res);
+  const data = await res.json();
+  return data.url;
 }
 
 export async function publicarClone(params: PublicarParams): Promise<ResultadoClone[]> {

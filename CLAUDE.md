@@ -67,6 +67,14 @@ Página de catálogo (`mercadolivre.com.br/<nome>/p/MLB123`): o código do link 
 
 Alguns anúncios fazem o lote `/items?ids=` **inteiro** voltar 403 `ResourceDeprecated` (medido: 13 de 233 anúncios de catálogo da Catedral, sempre os mesmos), mas respondem normal lidos um a um por `/items/{id}`. `getItemsBasicInfo` tenta o plano B item por item ainda pelo lote, então esses anúncios ficam de fora de quem depende dela.
 
+### Clonar anúncio — fotos escolhidas na tela
+
+A seção "Fotos" do clonador (`FotosDoClone.tsx`) deixa tirar, reordenar e juntar fotos antes de publicar. O que não é óbvio:
+
+- A tela só guarda **endereços** de imagem. Foto do computador vai antes pro Mercado Livre (`POST /pictures/items/upload`, com o token da loja de destino — `enviarFoto`), sem ligar a anúncio nenhum, e volta o endereço. `fotosEnviadas` (memória, em `clonarAnuncioService.ts`) lembra o id de cada uma: na mesma loja o anúncio usa `{ id }`; em outra loja, ou depois de um deploy, usa `{ source }` como as fotos do original.
+- As fotos só vão no pedido quando mudaram (`imagensPersonalizadas` pro anúncio inteiro, `imagensPorVariacao` pela posição em `PreviewAnuncio.variacoes`). Sem mexer, o clone sai como sempre saiu.
+- O padrão é diferente por modelo: em **família** cada variação é um anúncio com as próprias fotos (a tela já abre "por variação"); no anúncio **com as variações dentro**, todas dividem as fotos do anúncio e nada é ligado por variação. Nesse segundo modelo, "por variação" junta as listas sem repetir, corta em 12 no total e liga cada variação às suas com um `PUT` depois de criar.
+
 ### Financeiro vs Contas a pagar/receber
 
 These are deliberately separate and non-overlapping:
