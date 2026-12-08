@@ -78,7 +78,7 @@ const CUSTO_MANUAL_TEMP_POR_PEDIDO: Record<number, number> = {
 // Full, ago–set) ficaram com a grafia antiga e saíam "sem custo". Só serve
 // pra ACHAR O CUSTO — o custo continua vindo da Tabela, e o SKU da venda não
 // é trocado (quem lê o SKU, como a conferência da Fábrica, vê o original).
-// SILICONEHYDRO-3.6L-INCOLOR ficou de fora: não tem equivalente na Tabela.
+// SILICONEHYDRO-3.6L-INCOLOR é o RESINAHYD-3.6L-INCOLOR (confirmado pelo Hudson em 08/12).
 const SKU_ANTIGO_PARA_NOVO: Record<string, string> = Object.fromEntries(
   [
     ...[
@@ -90,6 +90,7 @@ const SKU_ANTIGO_PARA_NOVO: Record<string, string> = Object.fromEntries(
     ["BRILHACOR-16L-CINZA", "BRILHACOR-16L-CINZAMEDIO"],
     ["BRILHATELHA-3.6-MARROM", "BRILHATELHA-3.6L-MARROM"],
     ["BRILHATELHA-3.6-VERMELHOXIDO", "BRILHATELHA-3.6L-VERMELHOXIDO"],
+    ["SILICONEHYDRO-3.6L-INCOLOR", "RESINAHYD-3.6L-INCOLOR"],
   ].map(([antigo, novo]) => [normalizarSku(antigo), novo])
 );
 
