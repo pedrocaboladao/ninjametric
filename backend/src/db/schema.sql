@@ -2116,6 +2116,21 @@ ALTER TABLE promocoes_campanhas ADD COLUMN IF NOT EXISTS erro_processamento TEXT
 -- servidor e ninguém via). Aparece no card da campanha na tela de Promoções.
 ALTER TABLE promocoes_campanhas ADD COLUMN IF NOT EXISTS erro_renovacao TEXT;
 ALTER TABLE promocoes_campanhas ADD COLUMN IF NOT EXISTS renovacao_tentada_em TIMESTAMPTZ;
+-- Fila do que ainda falta processar em cada campanha. A lista de anúncios
+-- vivia só na memória do servidor: um deploy no meio da criação perdia tudo
+-- que ainda não tinha entrado, e a renovação seguinte copiava só o que entrou.
+-- Cada item sai daqui assim que é processado (tenha entrado ou não).
+CREATE TABLE IF NOT EXISTS promocoes_itens_pendentes (
+  campanha_id INTEGER NOT NULL REFERENCES promocoes_campanhas(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,
+  percentual NUMERIC(9, 4) NOT NULL,
+  falhas_seguidas INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (campanha_id, item_id)
+);
+-- Percentual com que o item entrou. Antes a renovação refazia a conta a partir
+-- dos dois preços arredondados, e "10%" voltava como 9,9999 (recusado pelo
+-- piso). Nulo nos registros antigos, que continuam usando a conta.
+ALTER TABLE promocoes_itens ADD COLUMN IF NOT EXISTS percentual NUMERIC(9, 4);
 
 -- Mural de avisos da Agenda: recados curtos entre os usuários com acesso.
 CREATE TABLE IF NOT EXISTS agenda_avisos (

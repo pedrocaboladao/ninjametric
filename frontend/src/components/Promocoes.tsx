@@ -122,7 +122,7 @@ function AcompanhamentoCampanha({ campanhaId }: { campanhaId: number }) {
       </div>
       {campanha.falhasItens.length > 0 && (
         <div className="promocoes-resultado-falhas">
-          <span className="financeiro-margem-negativa">Não entraram:</span>
+          <span className="financeiro-margem-negativa">Não entraram (a renovação automática tenta de novo):</span>
           {campanha.falhasItens.map((f) => (
             <div key={f.itemId} className="financeiro-td-mudo">
               {f.itemId}: {f.erro}
@@ -196,8 +196,8 @@ function NovaCampanhaForm({ lojas, onCriada }: { lojas: Loja[]; onCriada: () => 
       return;
     }
     const p = Number(percentual);
-    if (!Number.isFinite(p) || p < 10 || p > 70) {
-      setErro("Percentual precisa ficar entre 10% e 70% (regra do Mercado Livre).");
+    if (!Number.isFinite(p) || p < 5 || p > 70) {
+      setErro("Percentual precisa ficar entre 5% e 70% (regra do Mercado Livre).");
       return;
     }
     if (itemIds.length === 0) {
@@ -249,7 +249,7 @@ function NovaCampanhaForm({ lojas, onCriada }: { lojas: Loja[]; onCriada: () => 
             <input className="clonar-input" placeholder="Nome da campanha" value={nome} onChange={(e) => setNome(e.target.value)} />
             <input
               className="clonar-input"
-              placeholder="% de desconto (10-70)"
+              placeholder="% de desconto (5-70)"
               value={percentual}
               onChange={(e) => setPercentual(e.target.value)}
             />
@@ -349,8 +349,8 @@ function AdicionarPorSkuForm({ lojas, onAdicionado }: { lojas: Loja[]; onAdicion
   function pedirConfirmacao() {
     setErro(null);
     const p = Number(percentual);
-    if (!Number.isFinite(p) || p < 10 || p > 70) {
-      setErro("Percentual precisa ficar entre 10% e 70% (regra do Mercado Livre).");
+    if (!Number.isFinite(p) || p < 5 || p > 70) {
+      setErro("Percentual precisa ficar entre 5% e 70% (regra do Mercado Livre).");
       return;
     }
     if (selecionados.size === 0) {
@@ -434,7 +434,7 @@ function AdicionarPorSkuForm({ lojas, onAdicionado }: { lojas: Loja[]; onAdicion
               <div className="fabricacao-editor-topo">
                 <input
                   className="clonar-input"
-                  placeholder="% de desconto (10-70)"
+                  placeholder="% de desconto (5-70)"
                   value={percentual}
                   onChange={(e) => setPercentual(e.target.value)}
                 />

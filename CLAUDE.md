@@ -85,6 +85,16 @@ Custo e preço de tabela do sistema inteiro vêm de **uma** planilha do Google S
 - O casamento venda ↔ custo é pelo texto do SKU depois de `normalizarSku` (sem acento, maiúsculas, sem hífen/espaço/barra; o ponto fica, é decimal).
 - Como o Financeiro recalcula na hora, trocar custo na planilha muda a margem do passado também. A Curva ABC grava margem por dia; pra recalcular o histórico inteiro, o padrão é um marco em `curva_abc_marcos` que apaga `curva_abc_dias_lidos` uma única vez (ver o fim do `schema.sql`).
 
+### Promoções — campanha própria e renovação automática
+
+`promocoesService.ts`. A cada 4h (`iniciarSincronizacaoPromocoes`), toda campanha própria (SELLER_CAMPAIGN) que vence em até 2 dias é recriada sozinha em todas as lojas (`recriarCampanha`). O que não é óbvio:
+
+- **A lista de anúncios de uma campanha fica numa fila no banco** (`promocoes_itens_pendentes`), não na memória. Cada item sai da fila ao ser processado, tenha entrado ou não. Um deploy no meio não perde nada: `retomarCampanhasInterrompidas` (na subida) e o ciclo de 4h continuam de onde parou. Antes disso, um deploy no meio fazia a campanha perder o resto pra sempre.
+- **A renovação não copia só quem entrou na anterior** (`itensParaRenovar`): leva também quem ficou na fila e quem falhou, até `MAX_FALHAS_SEGUIDAS` renovações seguidas. Quando só os que entraram eram copiados, as promoções encolhiam a cada renovação (Hangar: 801 anúncios em 09/2026, 112 em 12/2026). Campanha com status `deleted` no ML renova só com quem estava nela.
+- Recusa passageira do Mercado Livre ("Oops! Something went wrong", "internal capacity constraint", 429/5xx) é repetida na hora e ganha uma repescagem no fim da fila.
+- O piso de desconto é 5%, não 10% (campanhas criadas direto no ML rodam com 5-6%), e o percentual é gravado em `promocoes_itens.percentual` — refazer a conta a partir dos preços dava 9,9999% e o próprio painel recusava o anúncio.
+- Anúncio criado depois da campanha não entra sozinho: a renovação só conhece quem já passou por ela.
+
 ### Repricing (precificação automática)
 
 Módulo `repricing` (`repricingService.ts` + `routes/repricing.ts` + `Repricing.tsx`/`RepricingPromocoes.tsx`), inspirado no PriceBot. **É o único lugar do sistema que muda preço de anúncio e aceita promoção sem clique do dono** — tudo desligado por padrão (robô por anúncio, promoções por loja) e com uma pausa geral (`repricing_config.robo_pausado`). Três peças:

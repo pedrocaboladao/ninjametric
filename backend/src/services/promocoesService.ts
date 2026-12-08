@@ -12,6 +12,7 @@ import {
   obterCampanhaAtivaDaLoja,
   type MlItemCampanha,
 } from "./mercadoLivreApi";
+import { getItemFullComToken } from "./mercadoLivreItems";
 import { normalizarSku } from "./financeiroService";
 import { dataISOBR } from "./dateUtils";
 
@@ -30,6 +31,18 @@ export interface ResultadoCriarCampanha {
   itens: ResultadoItemCampanha[];
   emAndamento?: boolean;
   itensTotal?: number;
+}
+
+// Anúncio que não entrou na campanha. percentual e falhasSeguidas existem pra
+// renovação seguinte tentar de novo (ver itensParaRenovar); passageiro marca
+// falha do lado do Mercado Livre ("tente mais tarde"), que ganha uma
+// repescagem ainda na mesma campanha. Registros antigos só têm itemId e erro.
+export interface FalhaItem {
+  itemId: string;
+  erro: string;
+  percentual?: number;
+  falhasSeguidas?: number;
+  passageiro?: boolean;
 }
 
 export interface CampanhaItem {
@@ -54,7 +67,7 @@ export interface Campanha {
   itensTotal: number;
   itensProcessados: number;
   itensOk: number;
-  falhasItens: { itemId: string; erro: string }[];
+  falhasItens: FalhaItem[];
   erroProcessamento: string | null;
   // Falha da renovação automática (null se nunca falhou ou se já renovou).
   erroRenovacao: string | null;
@@ -62,8 +75,23 @@ export interface Campanha {
   itens: CampanhaItem[];
 }
 
-const PERCENTUAL_MINIMO = 10;
+// O Mercado Livre aceita campanha própria a partir de 5% (medido: campanhas
+// criadas direto lá rodando com 5% a 6% de desconto). Aqui já foi 10, o que
+// zerava na renovação toda campanha com desconto menor que isso.
+const PERCENTUAL_MINIMO = 5;
 const PERCENTUAL_MAXIMO = 70;
+const TOLERANCIA_PERCENTUAL = 0.05;
+
+// Devolve o percentual a usar, ou null se está fora do que o ML aceita. Na
+// renovação o percentual é refeito a partir de dois preços arredondados em
+// centavos, então "10%" volta como 9,9999...: sem a folga, o anúncio era
+// recusado aqui mesmo, com a mensagem "Percentual (10.0%) fora da faixa".
+function percentualAceito(percentual: number): number | null {
+  if (!Number.isFinite(percentual)) return null;
+  const p = Math.round(percentual * 100) / 100;
+  if (p < PERCENTUAL_MINIMO - TOLERANCIA_PERCENTUAL || p > PERCENTUAL_MAXIMO + TOLERANCIA_PERCENTUAL) return null;
+  return Math.min(PERCENTUAL_MAXIMO, Math.max(PERCENTUAL_MINIMO, p));
+}
 const DIAS_CAMPANHA = 13; // hoje + 13 = 14 dias corridos, dentro do limite do ML
 
 function arredondarCentavos(valor: number): number {
@@ -82,6 +110,9 @@ export class ErroNomeJaExiste extends Error {}
 export interface ItemComPercentual {
   itemId: string;
   percentual: number;
+  // Em quantas renovações seguidas esse anúncio já ficou de fora (0 = entrou
+  // na última ou é novo). Só a renovação preenche.
+  falhasSeguidas?: number;
 }
 
 // Cria a campanha no Mercado Livre e adiciona cada item, um por um — um
@@ -101,11 +132,10 @@ export async function criarCampanha(
   lojaId: number,
   nome: string,
   itens: ItemComPercentual[],
-  campanhaAnteriorId: number | null = null,
-  // promotion_id (do Mercado Livre) da campanha que esta substitui — só vem
-  // preenchido numa renovação (ver recriarCampanha). Usado pra desbloquear
-  // item travado nela (ver tentarAdicionarComDesbloqueio).
-  promotionIdAntiga: string | null = null
+  // Campanha que esta substitui — só vem preenchida numa renovação (ver
+  // recriarCampanha). É por ela que o processamento acha a promoção antiga
+  // pra desbloquear item travado (ver tentarAdicionarComDesbloqueio).
+  campanhaAnteriorId: number | null = null
 ): Promise<ResultadoCriarCampanha> {
   if (itens.length === 0) {
     throw new Error("Informe ao menos um item.");
@@ -171,49 +201,223 @@ export async function criarCampanha(
 
   // Adicionar item a item leva minutos numa campanha grande — passa de longe
   // do limite de espera do proxy, então roda em segundo plano e a tela acompanha
-  // pelo progresso gravado na própria linha da campanha.
-  processarItensCampanha(campanhaId, lojaId, campanhaMl.id, itens, promotionIdAntiga).catch((err) => {
-    console.error(`Falha no processamento da campanha ${campanhaId}:`, err);
-  });
+  // pelo progresso gravado na própria linha da campanha. A lista vai pra fila
+  // no banco antes de começar, pra sobreviver a um reinício do servidor.
+  await enfileirarItens(campanhaId, itens);
+  iniciarProcessamento(campanhaId);
 
   return { campanhaId, promotionId: campanhaMl.id, nome, itens: [], emAndamento: true, itensTotal: itens.length };
 }
 
 const ITENS_EM_PARALELO = 4;
+const TAMANHO_LOTE_FILA = 200;
+// Em quantas renovações seguidas um anúncio pode ficar de fora antes de a
+// renovação desistir dele (anúncio encerrado, por exemplo, falharia pra sempre).
+const MAX_FALHAS_SEGUIDAS = 4;
+// Esperas antes de repetir uma chamada que o Mercado Livre recusou por motivo
+// passageiro. Quem ainda falha depois delas ganha uma repescagem no fim da fila.
+const ESPERAS_NOVA_TENTATIVA_MS = [2_000, 6_000, 15_000];
+const ESPERA_REPESCAGEM_MS = 60_000;
 
-async function processarItensCampanha(
-  campanhaId: number,
-  lojaId: number,
-  promotionId: string,
-  itens: ItemComPercentual[],
-  promotionIdAntiga: string | null = null
-): Promise<void> {
+function esperar(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+interface ItemPendente {
+  itemId: string;
+  percentual: number;
+  falhasSeguidas: number;
+}
+
+// Fila do que falta processar em cada campanha (promocoes_itens_pendentes).
+// Existe pra criação sobreviver a um reinício do servidor: antes a lista de
+// anúncios vivia só na memória, e um deploy no meio fazia a campanha perder
+// tudo que ainda não tinha sido processado (a Hangar perdeu ~575 anúncios
+// assim em 19/10/2026) — e a renovação seguinte copiava só o que tinha entrado.
+async function enfileirarItens(campanhaId: number, itens: ItemComPercentual[]): Promise<void> {
+  const porItem = new Map<string, ItemComPercentual>();
+  for (const item of itens) porItem.set(item.itemId, item);
+  const unicos = Array.from(porItem.values());
+  if (unicos.length === 0) return;
+  // Percentual absurdo (preço mudou e o cálculo deu negativo, por exemplo)
+  // entra na fila mesmo assim e é recusado com o motivo na hora de processar;
+  // o limite aqui é só pra caber na coluna.
+  const caber = (p: number) => (Number.isFinite(p) ? Math.max(-9999, Math.min(9999, p)) : 0);
+  await pool.query(
+    `INSERT INTO promocoes_itens_pendentes (campanha_id, item_id, percentual, falhas_seguidas)
+     SELECT $1, t.item_id, t.percentual, t.falhas
+     FROM unnest($2::text[], $3::numeric[], $4::int[]) AS t(item_id, percentual, falhas)
+     ON CONFLICT (campanha_id, item_id) DO UPDATE
+       SET percentual = EXCLUDED.percentual, falhas_seguidas = EXCLUDED.falhas_seguidas`,
+    [campanhaId, unicos.map((i) => i.itemId), unicos.map((i) => caber(i.percentual)), unicos.map((i) => i.falhasSeguidas ?? 0)]
+  );
+}
+
+async function lerFila(campanhaId: number): Promise<ItemPendente[]> {
+  const { rows } = await pool.query<{ item_id: string; percentual: string; falhas_seguidas: number }>(
+    `SELECT item_id, percentual, falhas_seguidas FROM promocoes_itens_pendentes
+     WHERE campanha_id = $1 ORDER BY item_id LIMIT $2`,
+    [campanhaId, TAMANHO_LOTE_FILA]
+  );
+  return rows.map((r) => ({ itemId: r.item_id, percentual: Number(r.percentual), falhasSeguidas: r.falhas_seguidas }));
+}
+
+// Devolve pra fila quem falhou por motivo passageiro do Mercado Livre, pra uma
+// segunda rodada depois de uma pausa. Só chamada com a fila vazia (ninguém
+// mais está gravando falha nessa campanha nesse momento).
+async function devolverFalhasPassageirasPraFila(campanhaId: number): Promise<number> {
+  const client = await pool.connect();
   try {
-    const precos = await getItemsBasicInfo(
-      lojaId,
-      itens.map((i) => i.itemId)
+    await client.query("BEGIN");
+    const { rows } = await client.query<{ falhas_itens: FalhaItem[] }>(
+      "SELECT falhas_itens FROM promocoes_campanhas WHERE id = $1 FOR UPDATE",
+      [campanhaId]
     );
-    for (let i = 0; i < itens.length; i += ITENS_EM_PARALELO) {
-      const lote = itens.slice(i, i + ITENS_EM_PARALELO);
-      await Promise.all(
-        lote.map((item) => processarUmItemCampanha(campanhaId, lojaId, promotionId, item, precos, promotionIdAntiga))
+    const falhas = rows[0]?.falhas_itens ?? [];
+    const voltam = falhas.filter((f) => f.passageiro === true && typeof f.percentual === "number");
+    if (voltam.length === 0) {
+      await client.query("ROLLBACK");
+      return 0;
+    }
+    const ficam = falhas.filter((f) => !voltam.includes(f));
+    await client.query(
+      `UPDATE promocoes_campanhas
+       SET falhas_itens = $2::jsonb, itens_processados = GREATEST(itens_processados - $3, 0)
+       WHERE id = $1`,
+      [campanhaId, JSON.stringify(ficam), voltam.length]
+    );
+    await client.query(
+      `INSERT INTO promocoes_itens_pendentes (campanha_id, item_id, percentual, falhas_seguidas)
+       SELECT $1, t.item_id, t.percentual, t.falhas
+       FROM unnest($2::text[], $3::numeric[], $4::int[]) AS t(item_id, percentual, falhas)
+       ON CONFLICT (campanha_id, item_id) DO NOTHING`,
+      [
+        campanhaId,
+        voltam.map((f) => f.itemId),
+        voltam.map((f) => f.percentual as number),
+        // A falha que está sendo desfeita não conta: se falhar de novo, volta a somar.
+        voltam.map((f) => Math.max(0, (f.falhasSeguidas ?? 1) - 1)),
+      ]
+    );
+    await client.query("COMMIT");
+    return voltam.length;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+// Campanhas com a fila sendo processada agora NESTE servidor. Evita duas
+// rodadas da mesma campanha ao mesmo tempo (retomada automática + alguém
+// adicionando itens pela tela, por exemplo): a que já está rodando pega os
+// itens novos sozinha, porque relê a fila do banco até ela esvaziar.
+const campanhasEmProcessamento = new Set<number>();
+
+function iniciarProcessamento(campanhaId: number): void {
+  processarFilaDaCampanha(campanhaId).catch((err) => {
+    console.error(`Falha no processamento da campanha ${campanhaId}:`, err);
+  });
+}
+
+async function processarFilaDaCampanha(campanhaId: number): Promise<void> {
+  if (campanhasEmProcessamento.has(campanhaId)) return;
+  campanhasEmProcessamento.add(campanhaId);
+  try {
+    const { rows } = await pool.query<{ loja_id: number; promotion_id: string; promotion_id_antiga: string | null }>(
+      `SELECT c.loja_id, c.promotion_id, a.promotion_id AS promotion_id_antiga
+       FROM promocoes_campanhas c
+       LEFT JOIN promocoes_campanhas a ON a.id = c.campanha_anterior_id
+       WHERE c.id = $1`,
+      [campanhaId]
+    );
+    if (rows.length === 0) return;
+    const { loja_id: lojaId, promotion_id: promotionId, promotion_id_antiga: antiga } = rows[0];
+    // Placeholder de campanha registrada manualmente sem ID real (ver
+    // registrarCampanhaExistente) — não existe no Mercado Livre, não adianta
+    // tentar desbloquear item nela.
+    const promotionIdAntiga = antiga && !antiga.startsWith("EXTERNA-") ? antiga : null;
+
+    await pool.query(
+      "UPDATE promocoes_campanhas SET processamento = 'em_andamento', erro_processamento = NULL WHERE id = $1",
+      [campanhaId]
+    );
+
+    let repescou = false;
+    for (;;) {
+      const lote = await lerFila(campanhaId);
+      if (lote.length === 0) {
+        if (repescou) break;
+        repescou = true;
+        if ((await devolverFalhasPassageirasPraFila(campanhaId)) === 0) break;
+        await esperar(ESPERA_REPESCAGEM_MS);
+        continue;
+      }
+      const precos = await getItemsBasicInfo(
+        lojaId,
+        lote.map((i) => i.itemId)
       );
+      for (let i = 0; i < lote.length; i += ITENS_EM_PARALELO) {
+        await Promise.all(
+          lote
+            .slice(i, i + ITENS_EM_PARALELO)
+            .map((item) => processarUmItemCampanha(campanhaId, lojaId, promotionId, item, precos, promotionIdAntiga))
+        );
+      }
     }
     await pool.query("UPDATE promocoes_campanhas SET processamento = 'concluido' WHERE id = $1", [campanhaId]);
   } catch (err) {
+    // O que não foi processado continua na fila: o ciclo de 4h retoma sozinho
+    // (ver retomarCampanhasComFila).
     const mensagem = err instanceof Error ? err.message : "Erro desconhecido.";
-    await pool.query(
-      "UPDATE promocoes_campanhas SET processamento = 'erro', erro_processamento = $2 WHERE id = $1",
-      [campanhaId, mensagem]
-    );
+    await pool
+      .query("UPDATE promocoes_campanhas SET processamento = 'erro', erro_processamento = $2 WHERE id = $1", [
+        campanhaId,
+        mensagem,
+      ])
+      .catch(() => undefined);
+  } finally {
+    campanhasEmProcessamento.delete(campanhaId);
   }
 }
 
 function mensagemErro(err: unknown): string {
-  return (
-    (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
-    "Falha ao adicionar item — provavelmente não elegível (reputação, condição ou exposição do anúncio)."
+  const resposta = (err as { response?: { data?: { message?: string } } })?.response;
+  if (resposta?.data?.message) return resposta.data.message;
+  if (axios.isAxiosError(err) && !err.response) return "Sem resposta do Mercado Livre (falha de conexão).";
+  return "Falha ao adicionar item — provavelmente não elegível (reputação, condição ou exposição do anúncio).";
+}
+
+// Recusas que são do momento do Mercado Livre, não do anúncio: vale repetir.
+// As mensagens são as que apareceram de verdade nas campanhas (centenas de
+// anúncios ficaram de fora por elas, sem nenhuma segunda tentativa).
+function ehErroPassageiro(err: unknown): boolean {
+  const status = (err as { response?: { status?: number } })?.response?.status;
+  if (axios.isAxiosError(err) && !err.response) return true;
+  if (status === 429 || (status !== undefined && status >= 500)) return true;
+  return /capacity constraint|something went wrong|REST_CLIENT_ERROR|SIBLING_CREATION_IN_PROCESS|too many requests/i.test(
+    mensagemErro(err)
   );
+}
+
+// Adiciona o item repetindo a chamada quando a recusa é passageira. Devolve
+// null se entrou, ou o último erro.
+async function adicionarInsistindo(
+  lojaId: number,
+  itemId: string,
+  promotionId: string,
+  dealPrice: number
+): Promise<{ erro: unknown } | null> {
+  for (let tentativa = 0; ; tentativa++) {
+    try {
+      await adicionarItemCampanha(lojaId, itemId, promotionId, "SELLER_CAMPAIGN", dealPrice);
+      return null;
+    } catch (err) {
+      if (!ehErroPassageiro(err) || tentativa >= ESPERAS_NOVA_TENTATIVA_MS.length) return { erro: err };
+      await esperar(ESPERAS_NOVA_TENTATIVA_MS[tentativa]);
+    }
+  }
 }
 
 // "Locked"/"LockedEntityException" é o Mercado Livre recusando o item porque
@@ -232,71 +436,182 @@ async function tentarAdicionarComDesbloqueio(
   promotionId: string,
   dealPrice: number,
   promotionIdAntiga: string | null
-): Promise<string | null> {
+): Promise<{ falha: string | null; passageiro: boolean }> {
+  const primeira = await adicionarInsistindo(lojaId, itemId, promotionId, dealPrice);
+  if (primeira === null) return { falha: null, passageiro: false };
+
+  const mensagem = mensagemErro(primeira.erro);
+  if (!promotionIdAntiga || !ehErroDeTravamento(mensagem)) {
+    return { falha: mensagem, passageiro: ehErroPassageiro(primeira.erro) };
+  }
   try {
-    await adicionarItemCampanha(lojaId, itemId, promotionId, "SELLER_CAMPAIGN", dealPrice);
-    return null;
-  } catch (err) {
-    const mensagem = mensagemErro(err);
-    if (!promotionIdAntiga || !ehErroDeTravamento(mensagem)) {
-      return mensagem;
-    }
-    try {
-      await removerItemCampanha(lojaId, itemId, promotionIdAntiga, "SELLER_CAMPAIGN");
-    } catch {
-      // Segue tentando mesmo sem conseguir tirar da antiga — ela pode já ter
-      // vencido ou o item já ter saído sozinho nesse meio tempo.
-    }
-    try {
-      await adicionarItemCampanha(lojaId, itemId, promotionId, "SELLER_CAMPAIGN", dealPrice);
-      return null;
-    } catch (err2) {
-      return mensagemErro(err2);
-    }
+    await removerItemCampanha(lojaId, itemId, promotionIdAntiga, "SELLER_CAMPAIGN");
+  } catch {
+    // Segue tentando mesmo sem conseguir tirar da antiga — ela pode já ter
+    // vencido ou o item já ter saído sozinho nesse meio tempo.
+  }
+  const segunda = await adicionarInsistindo(lojaId, itemId, promotionId, dealPrice);
+  if (segunda === null) return { falha: null, passageiro: false };
+  return { falha: mensagemErro(segunda.erro), passageiro: ehErroPassageiro(segunda.erro) };
+}
+
+// getItemsBasicInfo perde anúncios quando o lote dele dá 403 (ver CLAUDE.md):
+// antes de dar o anúncio como "não encontrado", lê ele sozinho.
+async function lerAnuncioSozinho(lojaId: number, itemId: string): Promise<{ price: number; title?: string } | undefined> {
+  try {
+    const item = await getItemFullComToken(lojaId, itemId);
+    return { price: item.price, title: item.title };
+  } catch {
+    return undefined;
   }
 }
 
+// Processa um item da fila e tira ele de lá, tenha entrado ou não — é isso
+// que garante que a fila sempre anda. Quem não entra fica em falhas_itens com
+// o percentual, pra repescagem e pra renovação seguinte tentarem de novo.
 async function processarUmItemCampanha(
   campanhaId: number,
   lojaId: number,
   promotionId: string,
-  { itemId, percentual }: ItemComPercentual,
+  item: ItemPendente,
   precos: Map<string, { price: number; title?: string }>,
   promotionIdAntiga: string | null = null
 ): Promise<void> {
-  const info = precos.get(itemId);
+  const { itemId } = item;
+  const info = precos.get(itemId) ?? (await lerAnuncioSozinho(lojaId, itemId));
+  const percentual = percentualAceito(item.percentual);
   let falha: string | null = null;
+  let passageiro = false;
   let dealPrice = 0;
   if (!info) {
     falha = "Anúncio não encontrado.";
-  } else if (percentual < PERCENTUAL_MINIMO || percentual > PERCENTUAL_MAXIMO) {
-    // Item fora da faixa aceita pelo ML (10-70%) não trava o lote inteiro —
-    // fica de fora só ele, com o motivo explicado.
-    falha = `Percentual (${percentual.toFixed(1)}%) fora da faixa aceita pelo ML (${PERCENTUAL_MINIMO}-${PERCENTUAL_MAXIMO}%).`;
+  } else if (percentual === null) {
+    // Item fora da faixa aceita pelo ML não trava o lote inteiro — fica de
+    // fora só ele, com o motivo explicado.
+    falha = `Percentual (${item.percentual.toFixed(1)}%) fora da faixa aceita pelo ML (${PERCENTUAL_MINIMO}-${PERCENTUAL_MAXIMO}%).`;
   } else {
     dealPrice = arredondarCentavos(info.price * (1 - percentual / 100));
-    falha = await tentarAdicionarComDesbloqueio(lojaId, itemId, promotionId, dealPrice, promotionIdAntiga);
+    const resultado = await tentarAdicionarComDesbloqueio(lojaId, itemId, promotionId, dealPrice, promotionIdAntiga);
+    falha = resultado.falha;
+    passageiro = resultado.passageiro;
   }
 
-  if (falha === null && info) {
+  if (falha === null && info && percentual !== null) {
     await pool.query(
-      `INSERT INTO promocoes_itens (campanha_id, item_id, titulo, preco_original, deal_price)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [campanhaId, itemId, info.title ?? null, info.price, dealPrice]
+      `INSERT INTO promocoes_itens (campanha_id, item_id, titulo, preco_original, deal_price, percentual)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [campanhaId, itemId, info.title ?? null, info.price, dealPrice, percentual]
     );
     await pool.query(
       "UPDATE promocoes_campanhas SET itens_processados = itens_processados + 1, itens_ok = itens_ok + 1 WHERE id = $1",
       [campanhaId]
     );
   } else {
+    const registro: FalhaItem = {
+      itemId,
+      erro: falha ?? "Falha ao adicionar item.",
+      percentual: item.percentual,
+      falhasSeguidas: item.falhasSeguidas + 1,
+      ...(passageiro ? { passageiro: true } : {}),
+    };
     await pool.query(
       `UPDATE promocoes_campanhas
        SET itens_processados = itens_processados + 1,
            falhas_itens = falhas_itens || $2::jsonb
        WHERE id = $1`,
-      [campanhaId, JSON.stringify([{ itemId, erro: falha }])]
+      [campanhaId, JSON.stringify([registro])]
     );
   }
+  await pool.query("DELETE FROM promocoes_itens_pendentes WHERE campanha_id = $1 AND item_id = $2", [campanhaId, itemId]);
+}
+
+// Quem entra na renovação de uma campanha. Antes era só quem tinha entrado na
+// anterior: qualquer falha, mesmo de um minuto, tirava o anúncio de todas as
+// renovações seguintes, e a promoção só encolhia (Hangar: 801 anúncios em
+// setembro, 112 em dezembro de 2026). Agora entram também:
+//   - quem ficou na fila sem ser processado (campanha que parou no meio);
+//   - quem falhou na anterior, até MAX_FALHAS_SEGUIDAS renovações seguidas.
+// O percentual de quem falhou vem do registro da falha ou, nos registros
+// antigos (sem percentual), da última campanha da corrente em que ele entrou.
+async function itensParaRenovar(campanhaAntigaId: number, statusAntiga: string): Promise<ItemComPercentual[]> {
+  const itens = new Map<string, ItemComPercentual>();
+
+  const { rows: entraram } = await pool.query<{
+    item_id: string;
+    preco_original: string;
+    deal_price: string;
+    percentual: string | null;
+  }>("SELECT item_id, preco_original, deal_price, percentual FROM promocoes_itens WHERE campanha_id = $1", [
+    campanhaAntigaId,
+  ]);
+  const percentualDoRegistro = (r: { preco_original: string; deal_price: string; percentual: string | null }) => {
+    if (r.percentual !== null) return Number(r.percentual);
+    const precoOriginal = Number(r.preco_original);
+    return precoOriginal > 0 ? (1 - Number(r.deal_price) / precoOriginal) * 100 : 0;
+  };
+  for (const r of entraram) {
+    itens.set(r.item_id, { itemId: r.item_id, percentual: percentualDoRegistro(r), falhasSeguidas: 0 });
+  }
+
+  // Campanha apagada no Mercado Livre continua renovando como sempre renovou
+  // (só com quem estava nela): trazer de volta quem tinha ficado de fora de
+  // uma promoção que alguém apagou seria ampliar por conta própria.
+  if (statusAntiga === "deleted") return Array.from(itens.values());
+
+  const { rows: naFila } = await pool.query<{ item_id: string; percentual: string; falhas_seguidas: number }>(
+    "SELECT item_id, percentual, falhas_seguidas FROM promocoes_itens_pendentes WHERE campanha_id = $1",
+    [campanhaAntigaId]
+  );
+  for (const r of naFila) {
+    if (itens.has(r.item_id)) continue;
+    itens.set(r.item_id, { itemId: r.item_id, percentual: Number(r.percentual), falhasSeguidas: r.falhas_seguidas });
+  }
+
+  const { rows: campanha } = await pool.query<{ falhas_itens: FalhaItem[] }>(
+    "SELECT falhas_itens FROM promocoes_campanhas WHERE id = $1",
+    [campanhaAntigaId]
+  );
+  const semPercentual: string[] = [];
+  for (const f of campanha[0]?.falhas_itens ?? []) {
+    if (itens.has(f.itemId)) continue;
+    const falhasSeguidas = f.falhasSeguidas ?? 1;
+    if (falhasSeguidas >= MAX_FALHAS_SEGUIDAS) continue;
+    if (typeof f.percentual === "number") {
+      itens.set(f.itemId, { itemId: f.itemId, percentual: f.percentual, falhasSeguidas });
+    } else {
+      semPercentual.push(f.itemId);
+    }
+  }
+
+  if (semPercentual.length > 0) {
+    const { rows: daCorrente } = await pool.query<{
+      item_id: string;
+      preco_original: string;
+      deal_price: string;
+      percentual: string | null;
+    }>(
+      `WITH RECURSIVE corrente AS (
+         SELECT id, campanha_anterior_id, 0 AS nivel FROM promocoes_campanhas WHERE id = $1
+         UNION ALL
+         SELECT c.id, c.campanha_anterior_id, corrente.nivel + 1
+         FROM promocoes_campanhas c
+         JOIN corrente ON c.id = corrente.campanha_anterior_id
+         WHERE corrente.nivel < 40
+       )
+       SELECT DISTINCT ON (i.item_id) i.item_id, i.preco_original, i.deal_price, i.percentual
+       FROM corrente
+       JOIN promocoes_itens i ON i.campanha_id = corrente.id
+       WHERE i.item_id = ANY($2)
+       ORDER BY i.item_id, corrente.nivel ASC`,
+      [campanhaAntigaId, semPercentual]
+    );
+    for (const r of daCorrente) {
+      if (itens.has(r.item_id)) continue;
+      itens.set(r.item_id, { itemId: r.item_id, percentual: percentualDoRegistro(r), falhasSeguidas: 1 });
+    }
+  }
+
+  return Array.from(itens.values());
 }
 
 export interface AnuncioEncontradoPorSku {
@@ -381,9 +696,8 @@ export async function adicionarItensNaPromocaoGeral(
     campanhaId = rows[0].id;
   }
 
-  processarItensCampanha(campanhaId, lojaId, ativa.promotionId, itens).catch((err) => {
-    console.error(`Falha ao adicionar itens na Promoção Geral (campanha ${campanhaId}):`, err);
-  });
+  await enfileirarItens(campanhaId, itens);
+  iniciarProcessamento(campanhaId);
 
   return { campanhaId, promotionId: ativa.promotionId, nome: ativa.nome, itens: [], emAndamento: true, itensTotal: itens.length };
 }
@@ -453,32 +767,24 @@ export async function registrarCampanhaExistente(reg: RegistroExistente): Promis
 // item, não repete o preço antigo (pode estar desatualizado se o produto
 // mudou de preço nesse meio tempo).
 //
-// O percentual usado é o de CADA ITEM individualmente (calculado a partir
-// do preco_original/deal_price que ficou salvo dele), não a média da
-// campanha — campanhas descobertas automaticamente no Mercado Livre podem
+// Quem entra na campanha nova: ver itensParaRenovar (os que estavam na
+// antiga MAIS os que ficaram de fora dela e ainda merecem nova tentativa).
+//
+// O percentual usado é o de CADA ITEM individualmente (o gravado quando ele
+// entrou, ou calculado do preco_original/deal_price nos registros antigos),
+// não a média da campanha — campanhas descobertas automaticamente no Mercado Livre podem
 // ter % bem diferente por item (ticket alto com % baixo, ticket baixo com
 // % alto), e achatar tudo numa média mudaria o desconto real de cada um.
 export async function recriarCampanha(campanhaAntigaId: number): Promise<ResultadoCriarCampanha> {
   const { rows } = await pool.query<{
     loja_id: number;
     nome: string;
-    promotion_id: string;
-  }>("SELECT loja_id, nome, promotion_id FROM promocoes_campanhas WHERE id = $1", [campanhaAntigaId]);
+    status: string;
+  }>("SELECT loja_id, nome, status FROM promocoes_campanhas WHERE id = $1", [campanhaAntigaId]);
   if (rows.length === 0) throw new Error("Campanha não encontrada.");
 
-  const { rows: itensRows } = await pool.query<{
-    item_id: string;
-    preco_original: string;
-    deal_price: string;
-  }>("SELECT item_id, preco_original, deal_price FROM promocoes_itens WHERE campanha_id = $1", [campanhaAntigaId]);
-  if (itensRows.length === 0) throw new Error("Essa campanha não tem itens registrados pra recriar.");
-
-  const itens: ItemComPercentual[] = itensRows.map((r) => {
-    const precoOriginal = Number(r.preco_original);
-    const dealPrice = Number(r.deal_price);
-    const percentual = precoOriginal > 0 ? (1 - dealPrice / precoOriginal) * 100 : 0;
-    return { itemId: r.item_id, percentual };
-  });
+  const itens = await itensParaRenovar(campanhaAntigaId, rows[0].status);
+  if (itens.length === 0) throw new Error("Essa campanha não tem itens registrados pra recriar.");
 
   // "/" no sufixo já causou "Invalid name" (HTTP 400) numa campanha real -
   // ML parece não aceitar barra no nome da promoção. Usa "-" em vez de "/".
@@ -497,10 +803,6 @@ export async function recriarCampanha(campanhaAntigaId: number): Promise<Resulta
   // Tira o sufixo de data da renovação anterior (" DDMM", com letra opcional) antes de
   // truncar, senão o nome vai perdendo caracteres a cada renovação.
   const nomeSemSufixo = rows[0].nome.replace(/ \d{4}[B-F]?$/, "");
-  // Placeholder de campanha registrada manualmente sem ID real (ver
-  // registrarCampanhaExistente) — não existe no Mercado Livre, não adianta
-  // tentar desbloquear item nela.
-  const promotionIdAntiga = rows[0].promotion_id.startsWith("EXTERNA-") ? null : rows[0].promotion_id;
 
   // Não duplica: se esta campanha já tem uma renovação viva (em andamento, ou
   // concluída com itens), recriar de novo criaria uma promoção repetida.
@@ -527,7 +829,7 @@ export async function recriarCampanha(campanhaAntigaId: number): Promise<Resulta
     const sufixoTentativa = sufixo + letra;
     const base = nomeSemSufixo.slice(0, Math.max(0, MAX_NOME_CAMPANHA - sufixoTentativa.length)).trimEnd();
     try {
-      const resultado = await criarCampanha(rows[0].loja_id, base + sufixoTentativa, itens, campanhaAntigaId, promotionIdAntiga);
+      const resultado = await criarCampanha(rows[0].loja_id, base + sufixoTentativa, itens, campanhaAntigaId);
       await pool.query("UPDATE promocoes_campanhas SET erro_renovacao = NULL WHERE id = $1", [campanhaAntigaId]);
       return resultado;
     } catch (err) {
@@ -945,12 +1247,51 @@ export async function iniciarDescobertaCampanhas(lojaIdFiltro?: number, lojasPer
   })();
 }
 
-// Criação em segundo plano não sobrevive a um reinício do servidor (deploy).
-// Sem isso, a campanha ficaria "em andamento" pra sempre.
-export async function marcarProcessamentosInterrompidos(): Promise<void> {
+// Chamada uma vez quando o servidor sobe (deploy = reinício). Campanha que
+// estava sendo montada continua de onde parou, pela fila gravada no banco.
+export async function retomarCampanhasInterrompidas(): Promise<void> {
+  // Em andamento e sem fila: começou antes de a fila existir, então não dá
+  // pra saber o que faltava. Fica marcada como antes.
   await pool.query(
-    "UPDATE promocoes_campanhas SET processamento = 'erro', erro_processamento = 'Interrompida por reinício do servidor. Itens já adicionados continuam na campanha.' WHERE processamento = 'em_andamento'"
+    `UPDATE promocoes_campanhas c
+     SET processamento = 'erro',
+         erro_processamento = 'Interrompida por reinício do servidor. Itens já adicionados continuam na campanha.'
+     WHERE c.processamento = 'em_andamento'
+       AND NOT EXISTS (SELECT 1 FROM promocoes_itens_pendentes p WHERE p.campanha_id = c.id)`
   );
+  await retomarCampanhasComFila();
+}
+
+// Retoma toda campanha com itens na fila que não esteja sendo processada
+// agora — depois de um reinício ou de uma falha no meio (token, banco). Roda
+// também a cada ciclo de 4h.
+async function retomarCampanhasComFila(): Promise<void> {
+  const hoje = dataISOBR(new Date());
+  const { rows } = await pool.query<{ id: number; viva: boolean }>(
+    `SELECT c.id, (c.status NOT IN ('finished', 'deleted') AND c.data_fim >= $1::date) AS viva
+     FROM promocoes_campanhas c
+     WHERE EXISTS (SELECT 1 FROM promocoes_itens_pendentes p WHERE p.campanha_id = c.id)`,
+    [hoje]
+  );
+  for (const r of rows) {
+    if (campanhasEmProcessamento.has(r.id)) continue;
+    if (r.viva) {
+      // Marca já, antes de a renovação automática (que roda logo depois, no
+      // mesmo ciclo) olhar pra ela: campanha sendo retomada não é renovada.
+      await pool.query("UPDATE promocoes_campanhas SET processamento = 'em_andamento' WHERE id = $1", [r.id]);
+      iniciarProcessamento(r.id);
+      continue;
+    }
+    // Campanha que já acabou: não adianta mais adicionar. A fila fica
+    // guardada — a renovação usa ela pra saber quem faltou entrar.
+    await pool.query(
+      `UPDATE promocoes_campanhas
+       SET processamento = 'erro',
+           erro_processamento = 'A campanha terminou antes de todos os itens serem processados.'
+       WHERE id = $1 AND processamento = 'em_andamento'`,
+      [r.id]
+    );
+  }
 }
 
 // Dias de antecedência pra renovar sozinho, antes da promoção acabar de
@@ -980,7 +1321,9 @@ async function renovarCampanhasProximasDoFim(): Promise<void> {
      FROM promocoes_campanhas c
      WHERE c.loja_id = ANY($1)
        AND c.status != 'finished'
-       AND c.processamento = 'concluido'
+       -- 'erro' com a campanha ainda de pé também renova: senão uma criação
+       -- que parou pela metade deixava a loja sem promoção quando ela vencia.
+       AND (c.processamento = 'concluido' OR (c.processamento = 'erro' AND c.data_fim >= $2::date))
        AND c.data_fim <= ($2::date + $3::int)
        AND NOT EXISTS (SELECT 1 FROM promocoes_campanhas seguinte WHERE seguinte.campanha_anterior_id = c.id)`,
     [lojaIds, hoje, DIAS_ANTES_DE_RENOVAR_AUTOMATICO]
@@ -1008,6 +1351,11 @@ export function iniciarSincronizacaoPromocoes(): void {
       await sincronizarStatusCampanhas();
     } catch (err) {
       console.error("Erro na sincronização de promoções:", err);
+    }
+    try {
+      await retomarCampanhasComFila();
+    } catch (err) {
+      console.error("Erro ao retomar campanhas com itens na fila:", err);
     }
     try {
       await renovarCampanhasProximasDoFim();
