@@ -48,6 +48,7 @@ import { repricingRouter } from "./routes/repricing";
 import { curvaAbcRouter } from "./routes/curvaAbc";
 import { editarAnuncioRouter } from "./routes/editarAnuncio";
 import { editorFotosRouter } from "./routes/editorFotos";
+import { centralPromocoesRouter } from "./routes/centralPromocoes";
 import { agentesRouter } from "./routes/agentes";
 import { whatsappRouter } from "./routes/whatsapp";
 import { marketIntelligenceRouter } from "./routes/marketIntelligence";
@@ -152,6 +153,8 @@ app.use(
 );
 app.use("/api/fabrica-ordem", requireAuth, requirePermissao("fabricacao"), fabricaOrdemRouter);
 app.use("/api/promocoes", requireAuth, requirePermissao("promocoes"), promocoesRouter);
+// Central de Promoções: mesma permissão do módulo Promoções.
+app.use("/api/central-promocoes", requireAuth, requirePermissao("promocoes"), centralPromocoesRouter);
 app.use("/api/pesquisa", requireAuth, requirePermissao("pesquisa"), pesquisaRouter);
 app.use("/api/repricing", requireAuth, requirePermissao("repricing"), repricingRouter);
 app.use("/api/curva-abc", requireAuth, requirePermissao("curva_abc"), curvaAbcRouter);

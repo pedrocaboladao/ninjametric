@@ -1,0 +1,116 @@
+const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4000";
+
+export interface CampanhaDaCentral {
+  promotionId: string;
+  nome: string;
+  // "started" (rodando) ou "pending" (programada)
+  status: string;
+  inicio: string | null;
+  fim: string | null;
+  // entra na renovação automática do painel
+  acompanhada: boolean;
+}
+
+export type Situacao = "na_campanha" | "programado" | "pode_entrar" | "fora";
+
+export interface LinhaDaCentral {
+  itemId: string;
+  titulo: string;
+  foto: string | null;
+  link: string | null;
+  sku: string | null;
+  situacao: Situacao;
+  motivo: string | null;
+  precoCheio: number | null;
+  precoPromocional: number | null;
+  precoMinimo: number | null;
+  precoMaximo: number | null;
+  precoSugerido: number | null;
+}
+
+export interface MargemDaCentral {
+  itemId: string;
+  preco: number;
+  custo: number | null;
+  taxaMl: number | null;
+  frete: number;
+  imposto: number;
+  margem: number | null;
+  percentual: number | null;
+}
+
+export interface ResultadoDaCentral {
+  itemId: string;
+  ok: boolean;
+  acao: string;
+  erro: string | null;
+  linha: LinhaDaCentral | null;
+}
+
+export interface HistoricoDaCentral {
+  id: number;
+  lojaNome: string;
+  campanhaNome: string | null;
+  itemId: string;
+  titulo: string | null;
+  acao: string;
+  precoCheio: number | null;
+  precoAntes: number | null;
+  precoDepois: number | null;
+  usuarioNome: string | null;
+  criadoEm: string;
+}
+
+async function tratar<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new Error(data?.error ?? `Erro ${res.status}`);
+  }
+  return res.json();
+}
+
+function enviar<T>(caminho: string, corpo: unknown): Promise<T> {
+  return fetch(`${API_BASE}/api/central-promocoes${caminho}`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(corpo),
+  }).then((res) => tratar<T>(res));
+}
+
+export async function fetchCampanhas(lojaId: number): Promise<CampanhaDaCentral[]> {
+  return tratar(await fetch(`${API_BASE}/api/central-promocoes/campanhas?lojaId=${lojaId}`, { credentials: "include" }));
+}
+
+export async function fetchItensDaCampanha(lojaId: number, promotionId: string): Promise<LinhaDaCentral[]> {
+  const params = new URLSearchParams({ lojaId: String(lojaId), promotionId });
+  return tratar(await fetch(`${API_BASE}/api/central-promocoes/itens?${params}`, { credentials: "include" }));
+}
+
+export function procurarAnuncios(
+  lojaId: number,
+  promotionId: string,
+  busca: { codigos?: string; sku?: string; texto?: string }
+): Promise<{ linhas: LinhaDaCentral[]; cortou: boolean }> {
+  return enviar("/procurar", { lojaId, promotionId, ...busca });
+}
+
+export function fetchMargens(lojaId: number, itens: { itemId: string; preco: number }[]): Promise<MargemDaCentral[]> {
+  return enviar("/margens", { lojaId, itens });
+}
+
+export function aplicarPrecos(
+  lojaId: number,
+  promotionId: string,
+  itens: { itemId: string; preco: number }[]
+): Promise<ResultadoDaCentral[]> {
+  return enviar("/aplicar", { lojaId, promotionId, itens });
+}
+
+export function tirarDaCampanha(lojaId: number, promotionId: string, itemIds: string[]): Promise<ResultadoDaCentral[]> {
+  return enviar("/tirar", { lojaId, promotionId, itens: itemIds.map((itemId) => ({ itemId })) });
+}
+
+export async function fetchHistoricoDaCentral(): Promise<HistoricoDaCentral[]> {
+  return tratar(await fetch(`${API_BASE}/api/central-promocoes/historico`, { credentials: "include" }));
+}

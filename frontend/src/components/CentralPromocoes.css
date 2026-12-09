@@ -1,0 +1,135 @@
+/* Central de promoções. Usa o tema claro .rp (Repricing.css); aqui só o que é dela. */
+.rp.cp {
+  min-height: 0;
+  padding: 22px;
+}
+
+.cp .rp-tabela {
+  min-width: 960px;
+}
+
+.cp-escolha,
+.cp-busca {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cp-entrada {
+  font: inherit;
+  font-size: 15px;
+  color: var(--rp-texto);
+  background: var(--rp-cartao);
+  border: 1px solid var(--rp-borda-forte);
+  border-radius: 8px;
+  padding: 9px 12px;
+  outline: none;
+  min-width: 0;
+}
+
+.cp-entrada:focus {
+  border-color: var(--rp-coral-forte);
+}
+
+.cp-modos {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.cp-texto {
+  flex: 1;
+  min-width: 260px;
+  resize: vertical;
+}
+
+.cp-barra {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
+}
+
+.cp-espaco {
+  flex: 1;
+}
+
+.cp-nota {
+  padding: 0 18px 10px;
+}
+
+.rp-campo input.cp-preco {
+  width: 74px;
+}
+
+.rp-campo input.cp-desconto {
+  width: 40px;
+}
+
+.rp-campo.cp-campo-erro {
+  border-color: var(--rp-ruim);
+}
+
+.cp-recado {
+  display: block;
+  margin-top: 4px;
+  max-width: 240px;
+  white-space: normal;
+}
+
+.rp .cp-recado-ok {
+  color: var(--rp-bom);
+}
+
+.cp-confirma {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  background: var(--rp-alerta-suave);
+  border: 1px solid var(--rp-alerta);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.cp-confirma ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cp-acoes {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.cp-historico {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cp-tabela-historico {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.cp-tabela-historico th,
+.cp-tabela-historico td {
+  text-align: left;
+  padding: 6px 8px;
+  border-top: 1px solid var(--rp-borda);
+  overflow-wrap: anywhere;
+}
+
+.cp-tabela-historico td small {
+  display: block;
+  max-width: 260px;
+}

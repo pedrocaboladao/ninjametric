@@ -123,6 +123,17 @@ Custo e preço de tabela do sistema inteiro vêm de **uma** planilha do Google S
 - O piso de desconto é 5%, não 10% (campanhas criadas direto no ML rodam com 5-6%), e o percentual é gravado em `promocoes_itens.percentual` — refazer a conta a partir dos preços dava 9,9999% e o próprio painel recusava o anúncio.
 - Anúncio criado depois da campanha não entra sozinho: a renovação só conhece quem já passou por ela.
 
+### Central de Promoções (campanha própria, anúncio por anúncio)
+
+`centralPromocoesService.ts` + `routes/centralPromocoes.ts` + `CentralPromocoes.tsx`. Abre uma campanha própria como ela está **agora** no Mercado Livre e deixa colocar anúncio, trocar o preço promocional e tirar anúncio. Usa a permissão `promocoes` (não tem chave própria: `PERMISSAO_DA_VIEW` no `App.tsx`).
+
+- **Dá pra listar os anúncios de uma campanha**, ao contrário do que o comentário antigo em `mercadoLivreApi.ts` sugere: o que não funciona é o `offset`. Com `search_after` + `status=started|pending` a lista vem completa (medido: 450 de 450 na Hangar, ~5s). O filtro `status=candidate` devolve lista vazia; pra saber se um anúncio **pode** entrar, a consulta é `item_id=` (volta `candidate` com a faixa de preço aceita). Essa leitura dá 409 "internal capacity constraints" de vez em quando: `paginaDeItensDaCampanha` repete.
+- Entrar é `POST /seller-promotions/items/{id}`, trocar preço de quem já está é `PUT` no mesmo endereço (só em campanha `FLEXIBLE_PERCENTAGE`, que é o tipo das nossas), sair é `DELETE`. Só o preço vai no pedido.
+- **Tudo é espelhado em `promocoes_itens`**, porque é dali que a renovação tira a lista: quem entra por aqui renova junto, e quem sai é apagado também da fila e de `falhas_itens`, senão a renovação o traria de volta. Campanha que o painel ainda não acompanhava passa a ser acompanhada (e renovada) na primeira gravação.
+- A tela grava em levas de 20 (o servidor aceita 25 por pedido) pra não estourar o tempo do proxy; cada anúncio volta com o seu resultado.
+- Os dados dos anúncios não vêm de `getItemsBasicInfo` (ela perde os anúncios do lote 403 e espera 1,5s por lote que falha: a campanha de 450 levava 62s); `infoDosAnuncios` lê os lotes em paralelo e relê sozinho quem falhou (~12s).
+- A margem mostrada inclui frete (`getFreteEstimadoPreVenda`, guardado 6h) e é calculada só pras linhas da página aberta, no preço digitado.
+
 ### Repricing (precificação automática)
 
 Módulo `repricing` (`repricingService.ts` + `routes/repricing.ts` + `Repricing.tsx`/`RepricingPromocoes.tsx`), inspirado no PriceBot. **É o único lugar do sistema que muda preço de anúncio e aceita promoção sem clique do dono** — tudo desligado por padrão (robô por anúncio, promoções por loja) e com uma pausa geral (`repricing_config.robo_pausado`). Três peças:

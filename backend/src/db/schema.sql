@@ -2472,3 +2472,21 @@ CREATE TABLE IF NOT EXISTS anuncio_fotos_historico (
   usuario_nome TEXT,
   criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Central de Promoções: cada anúncio que entrou, teve o preço promocional
+-- trocado ou saiu de uma campanha própria pela tela, com quem fez e quando.
+CREATE TABLE IF NOT EXISTS promocoes_central_historico (
+  id SERIAL PRIMARY KEY,
+  loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,
+  promotion_id TEXT NOT NULL,
+  campanha_nome TEXT,
+  item_id TEXT NOT NULL,
+  titulo TEXT,
+  acao TEXT NOT NULL,
+  preco_cheio NUMERIC(12, 2),
+  preco_antes NUMERIC(12, 2),
+  preco_depois NUMERIC(12, 2),
+  usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+  usuario_nome TEXT,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);

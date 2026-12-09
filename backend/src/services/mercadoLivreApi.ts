@@ -229,6 +229,187 @@ export interface MlItemCampanha {
   originalPrice: number;
 }
 
+// ---------------------------------------------------------------------------
+// Central de Promoções: leitura e edição ao vivo das campanhas próprias.
+// ---------------------------------------------------------------------------
+
+export interface CampanhaPropriaMl {
+  promotionId: string;
+  nome: string;
+  // "started" (rodando) ou "pending" (programada)
+  status: string;
+  inicio: string | null;
+  fim: string | null;
+}
+
+// Campanhas próprias (SELLER_CAMPAIGN) da loja que estão rodando ou programadas.
+export async function listarCampanhasProprias(lojaId: number, mlUserId: number): Promise<CampanhaPropriaMl[]> {
+  const accessToken = await getValidAccessToken(lojaId);
+  const { data } = await axios.get<{
+    results: Array<{ id?: string; type: string; status: string; name?: string; start_date?: string; finish_date?: string }>;
+  }>(`${ML_API_BASE}/seller-promotions/users/${mlUserId}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    params: { app_version: "v2" },
+  });
+  return (data.results ?? [])
+    .filter((p) => p.type === "SELLER_CAMPAIGN" && (p.status === "started" || p.status === "pending") && p.id)
+    .map((p) => ({
+      promotionId: p.id as string,
+      nome: p.name ?? "Campanha própria",
+      status: p.status,
+      inicio: p.start_date ?? null,
+      fim: p.finish_date ?? null,
+    }));
+}
+
+export interface ItemNaCampanhaMl {
+  itemId: string;
+  // "started" (com o desconto no ar), "pending" (programado) ou "candidate"
+  // (pode entrar, ainda não entrou)
+  status: string;
+  precoCheio: number | null;
+  precoPromocional: number | null;
+  // faixa de preço promocional que o Mercado Livre aceita (só vem em "candidate")
+  precoMinimo: number | null;
+  precoMaximo: number | null;
+  precoSugerido: number | null;
+}
+
+interface RespostaItensDaCampanha {
+  results?: Array<{
+    id: string;
+    status: string;
+    price?: number;
+    original_price?: number;
+    min_discounted_price?: number;
+    max_discounted_price?: number;
+    suggested_discounted_price?: number;
+  }>;
+  paging?: { total?: number; searchAfter?: string };
+}
+
+// O Mercado Livre recusa essa leitura de vez em quando com 409 "internal
+// capacity constraints" (visto ao vivo no meio da paginação): repete com
+// espera crescente antes de desistir.
+async function paginaDeItensDaCampanha(
+  lojaId: number,
+  promotionId: string,
+  filtros: Record<string, string>
+): Promise<RespostaItensDaCampanha> {
+  const accessToken = await getValidAccessToken(lojaId);
+  for (let tentativa = 0; ; tentativa++) {
+    try {
+      const { data } = await axios.get<RespostaItensDaCampanha>(
+        `${ML_API_BASE}/seller-promotions/promotions/${promotionId}/items`,
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          params: { promotion_type: "SELLER_CAMPAIGN", app_version: "v2", limit: 50, ...filtros },
+        }
+      );
+      return data;
+    } catch (err) {
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+      const passageiro = status === 409 || status === 429 || (status !== undefined && status >= 500) || (axios.isAxiosError(err) && !err.response);
+      if (!passageiro || tentativa >= 5) throw err;
+      await esperarMs(1500 * (tentativa + 1));
+    }
+  }
+}
+
+function paraItemNaCampanha(r: NonNullable<RespostaItensDaCampanha["results"]>[number]): ItemNaCampanhaMl {
+  return {
+    itemId: r.id,
+    status: r.status,
+    precoCheio: r.original_price ?? null,
+    precoPromocional: r.status === "candidate" ? null : r.price ?? null,
+    precoMinimo: r.min_discounted_price ?? null,
+    precoMaximo: r.max_discounted_price ?? null,
+    precoSugerido: r.suggested_discounted_price ?? null,
+  };
+}
+
+// Anúncios que estão numa campanha própria, num status. Pagina por
+// search_after — o offset desse recurso não funciona (ver o comentário logo
+// abaixo sobre a obterItensDaCampanha antiga); com search_after e o filtro de
+// status a lista vem completa (medido: 450 de 450 na Hangar, ~5s). O filtro
+// status=candidate devolve lista vazia: pra saber se um anúncio PODE entrar,
+// use consultarItemNaCampanha.
+export async function listarItensDaCampanha(
+  lojaId: number,
+  promotionId: string,
+  status: "started" | "pending"
+): Promise<ItemNaCampanhaMl[]> {
+  const vistos = new Map<string, ItemNaCampanhaMl>();
+  let searchAfter: string | undefined;
+  for (let pagina = 0; pagina < 200; pagina++) {
+    const data = await paginaDeItensDaCampanha(lojaId, promotionId, {
+      status,
+      ...(searchAfter ? { search_after: searchAfter } : {}),
+    });
+    const resultados = data.results ?? [];
+    for (const r of resultados) vistos.set(r.id, paraItemNaCampanha(r));
+    searchAfter = data.paging?.searchAfter;
+    if (!searchAfter || resultados.length === 0) break;
+  }
+  return Array.from(vistos.values());
+}
+
+// Situação de UM anúncio numa campanha própria: dentro (started/pending), pode
+// entrar (candidate, com a faixa de preço aceita) ou null quando o Mercado
+// Livre não lista o anúncio pra essa campanha (não elegível).
+export async function consultarItemNaCampanha(
+  lojaId: number,
+  promotionId: string,
+  itemId: string
+): Promise<ItemNaCampanhaMl | null> {
+  const data = await paginaDeItensDaCampanha(lojaId, promotionId, { item_id: itemId });
+  const achado = (data.results ?? []).find((r) => r.id === itemId);
+  return achado ? paraItemNaCampanha(achado) : null;
+}
+
+// Troca o preço promocional de um anúncio que já está na campanha (só em
+// campanha FLEXIBLE_PERCENTAGE, que é o tipo das nossas). Só o preço vai no
+// pedido.
+export async function modificarItemCampanha(
+  lojaId: number,
+  itemId: string,
+  promotionId: string,
+  dealPrice: number
+): Promise<void> {
+  const accessToken = await getValidAccessToken(lojaId);
+  await axios.put(
+    `${ML_API_BASE}/seller-promotions/items/${itemId}`,
+    { promotion_id: promotionId, promotion_type: "SELLER_CAMPAIGN", deal_price: dealPrice },
+    { headers: { Authorization: `Bearer ${accessToken}` }, params: { app_version: "v2" } }
+  );
+}
+
+// Anúncios ATIVOS da loja por texto do título ou por SKU, direto na busca do
+// Mercado Livre (rápido; não varre a loja inteira). No máximo 100.
+export async function buscarAnunciosAtivosDaLoja(
+  lojaId: number,
+  mlUserId: number,
+  filtro: { texto?: string; sku?: string }
+): Promise<string[]> {
+  const accessToken = await getValidAccessToken(lojaId);
+  const ids: string[] = [];
+  for (let offset = 0; offset < 100; offset += 50) {
+    const { data } = await axios.get<{ results: string[] }>(`${ML_API_BASE}/users/${mlUserId}/items/search`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      params: {
+        status: "active",
+        limit: 50,
+        offset,
+        ...(filtro.sku ? { seller_sku: filtro.sku } : {}),
+        ...(filtro.texto ? { q: filtro.texto } : {}),
+      },
+    });
+    ids.push(...(data.results ?? []));
+    if ((data.results ?? []).length < 50) break;
+  }
+  return Array.from(new Set(ids));
+}
+
 // Existiu aqui uma obterItensDaCampanha() que listava os itens de uma
 // campanha pelo endpoint /seller-promotions/promotions/{id}/items — removida
 // porque a paginação por offset dele é pouco confiável em campanha grande:

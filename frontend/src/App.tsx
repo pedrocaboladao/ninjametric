@@ -20,6 +20,7 @@ import { Repricing } from "./components/Repricing";
 import { CurvaAbc } from "./components/CurvaAbc";
 import { EditarAnuncio } from "./components/EditarAnuncio";
 import { EditorFotos } from "./components/EditorFotos";
+import { CentralPromocoes } from "./components/CentralPromocoes";
 import { PesquisaMercado } from "./components/PesquisaMercado";
 import { Financeiro } from "./components/Financeiro";
 import { FinanceiroShopee } from "./components/FinanceiroShopee";
@@ -75,6 +76,7 @@ const VIEWS_VALIDAS: View[] = [
   "fabrica_financeiro",
   "fabrica_ordem",
   "promocoes",
+  "central_promocoes",
   "repricing",
   "curva_abc",
   "pesquisa",
@@ -100,6 +102,8 @@ const VIEWS_VALIDAS: View[] = [
 // do conteudo — que carregou normalmente, porque a API usa a chave certa.
 const PERMISSAO_DA_VIEW: Partial<Record<View, string>> = {
   fabrica_ordem: "fabricacao",
+  // A Central de Promoções é de quem já cuida de Promoções.
+  central_promocoes: "promocoes",
 };
 
 function permissaoDaView(view: View): string {
@@ -256,6 +260,7 @@ function AppAutenticado({ usuario, onSair }: { usuario: Usuario; onSair: () => v
         {view === "clonar" && temPermissao(usuario, "clonar") && <ClonarAnuncio />}
         {view === "editar_anuncio" && podeEditarAnuncio(usuario) && <EditarAnuncio />}
         {view === "editor_fotos" && <EditorFotos />}
+        {view === "central_promocoes" && temPermissao(usuario, "promocoes") && <CentralPromocoes />}
         {view === "produtos" && temPermissao(usuario, "produtos") && <Produtos />}
         {view === "correcoes" && temPermissao(usuario, "correcoes") && <Correcoes />}
         {view === "ean" && temPermissao(usuario, "ean") && <GeradorEan />}

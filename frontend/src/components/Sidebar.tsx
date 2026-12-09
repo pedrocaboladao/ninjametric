@@ -62,6 +62,7 @@ export type View =
   | "fabrica_ordem"
   | "ean"
   | "promocoes"
+  | "central_promocoes"
   | "repricing"
   | "curva_abc"
   | "pesquisa"
@@ -411,6 +412,13 @@ export function Sidebar({ view, onChangeView, perguntasPendentes, mensagensNaoLi
             >
               <IconTag size={16} />
               <span>Promoções</span>
+            </button>
+            <button
+              className={`sidebar-item ${view === "central_promocoes" ? "sidebar-item-ativo" : ""}`}
+              onClick={() => trocarView("central_promocoes")}
+            >
+              <IconTag size={16} />
+              <span>Central de Promoções</span>
             </button>
             <div className="sidebar-divider" />
           </>
