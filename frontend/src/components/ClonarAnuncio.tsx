@@ -112,7 +112,6 @@ export function ClonarAnuncio() {
   const [lojaDestinoId, setLojaDestinoId] = useState<number | "">(lerUltimaLoja);
   const [quantidadeClones, setQuantidadeClones] = useState(1);
   const [listingType, setListingType] = useState<string>(TIPOS_ANUNCIO[0].value);
-  const [ativarFlex, setAtivarFlex] = useState(false);
   const [vincularCatalogo, setVincularCatalogo] = useState(false);
   // Fotos do clone. Começam iguais às do original; "por variação" já vem
   // ligado em família, onde cada variação é um anúncio com fotos próprias.
@@ -273,7 +272,6 @@ export function ClonarAnuncio() {
     setUrl("");
     setQuantidadeClones(1);
     setListingType(TIPOS_ANUNCIO[0].value);
-    setAtivarFlex(false);
     setVincularCatalogo(false);
     setFotosGerais([]);
     setFotosVariacao({});
@@ -322,7 +320,6 @@ export function ClonarAnuncio() {
         lojaDestinoId: Number(lojaDestinoId),
         titulos: titulosClones,
         listingType,
-        ativarFlex,
         imagensPersonalizadas,
         imagensPorVariacao,
         vincularCatalogo,
@@ -601,12 +598,6 @@ export function ClonarAnuncio() {
                   descricao={`Esse anúncio compete no catálogo do Mercado Livre (produto ${preview.catalogProductId}). Ligado, o clone entra na mesma disputa em vez de virar um anúncio solto — o título vem do catálogo, não do que você digitar, e só permite 1 clone por vez.`}
                 />
               )}
-              <Interruptor
-                ligado={ativarFlex}
-                onMudar={setAtivarFlex}
-                titulo="Ativar Envio Flex"
-                descricao="Publica com Flex ativo no Mercado Livre. Desligado, o anúncio sai sem tag de Flex."
-              />
             </div>
           </Secao>
 
@@ -905,8 +896,7 @@ export function ClonarAnuncio() {
               <div>
                 <dt>Extras</dt>
                 <dd>
-                  {[ativarFlex ? "Flex" : null, vincularCatalogo ? "Catálogo" : null].filter(Boolean).join(" · ") ||
-                    "Nenhum"}
+                  {vincularCatalogo ? "Catálogo" : "Nenhum"}
                 </dd>
               </div>
             </dl>

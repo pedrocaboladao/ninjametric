@@ -298,7 +298,6 @@ clonarAnuncioRouter.post("/publicar", async (req, res) => {
     lojaDestinoId,
     titulos,
     listingType,
-    ativarFlex,
     imagensPersonalizadas,
     imagensPorVariacao,
     vincularCatalogo,
@@ -374,7 +373,6 @@ clonarAnuncioRouter.post("/publicar", async (req, res) => {
       {
         titulos: titulos.map((t: string) => t.trim()),
         listingType,
-        ativarFlex: Boolean(ativarFlex),
         imagensPersonalizadas: fotosDoAnuncio,
         imagensPorVariacao: fotosDasVariacoes,
         vincularCatalogo: Boolean(vincularCatalogo),

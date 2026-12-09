@@ -31,7 +31,6 @@ export interface PublicarParams {
   lojaDestinoId: number;
   titulos: string[];
   listingType: string;
-  ativarFlex: boolean;
   // Só vão quando as fotos foram alteradas na tela; sem elas o clone sai com
   // as fotos do original.
   imagensPersonalizadas?: string[];

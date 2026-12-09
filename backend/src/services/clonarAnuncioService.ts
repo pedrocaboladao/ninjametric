@@ -5,7 +5,6 @@ import {
   getCategoryName,
   createItem,
   setItemDescription,
-  ativarEnviosFlex,
   atualizarFotosDasVariacoes,
   atualizarFichaDoItem,
   lerFamiliaEFicha,
@@ -722,7 +721,6 @@ export async function montarPreview(url: string, lojasPermitidas?: number[]): Pr
 export interface OpcoesClone {
   titulos: string[];
   listingType: string;
-  ativarFlex: boolean;
   // Só tem efeito quando o anúncio original é de catálogo (ver
   // PreviewAnuncio.catalogProductId) — vincula o clone ao mesmo produto de
   // catálogo em vez de criar um anúncio solto.
@@ -902,19 +900,6 @@ async function publicarUmaCopia(
       `Somando as variações eram ${fotosQueNaoCouberam + MAX_FOTOS} fotos diferentes, e nesse formato de anúncio só ` +
         `cabem ${MAX_FOTOS}: ${fotosQueNaoCouberam === 1 ? "a última ficou" : `as ${fotosQueNaoCouberam} últimas ficaram`} de fora em ${novoItem.id}.`
     );
-  }
-
-  if (opcoes.ativarFlex) {
-    // Melhor esforço: se o flex não ativar (já vimos bloqueios pontuais do
-    // próprio Mercado Livre nesse endpoint), o anúncio continua válido e
-    // publicado — só avisamos, sem derrubar o clone inteiro por causa disso.
-    try {
-      await ativarEnviosFlex(lojaDestinoId, original.site_id, novoItem.id);
-    } catch (err) {
-      avisos.push(
-        `Não conseguiu ativar envios flex em ${novoItem.id}: ${err instanceof Error ? err.message : "erro desconhecido"}`
-      );
-    }
   }
 
   if (usaFotosPorVariacao && novoItem.variations && novoItem.variations.length === faixaPorVariacao.length) {
@@ -1272,18 +1257,6 @@ async function publicarFamiliaDeItens(
     // podem carregar o SELLER_SKU de outra cor, e extrairSkuDoItem
     // priorizaria esse valor errado.
     await garantirSku(lojaDestinoId, { seller_custom_field: fonte.sellerCustomField }, novoItem, avisos);
-
-    if (opcoes.ativarFlex) {
-      // Melhor esforço: um bloqueio pontual do Mercado Livre nesse endpoint
-      // não deve travar a criação do restante da família.
-      try {
-        await ativarEnviosFlex(lojaDestinoId, fonte.siteId, novoItem.id);
-      } catch (err) {
-        avisos.push(
-          `Não conseguiu ativar envios flex em ${novoItem.id}: ${err instanceof Error ? err.message : "erro desconhecido"}`
-        );
-      }
-    }
 
     return { novoItemId: novoItem.id, permalink: novoItem.permalink };
   });
