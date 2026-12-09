@@ -19,6 +19,7 @@ import { Promocoes } from "./components/Promocoes";
 import { Repricing } from "./components/Repricing";
 import { CurvaAbc } from "./components/CurvaAbc";
 import { EditarAnuncio } from "./components/EditarAnuncio";
+import { EditorFotos } from "./components/EditorFotos";
 import { PesquisaMercado } from "./components/PesquisaMercado";
 import { Financeiro } from "./components/Financeiro";
 import { FinanceiroShopee } from "./components/FinanceiroShopee";
@@ -53,6 +54,7 @@ const VIEWS_VALIDAS: View[] = [
   "perguntas",
   "clonar",
   "editar_anuncio",
+  "editor_fotos",
   "produtos",
   "correcoes",
   "ean",
@@ -104,6 +106,14 @@ function permissaoDaView(view: View): string {
   return PERMISSAO_DA_VIEW[view] ?? view;
 }
 
+// Views abertas a todo usuário logado, sem permissão de módulo (pedido do
+// dono). O servidor monta a rota delas só com requireAuth.
+const VIEWS_ABERTAS: View[] = ["editor_fotos"];
+
+function podeVer(usuario: Usuario, view: View): boolean {
+  return VIEWS_ABERTAS.includes(view) || temPermissao(usuario, permissaoDaView(view));
+}
+
 function viewInicial(usuario: Usuario): View {
   const salva = localStorage.getItem(CHAVE_ULTIMA_VIEW) as View | null;
   if (
@@ -111,7 +121,7 @@ function viewInicial(usuario: Usuario): View {
     VIEWS_VALIDAS.includes(salva) &&
     (salva === "usuarios" || salva === "agentes" || salva === "market_intelligence"
       ? usuario.admin
-      : temPermissao(usuario, permissaoDaView(salva)))
+      : podeVer(usuario, salva))
   ) {
     return salva;
   }
@@ -152,7 +162,8 @@ function primeiraViewPermitida(usuario: Usuario): View {
   if (temPermissao(usuario, "agenda")) return "agenda";
   if (temPermissao(usuario, "pauta")) return "pauta";
   if (usuario.admin) return "usuarios";
-  return "dashboard";
+  // Quem não tem nenhum módulo liberado ainda tem o Editor de fotos.
+  return "editor_fotos";
 }
 
 // Cada view agora tem sua própria URL ("/financeiro", "/agentes", etc.) —
@@ -204,7 +215,7 @@ function AppAutenticado({ usuario, onSair }: { usuario: Usuario; onSair: () => v
     onSair();
   }
 
-  const semAcesso = !temPermissao(usuario, permissaoDaView(view));
+  const semAcesso = !podeVer(usuario, view);
 
   // Botão flutuante do Modo TV só no celular (ver .modo-tv-fab em App.css)
   // e só pra conta do dono — não é um recurso pra equipe em geral, é um
@@ -244,6 +255,7 @@ function AppAutenticado({ usuario, onSair }: { usuario: Usuario; onSair: () => v
         )}
         {view === "clonar" && temPermissao(usuario, "clonar") && <ClonarAnuncio />}
         {view === "editar_anuncio" && podeEditarAnuncio(usuario) && <EditarAnuncio />}
+        {view === "editor_fotos" && <EditorFotos />}
         {view === "produtos" && temPermissao(usuario, "produtos") && <Produtos />}
         {view === "correcoes" && temPermissao(usuario, "correcoes") && <Correcoes />}
         {view === "ean" && temPermissao(usuario, "ean") && <GeradorEan />}

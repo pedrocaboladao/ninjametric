@@ -1,0 +1,69 @@
+/* Editor de fotos. A tela usa o tema claro .rp (Repricing.css) e as classes
+   .ea-* do Editar anúncio. O editor de fotos em si é o do clonador
+   (FotosDoClone, classes .cl-*), que foi feito pro tema escuro: aqui as
+   variáveis que ele usa são apontadas pras cores do tema claro. */
+.ef-fotos {
+  --accent: var(--rp-coral-forte);
+  --bg-panel: var(--rp-cartao);
+  --bg-panel-alt: var(--rp-fundo);
+  --bg-hover: var(--rp-coral-suave);
+  --border: var(--rp-borda);
+  --border-strong: var(--rp-borda-forte);
+  --text-primary: var(--rp-texto);
+  --text-secondary: var(--rp-secundario);
+  --text-muted: var(--rp-mudo);
+
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 14px;
+  margin-top: 14px;
+  border-top: 1px solid var(--rp-borda);
+}
+
+.ef-fotos .cl-foto-capa {
+  color: #ffffff;
+}
+
+.ef-fotos .cl-foto-enviando {
+  background: var(--rp-fundo);
+  animation: none;
+}
+
+.ef-fotos .cl-dica-alerta {
+  color: var(--rp-alerta);
+}
+
+.ef-fotos .cl-fotos-avisos {
+  border-color: var(--rp-alerta);
+  background: var(--rp-alerta-suave);
+}
+
+.ef-notas {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.ef-miniaturas {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 130px;
+}
+
+.ef-miniaturas img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  background: #ffffff;
+  border: 1px solid var(--rp-borda);
+  border-radius: 6px;
+}
+
+.ef-titulo {
+  display: block;
+  max-width: 220px;
+}

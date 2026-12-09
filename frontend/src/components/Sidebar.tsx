@@ -3,6 +3,7 @@ import {
   IconChart,
   IconQuestion,
   IconCopy,
+  IconImage,
   IconStore,
   IconTasks,
   IconBox,
@@ -37,6 +38,7 @@ export type View =
   | "perguntas"
   | "clonar"
   | "editar_anuncio"
+  | "editor_fotos"
   | "produtos"
   | "financeiro"
   | "financeiro_shopee"
@@ -137,7 +139,9 @@ export function Sidebar({ view, onChangeView, perguntasPendentes, mensagensNaoLi
   const podePesquisa = temPermissao(usuario, "pesquisa");
   const podeDiscrepancias = temPermissao(usuario, "discrepancias");
   const podeMensagens = temPermissao(usuario, "mensagens");
-  const mostrarLojas = podeDashboard || podePerguntas || podeClonar || podeEditar || podeProdutos || podeCorrecoes || podeEan;
+  // O Editor de fotos é de todo mundo (pedido do dono), então o grupo Lojas
+  // sempre tem pelo menos ele.
+  const mostrarLojas = true;
   // Fabrica Distribuidora: operacao propria, separada das 20 lojas.
   // Esta lista cresce a cada modulo novo da fabrica (produtos, pedidos, financeiro...).
   const mostrarFabrica = podeFabricacao || podeFabricaProdutos || podeFabricaClientes || podeFabricaEmbalagens || podeFabricaEstoque;
@@ -527,6 +531,13 @@ export function Sidebar({ view, onChangeView, perguntasPendentes, mensagensNaoLi
                     <span>Editar Anúncio</span>
                   </button>
                 )}
+                <button
+                  className={`sidebar-item ${view === "editor_fotos" ? "sidebar-item-ativo" : ""}`}
+                  onClick={() => trocarView("editor_fotos")}
+                >
+                  <IconImage size={16} />
+                  <span>Editor de Fotos</span>
+                </button>
                 {podeProdutos && (
                   <button
                     className={`sidebar-item ${view === "produtos" ? "sidebar-item-ativo" : ""}`}

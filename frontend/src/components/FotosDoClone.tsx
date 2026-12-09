@@ -17,11 +17,28 @@ interface Props {
   onMudar: (atualizar: (atual: string[]) => string[]) => void;
   // +n quando começa a enviar n fotos, -1 a cada uma que termina.
   onEnviando: (delta: number) => void;
+  // O Editor de fotos usa este mesmo componente num anúncio que já existe:
+  // envia a foto por outra rota, não aceita foto por link e troca dois textos.
+  enviar?: (arquivo: File) => Promise<string>;
+  semLink?: boolean;
+  rotuloVoltar?: string;
+  textoSemFoto?: string;
 }
 
 // Lista de fotos de um clone: tira, muda a ordem (setas ou arrastando), envia
 // fotos do computador ou junta uma pelo link. A primeira é a capa.
-export function FotosDoClone({ titulo, fotos, originais, lojaDestinoId, onMudar, onEnviando }: Props) {
+export function FotosDoClone({
+  titulo,
+  fotos,
+  originais,
+  lojaDestinoId,
+  onMudar,
+  onEnviando,
+  enviar,
+  semLink = false,
+  rotuloVoltar = "Voltar às originais",
+  textoSemFoto = "Sem foto o anúncio não é publicado. Adicione pelo menos uma.",
+}: Props) {
   const [enviando, setEnviando] = useState(0);
   const [avisos, setAvisos] = useState<string[]>([]);
   const [linkAberto, setLinkAberto] = useState(false);
@@ -72,7 +89,7 @@ export function FotosDoClone({ titulo, fotos, originais, lojaDestinoId, onMudar,
     // Uma de cada vez, pra entrarem na ordem em que foram escolhidas.
     for (const arquivo of aceitos) {
       try {
-        const url = await enviarFoto(lojaDestinoId, arquivo);
+        const url = await (enviar ? enviar(arquivo) : enviarFoto(lojaDestinoId, arquivo));
         if (montadoRef.current) {
           onMudar((atual) => (atual.includes(url) || atual.length >= MAX_FOTOS ? atual : [...atual, url]));
         }
@@ -137,7 +154,7 @@ export function FotosDoClone({ titulo, fotos, originais, lojaDestinoId, onMudar,
               onMudar(() => originais);
             }}
           >
-            Voltar às originais
+            {rotuloVoltar}
           </button>
         )}
       </div>
@@ -247,7 +264,7 @@ export function FotosDoClone({ titulo, fotos, originais, lojaDestinoId, onMudar,
       />
 
       {fotos.length === 0 && enviando === 0 && (
-        <p className="cl-dica cl-dica-alerta">Sem foto o anúncio não é publicado. Adicione pelo menos uma.</p>
+        <p className="cl-dica cl-dica-alerta">{textoSemFoto}</p>
       )}
 
       {avisos.length > 0 && (
@@ -258,7 +275,7 @@ export function FotosDoClone({ titulo, fotos, originais, lojaDestinoId, onMudar,
         </ul>
       )}
 
-      {linkAberto ? (
+      {semLink ? null : linkAberto ? (
         <div className="cl-fotos-link">
           <input
             className="cl-entrada"

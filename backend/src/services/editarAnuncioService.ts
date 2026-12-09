@@ -51,7 +51,7 @@ export interface HistoricoSku {
 
 const TAMANHO_MAXIMO_SKU = 100;
 
-async function lojaDoMercadoLivre(lojaId: number) {
+export async function lojaDoMercadoLivre(lojaId: number) {
   const loja = (await listLojas()).find((l) => l.id === lojaId);
   if (!loja || loja.ml_user_id === null) throw new Error("Essa loja não tem conta do Mercado Livre conectada.");
   return loja;
@@ -71,7 +71,7 @@ export async function custoDoSku(sku: string): Promise<number | null> {
 }
 
 // Aceita o código (MLB123 ou só os números) ou o link do anúncio.
-async function descobrirItemId(lojaId: number, mlUserId: number, entrada: string): Promise<string> {
+export async function descobrirItemId(lojaId: number, mlUserId: number, entrada: string): Promise<string> {
   const texto = entrada.trim();
   if (/^\d{6,}$/.test(texto)) return `MLB${texto}`;
   if (/^https?:/i.test(texto) && (await extrairCatalogoDaUrl(texto))) {
@@ -84,7 +84,7 @@ async function descobrirItemId(lojaId: number, mlUserId: number, entrada: string
   return itemId;
 }
 
-async function lerItem(lojaId: number, itemId: string): Promise<MlItemFull> {
+export async function lerItem(lojaId: number, itemId: string): Promise<MlItemFull> {
   try {
     return await getItemFullComToken(lojaId, itemId);
   } catch (err) {
@@ -96,7 +96,7 @@ async function lerItem(lojaId: number, itemId: string): Promise<MlItemFull> {
   }
 }
 
-function nomeDaVariacao(v: MlItemFull["variations"][number]): string {
+export function nomeDaVariacao(v: MlItemFull["variations"][number]): string {
   const partes = (v.attribute_combinations ?? []).map((a) => a.value_name).filter(Boolean);
   return partes.length > 0 ? partes.join(" · ") : `Variação ${v.id}`;
 }

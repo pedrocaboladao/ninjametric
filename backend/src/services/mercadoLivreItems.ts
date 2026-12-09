@@ -897,6 +897,30 @@ export function extrairSkuDoItem(item: {
   return atributo?.value_name || item.seller_custom_field || undefined;
 }
 
+// Troca a lista de fotos de um anúncio que já existe (módulo Editor de fotos).
+// "fotos" são ids de foto que o Mercado Livre já tem: as que o anúncio já
+// usava e as enviadas por enviarFoto. A lista substitui a anterior, na ordem.
+// Em anúncio com as variações dentro, "variacoes" precisa trazer TODAS, cada
+// uma com as suas fotos: só vão o id e picture_ids, então preço, estoque e
+// SKU de cada variação ficam como estão.
+export async function substituirFotosDoItem(
+  lojaId: number,
+  itemId: string,
+  fotos: string[],
+  variacoes?: Array<{ id: number; picture_ids: string[] }>
+): Promise<void> {
+  const accessToken = await getValidAccessToken(lojaId);
+  try {
+    await axios.put(
+      `${ML_API_BASE}/items/${itemId}`,
+      { pictures: fotos.map((id) => ({ id })), ...(variacoes ? { variations: variacoes } : {}) },
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+  } catch (err) {
+    throw mensagemErroMl(err, "O Mercado Livre não aceitou as fotos novas");
+  }
+}
+
 export async function atualizarFotosDasVariacoes(
   lojaId: number,
   itemId: string,

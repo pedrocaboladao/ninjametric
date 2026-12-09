@@ -2456,3 +2456,19 @@ CREATE TABLE IF NOT EXISTS anuncio_sku_historico (
   usuario_nome TEXT,
   criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Trocas de fotos feitas pelo módulo "Editor de fotos" (API oficial do Mercado
+-- Livre). "antes" e "depois" guardam as fotos (id e endereço) e, em anúncio
+-- com variações, quais fotos cada variação mostrava: é o que a tela usa pra
+-- trazer de volta as fotos antigas.
+CREATE TABLE IF NOT EXISTS anuncio_fotos_historico (
+  id SERIAL PRIMARY KEY,
+  loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,
+  titulo TEXT,
+  antes JSONB NOT NULL,
+  depois JSONB NOT NULL,
+  usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+  usuario_nome TEXT,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);

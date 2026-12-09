@@ -83,6 +83,18 @@ A seção "Fotos" do clonador (`FotosDoClone.tsx`) deixa tirar, reordenar e junt
 - As fotos só vão no pedido quando mudaram (`imagensPersonalizadas` pro anúncio inteiro, `imagensPorVariacao` pela posição em `PreviewAnuncio.variacoes`). Sem mexer, o clone sai como sempre saiu.
 - O padrão é diferente por modelo: em **família** cada variação é um anúncio com as próprias fotos (a tela já abre "por variação"); no anúncio **com as variações dentro**, todas dividem as fotos do anúncio e nada é ligado por variação. Nesse segundo modelo, "por variação" junta as listas sem repetir, corta em 12 no total e liga cada variação às suas com um `PUT` depois de criar.
 
+### Editor de fotos (fotos de anúncio que já está no ar)
+
+Módulo `editor_fotos` (`editorFotosService.ts` + `routes/editorFotos.ts` + `EditorFotos.tsx`), no grupo Lojas. O que não é óbvio:
+
+- **É aberto a todo usuário logado**, por pedido do dono: a rota é montada só com `requireAuth`, não tem chave em `MODULOS`/`MODULOS_VALIDOS` nem checkbox em Usuários, e no `App.tsx` entra por `VIEWS_ABERTAS` (sem isso a tela abriria com "Nenhum acesso liberado" por cima). O que continua valendo é a loja: cada pedido passa por `temAcessoLoja`.
+- A lista enviada **substitui** a do anúncio (`PUT /items/{id}` com `pictures: [{ id }]`). Por isso a leitura devolve uma `assinatura` das fotos, que volta no pedido: se o anúncio mudou no meio, o servidor recusa em vez de gravar por cima.
+- Só entra foto que o Mercado Livre já tem: as do anúncio e as enviadas do computador (`POST /pictures/items/upload`, que devolve o id). Não tem "adicionar por link" aqui, diferente do clonador — com id dá pra ligar foto a variação sem depender de endereço.
+- Em anúncio com as variações dentro, o pedido leva **todas** as variações só com `id` e `picture_ids` (o Mercado Livre apaga a variação que não for enviada; preço, estoque e SKU delas não vão no pedido). As fotos do anúncio são a soma das variações, sem repetir.
+- Em família, cada cor é um anúncio: a tela mexe só no MLB buscado.
+- `anuncio_fotos_historico` guarda antes e depois. "Usar as fotos de antes" não grava nada sozinho: recarrega o anúncio com a lista antiga na tela, e a gravação passa pelo mesmo caminho e pelas mesmas travas.
+- A tela reaproveita o `FotosDoClone` do clonador (classes `.cl-*`, feitas pro tema escuro) dentro do tema claro `.rp`: `EditorFotos.css` só reaponta as variáveis de cor em `.ef-fotos`.
+
 ### Financeiro vs Contas a pagar/receber
 
 These are deliberately separate and non-overlapping:
