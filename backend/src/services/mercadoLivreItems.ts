@@ -19,11 +19,53 @@ interface MlErrorCause {
 // em vez do array `variations` clássico) sem precisar reinterpretar texto.
 export class ErroMercadoLivre extends Error {
   causas: MlErrorCause[];
-  constructor(mensagem: string, causas: MlErrorCause[] = []) {
+  // Código HTTP da resposta (400 = o Mercado Livre recusou o conteúdo; 500 = o
+  // erro foi dele).
+  status?: number;
+  constructor(mensagem: string, causas: MlErrorCause[] = [], status?: number) {
     super(mensagem);
     this.name = "ErroMercadoLivre";
     this.causas = causas;
+    this.status = status;
   }
+}
+
+// Erro do lado do Mercado Livre, não do anúncio: 429 ou 5xx sem nenhuma causa
+// apontada (o clássico 500 "Oops! Something went wrong..." com `cause: []`).
+// Repetir o mesmo pedido costuma passar.
+export function ehRecusaPassageiraDoMl(err: unknown): boolean {
+  if (!(err instanceof ErroMercadoLivre) || err.status === undefined) return false;
+  return (err.status === 429 || err.status >= 500) && err.causas.length === 0;
+}
+
+// Anúncio que a loja criou de `desde` pra cá com esse SKU e esse nome de
+// família (ou esse título, fora do modelo de família). Serve pra não criar em
+// dobro: quando o Mercado Livre responde erro interno na criação, não dá pra
+// saber só pela resposta se o anúncio chegou a nascer. A busca por SKU vem do
+// mais novo pro mais antigo (`start_time_desc`, conferido), então bastam os
+// primeiros. Devolve o código do anúncio ou null.
+export async function acharAnuncioRecemCriado(
+  lojaId: number,
+  mlUserId: number,
+  sku: string,
+  alvo: { familyName?: string; title?: string },
+  desde: Date
+): Promise<string | null> {
+  const accessToken = await getValidAccessToken(lojaId);
+  const headers = { Authorization: `Bearer ${accessToken}` };
+  const { data } = await axios.get<{ results?: string[] }>(`${ML_API_BASE}/users/${mlUserId}/items/search`, {
+    headers,
+    params: { seller_sku: sku, orders: "start_time_desc", limit: 5 },
+  });
+  for (const id of data.results ?? []) {
+    const { data: item } = await axios.get<{ id: string; date_created?: string; family_name?: string | null; title?: string }>(
+      `${ML_API_BASE}/items/${id}`,
+      { headers, params: { attributes: "id,date_created,family_name,title" } }
+    );
+    if (!item.date_created || new Date(item.date_created).getTime() < desde.getTime()) continue;
+    if (alvo.familyName ? item.family_name === alvo.familyName : item.title === alvo.title) return item.id;
+  }
+  return null;
 }
 
 // Por padrão, o axios só dá "Request failed with status code 400" — sem o
@@ -45,7 +87,7 @@ function mensagemErroMl(err: unknown, contexto: string): Error {
     }
 
     if (corpo && typeof corpo === "object") {
-      return new ErroMercadoLivre(`${contexto}: ${JSON.stringify(corpo)}`, corpo.cause ?? []);
+      return new ErroMercadoLivre(`${contexto}: ${JSON.stringify(corpo)}`, corpo.cause ?? [], err.response?.status);
     }
   }
   return new Error(`${contexto}: ${err instanceof Error ? err.message : "erro desconhecido"}`);

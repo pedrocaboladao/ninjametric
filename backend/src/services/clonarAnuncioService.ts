@@ -23,6 +23,8 @@ import {
   extrairSkuDoItem,
   resolverItemIdPorUserProduct,
   listarFamiliaUserProducts,
+  ehRecusaPassageiraDoMl,
+  acharAnuncioRecemCriado,
   MlItemFull,
   MlAttribute,
   MlVariation,
@@ -487,6 +489,41 @@ async function corrigirPayload(
 // recusado → "produto sem código"), daí a folga.
 const MAX_TENTATIVAS_CRIACAO = 7;
 
+// Erro interno do Mercado Livre na criação (500 "Oops! Something went
+// wrong...", sem causa nenhuma): o mesmo pedido é repetido depois destas
+// esperas. Antes o clonador desistia na primeira — numa família de 15 cores,
+// uma ficava de fora por um soluço do Mercado Livre (09/12/2026) e o jeito era
+// clonar de novo.
+const ESPERAS_ERRO_INTERNO_ML_MS = [2000, 6000];
+
+// O anúncio nasceu mesmo com o Mercado Livre respondendo erro? Confere antes de
+// repetir a criação, pra não publicar em dobro. Sem SKU não tem como conferir:
+// devolve "nao_sei", e quem chama não repete.
+async function anuncioCriadoApesarDoErro(
+  lojaId: number,
+  payload: NovoItemPayload,
+  desde: Date
+): Promise<MlItemFull | "nao_criou" | "nao_sei"> {
+  const sku =
+    payload.seller_custom_field || payload.attributes.find((a) => a.id === "SELLER_SKU")?.value_name || null;
+  if (!sku) return "nao_sei";
+  try {
+    const loja = (await listLojas()).find((l) => l.id === lojaId);
+    if (!loja?.ml_user_id) return "nao_sei";
+    const itemId = await acharAnuncioRecemCriado(
+      lojaId,
+      loja.ml_user_id,
+      sku,
+      { familyName: payload.family_name, title: payload.title },
+      desde
+    );
+    return itemId ? await getItemFullComToken(lojaId, itemId) : "nao_criou";
+  } catch (err) {
+    console.error("Clonar anúncio: não deu pra conferir se o anúncio nasceu apesar do erro:", err instanceof Error ? err.message : err);
+    return "nao_sei";
+  }
+}
+
 async function criarItemComFallbacks(
   lojaId: number,
   payloadOriginal: NovoItemPayload,
@@ -508,6 +545,9 @@ async function criarItemComFallbacks(
   };
   const valoresJaSimplificados = new Set<string>();
   const gtinsRecusados = new Set<string>();
+  // Folga de 1 min pro relógio do Mercado Livre não bater com o daqui.
+  const inicio = new Date(Date.now() - 60_000);
+  let repeticoesPorErroInterno = 0;
 
   for (let tentativa = 1; tentativa <= MAX_TENTATIVAS_CRIACAO; tentativa++) {
     try {
@@ -522,10 +562,20 @@ async function criarItemComFallbacks(
         gtinsRecusados,
         tituloOriginal
       );
+      if (corrigido) {
+        payload = corrigido;
+        continue;
+      }
       // Nada reconhecível pra corrigir: o erro real é mais útil pro dono do
-      // que uma mensagem genérica nossa.
-      if (!corrigido) throw err;
-      payload = corrigido;
+      // que uma mensagem genérica nossa. A exceção é o erro interno do
+      // Mercado Livre, que não é do anúncio: repete o mesmo pedido.
+      if (!ehRecusaPassageiraDoMl(err) || repeticoesPorErroInterno >= ESPERAS_ERRO_INTERNO_ML_MS.length) throw err;
+      await new Promise((resolve) => setTimeout(resolve, ESPERAS_ERRO_INTERNO_ML_MS[repeticoesPorErroInterno++]));
+      const criado = await anuncioCriadoApesarDoErro(lojaId, payload, inicio);
+      if (criado === "nao_sei") throw err;
+      if (criado !== "nao_criou") return criado;
+      // A repetição não gasta uma rodada de correção.
+      tentativa--;
     }
   }
 
@@ -1284,8 +1334,16 @@ async function publicarFamiliaDeItens(
     const detalhes = Array.from(contagemPorMensagem.entries())
       .map(([mensagem, qtd]) => (qtd > 1 ? `${qtd}x: ${mensagem}` : mensagem))
       .join(" | ");
+    // Diz QUAIS cores ficaram de fora: "1 de 15" não deixava saber qual
+    // refazer.
+    const coresQueFaltaram = resultados
+      .flatMap((r, i) => (r.sucesso ? [] : [nomeDaCor(fontes[i].attributes, `a ${i + 1}ª da lista`)]))
+      .join(", ");
+    const erroDoMl = falhas.some((f) => ehRecusaPassageiraDoMl(f.erro))
+      ? ` O erro foi interno do Mercado Livre e continuou depois de ${ESPERAS_ERRO_INTERNO_ML_MS.length + 1} tentativas — não é problema do anúncio; tente clonar de novo daqui a alguns minutos.`
+      : "";
     avisos.push(
-      `${falhas.length} de ${fontes.length} anúncios da família não foram criados (os outros ${sucessos.length} foram publicados normalmente). Motivo: ${detalhes}`
+      `${falhas.length} de ${fontes.length} anúncios da família não foram criados (os outros ${sucessos.length} foram publicados normalmente). Ficou de fora: ${coresQueFaltaram}.${erroDoMl} Motivo: ${detalhes}`
     );
   }
 

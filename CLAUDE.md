@@ -75,6 +75,8 @@ Uma cor pode ter mais de um anúncio, inclusive encerrado, e `/users/{id}/items/
 
 Duas travas em `publicarFamiliaDeItens`, as duas viram aviso na tela: `igualarFichaDaFamilia` põe o valor da maioria nos campos `PARENT_PK` de todas as cores antes de publicar; `conferirFamiliaDoClone` lê o `family_id` de cada anúncio criado e, se alguma cor ficou fora, iguala esses campos nela com um `PUT` (o Mercado Livre rejunta em segundos, medido) e confere de novo. A conferência nunca derruba o clone. O `family_id` é lido cru (`lerFamiliaEFicha`), pelo mesmo motivo da Curva ABC: 16 dígitos.
 
+Erro interno do Mercado Livre na criação (500 `internal_error`, "Oops! Something went wrong...", `cause: []`) não é do anúncio: `criarItemComFallbacks` repete o mesmo pedido (esperas em `ESPERAS_ERRO_INTERNO_ML_MS`). Antes de repetir, `anuncioCriadoApesarDoErro` procura na loja um anúncio recém-criado com o mesmo SKU e o mesmo nome de família (busca por `seller_sku` com `orders=start_time_desc`), pra não publicar em dobro caso o anúncio tenha nascido apesar do erro. Sem SKU, ou se essa conferência falhar, **não repete** — fica o aviso, que agora diz qual cor ficou de fora. Se a busca do Mercado Livre demora a enxergar anúncio recém-criado não foi medido (precisaria criar anúncio de verdade).
+
 ### Clonar anúncio — fotos escolhidas na tela
 
 A seção "Fotos" do clonador (`FotosDoClone.tsx`) deixa tirar, reordenar e juntar fotos antes de publicar. O que não é óbvio:
