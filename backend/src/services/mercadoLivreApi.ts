@@ -1153,7 +1153,11 @@ export async function comRetentativa<T>(fn: () => Promise<T>, tentativas = 2, es
   throw ultimoErro;
 }
 
-export async function getAdvertiserId(lojaId: number): Promise<number | null> {
+// Igual a getAdvertiserId, mas separa as duas situações que ela mistura:
+// devolve null só quando a loja não tem conta de anunciante, e LANÇA o erro
+// quando a consulta falhou (rede, token, 429, 5xx). Quem precisa saber se o
+// "vazio" é de verdade usa esta.
+export async function buscarAdvertiserId(lojaId: number): Promise<number | null> {
   try {
     return await comRetentativa(async () => {
       const accessToken = await getValidAccessToken(lojaId);
@@ -1163,6 +1167,22 @@ export async function getAdvertiserId(lojaId: number): Promise<number | null> {
       );
       return data.advertisers?.[0]?.advertiser_id ?? null;
     });
+  } catch (err) {
+    const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+    // 404 = a loja nunca abriu o Product Ads. 400 e 403 são recusa do próprio
+    // Mercado Livre pra essa conta: repetir não muda a resposta.
+    if (status === 404) return null;
+    if (status === 400 || status === 403) {
+      console.error(`Mercado Livre recusou (${status}) a conta de anunciante da loja ${lojaId}; tratada como sem Product Ads.`);
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function getAdvertiserId(lojaId: number): Promise<number | null> {
+  try {
+    return await buscarAdvertiserId(lojaId);
   } catch (err) {
     // Antes tratava QUALQUER erro (token vencido, 500 do ML, rede) igual a
     // "loja nunca abriu o Product Ads" — mesmo sintoma (null), sem distinguir

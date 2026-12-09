@@ -1,6 +1,6 @@
 import { pool } from "../db/pool";
 import { listLojas } from "./tokenStore";
-import { getAdvertiserId, getCampanhasAds, MlCampanhaAds, comRetentativa } from "./mercadoLivreApi";
+import { getAdvertiserId, buscarAdvertiserId, getCampanhasAds, MlCampanhaAds, comRetentativa } from "./mercadoLivreApi";
 import { janelaHoje, chaveJanelaDoDia, dataISOBR } from "./dateUtils";
 
 export interface CampanhaAds {
@@ -81,16 +81,51 @@ async function obterMetaAntigaPorCampanha(
 
 // Cache curto — mesma lógica do Financeiro: janela de 15 min, com opção de
 // forçar (botão "Atualizar" na tela).
+//
+// O cache é POR LOJA (e período), e leitura que falhou não fica guardada como
+// "loja sem campanha". Antes o resultado do conjunto inteiro era guardado por
+// 15 min mesmo quando o Mercado Livre tinha falhado pra uma das lojas: a loja
+// aparecia zerada na Gestão de Ads e o Diretor de Ads respondia, com toda a
+// confiança, que ela não estava gastando nada — e repetir a pergunta não
+// adiantava até os 15 min passarem (09/12/2026, Hangar). A falha fica só
+// 1 min, pra uma tela aberta não martelar o Mercado Livre a cada clique.
 const CACHE_TTL_MS = 15 * 60 * 1000;
-const cache = new Map<string, { data: CampanhaAds[]; expiraEm: number }>();
+const CACHE_FALHA_TTL_MS = 60 * 1000;
+interface EntradaCacheLoja {
+  campanhas: CampanhaAds[];
+  falhou: boolean;
+  expiraEm: number;
+}
+const cachePorLoja = new Map<string, EntradaCacheLoja>();
 
-export async function listarCampanhasAds(
+function limparCacheVencido(): void {
+  if (cachePorLoja.size < 2000) return;
+  const agora = Date.now();
+  for (const [chave, entrada] of cachePorLoja) {
+    if (entrada.expiraEm <= agora) cachePorLoja.delete(chave);
+  }
+}
+
+export interface LojaComFalhaAds {
+  id: number;
+  nome: string;
+}
+
+export interface CampanhasAdsComFalhas {
+  campanhas: CampanhaAds[];
+  // Lojas em que a leitura no Mercado Livre falhou agora. As campanhas delas
+  // NÃO estão em "campanhas": quem mostra o resultado precisa dizer que a
+  // leitura falhou, em vez de tratar como gasto zero.
+  lojasComFalha: LojaComFalhaAds[];
+}
+
+export async function listarCampanhasAdsComFalhas(
   lojaIdFiltro?: number,
   lojasPermitidas?: number[],
   dataInicio?: string,
   dataFim?: string,
   forcarAtualizacao = false
-): Promise<CampanhaAds[]> {
+): Promise<CampanhasAdsComFalhas> {
   const lojas = (await listLojas()).filter(
     (l) =>
       l.ml_user_id !== null &&
@@ -98,49 +133,75 @@ export async function listarCampanhasAds(
       (lojasPermitidas === undefined || lojasPermitidas.includes(l.id))
   );
 
-  const chaveCache = `${lojas
-    .map((l) => l.id)
-    .sort((a, b) => a - b)
-    .join(",")}|${dataInicio ?? ""}|${dataFim ?? ""}`;
-  const emCache = cache.get(chaveCache);
-  if (!forcarAtualizacao && emCache && emCache.expiraEm > Date.now()) {
-    return emCache.data;
-  }
-
   const hoje = new Date().toISOString().slice(0, 10);
   const seteDiasAtras = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const dateFrom = dataInicio ?? seteDiasAtras;
   const dateTo = dataFim ?? hoje;
+  const chave = (lojaId: number) => `${lojaId}|${dateFrom}|${dateTo}`;
 
-  const metaAnteriorPorCampanha = await obterMetaAntigaPorCampanha(
-    lojas.map((l) => l.id),
-    dateFrom,
-    dateTo
+  const agora = Date.now();
+  const aBuscar = lojas.filter((l) => {
+    const guardado = cachePorLoja.get(chave(l.id));
+    return forcarAtualizacao || !guardado || guardado.expiraEm <= agora;
+  });
+
+  if (aBuscar.length > 0) {
+    const metaAnteriorPorCampanha = await obterMetaAntigaPorCampanha(
+      aBuscar.map((l) => l.id),
+      dateFrom,
+      dateTo
+    );
+
+    await Promise.all(
+      aBuscar.map(async (loja) => {
+        try {
+          const advertiserId = await buscarAdvertiserId(loja.id);
+          const campanhas =
+            advertiserId === null
+              ? []
+              : (await comRetentativa(() => getCampanhasAds(loja.id, advertiserId, dateFrom, dateTo))).map((c) =>
+                  mapearCampanha(loja.id, loja.nome, c, metaAnteriorPorCampanha.get(`${loja.id}-${c.id}`) ?? null)
+                );
+          cachePorLoja.set(chave(loja.id), { campanhas, falhou: false, expiraEm: Date.now() + CACHE_TTL_MS });
+        } catch (err) {
+          // Já tentou de novo (comRetentativa). A loja segue sem campanhas
+          // nesta resposta, mas marcada como falha — e não como "sem gasto".
+          console.error(`Erro ao buscar campanhas de Ads da loja ${loja.id} (${loja.nome}) após retentativa:`, err);
+          cachePorLoja.set(chave(loja.id), { campanhas: [], falhou: true, expiraEm: Date.now() + CACHE_FALHA_TTL_MS });
+        }
+      })
+    );
+    limparCacheVencido();
+  }
+
+  const campanhas: CampanhaAds[] = [];
+  const lojasComFalha: LojaComFalhaAds[] = [];
+  for (const loja of lojas) {
+    const guardado = cachePorLoja.get(chave(loja.id));
+    if (!guardado) continue;
+    if (guardado.falhou) lojasComFalha.push({ id: loja.id, nome: loja.nome });
+    else campanhas.push(...guardado.campanhas);
+  }
+  return { campanhas, lojasComFalha };
+}
+
+// Só as campanhas, pra quem não distingue "falhou" de "vazio" (telas e somas
+// que já existiam). Quem responde ao dono com base nisso usa a versão acima.
+export async function listarCampanhasAds(
+  lojaIdFiltro?: number,
+  lojasPermitidas?: number[],
+  dataInicio?: string,
+  dataFim?: string,
+  forcarAtualizacao = false
+): Promise<CampanhaAds[]> {
+  const { campanhas } = await listarCampanhasAdsComFalhas(
+    lojaIdFiltro,
+    lojasPermitidas,
+    dataInicio,
+    dataFim,
+    forcarAtualizacao
   );
-
-  const porLoja = await Promise.all(
-    lojas.map(async (loja) => {
-      const advertiserId = await getAdvertiserId(loja.id);
-      if (advertiserId === null) return [];
-      try {
-        const campanhas = await comRetentativa(() => getCampanhasAds(loja.id, advertiserId, dateFrom, dateTo));
-        return campanhas.map((c) =>
-          mapearCampanha(loja.id, loja.nome, c, metaAnteriorPorCampanha.get(`${loja.id}-${c.id}`) ?? null)
-        );
-      } catch (err) {
-        // Antes engolia o erro em silêncio — uma loja sumia da tela de Ads
-        // sem nenhum rastro de por quê (token vencido, erro do ML, etc.).
-        // Já tentou de novo (comRetentativa); só loga e segue com []. O
-        // retorno vazio continua igual, não muda o resultado pras outras lojas.
-        console.error(`Erro ao buscar campanhas de Ads da loja ${loja.id} (${loja.nome}) após retentativa:`, err);
-        return [];
-      }
-    })
-  );
-
-  const resultado = porLoja.flat();
-  cache.set(chaveCache, { data: resultado, expiraEm: Date.now() + CACHE_TTL_MS });
-  return resultado;
+  return campanhas;
 }
 
 // ===== Diagnóstico de esgotamento de orçamento =====

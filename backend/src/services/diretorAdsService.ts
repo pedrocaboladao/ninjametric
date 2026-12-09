@@ -4,12 +4,12 @@ import { listLojas, type Loja } from "./tokenStore";
 import { getAdvertiserId, getAnunciosAds, getItemsBasicInfo, comRetentativa } from "./mercadoLivreApi";
 import { normalizarSku } from "./financeiroService";
 import { dataISOBR } from "./dateUtils";
-import { listarCampanhasAds } from "./adsService";
+import { listarCampanhasAdsComFalhas, type LojaComFalhaAds } from "./adsService";
 import { listarReceitaRealPorCampanha } from "./tacosService";
 import {
   LOJAS_AGENTE,
   DIAS_JANELA,
-  buscarCampanhasComTacos,
+  buscarCampanhasComTacosEFalhas,
   construirLinhasCampanhas,
   type CampanhaComTacos,
 } from "./agenteAdsService";
@@ -40,21 +40,30 @@ function calcularLucroReal(c: { custo: number; margemReal: number | null }): num
 // travados nas 4 — não dá pra generalizar sem arriscar mudar o
 // comportamento deles).
 export async function buscarCampanhasComTacosParaLojas(diasPeriodo: number, lojaIds: number[]): Promise<CampanhaComTacos[]> {
-  if (lojaIds.length === 0) return [];
+  return (await buscarCampanhasComTacosParaLojasEFalhas(diasPeriodo, lojaIds)).campanhas;
+}
+
+// Devolve também as lojas em que a leitura no Mercado Livre falhou agora — o
+// Diretor de Ads avisa isso em vez de responder que a loja não gasta nada.
+async function buscarCampanhasComTacosParaLojasEFalhas(
+  diasPeriodo: number,
+  lojaIds: number[]
+): Promise<{ campanhas: CampanhaComTacos[]; lojasComFalha: LojaComFalhaAds[] }> {
+  if (lojaIds.length === 0) return { campanhas: [], lojasComFalha: [] };
 
   const hoje = new Date();
   const inicio = new Date(hoje.getTime() - (diasPeriodo - 1) * 24 * 60 * 60 * 1000);
   const dataInicio = dataISOBR(inicio);
   const dataFim = dataISOBR(hoje);
 
-  const [campanhas, receitas] = await Promise.all([
-    listarCampanhasAds(undefined, lojaIds, dataInicio, dataFim),
+  const [{ campanhas, lojasComFalha }, receitas] = await Promise.all([
+    listarCampanhasAdsComFalhas(undefined, lojaIds, dataInicio, dataFim),
     listarReceitaRealPorCampanha(undefined, lojaIds, dataInicio, dataFim),
   ]);
 
   const receitaPorChave = new Map(receitas.map((r) => [`${r.lojaId}-${r.campanhaId}`, r]));
 
-  return campanhas.map((c) => {
+  const comTacos = campanhas.map((c) => {
     const dados = receitaPorChave.get(`${c.lojaId}-${c.campanhaId}`);
     const receitaReal = dados?.receitaTotalReal ?? 0;
     const receitaBase = Math.max(receitaReal, c.vendasTotais);
@@ -63,6 +72,15 @@ export async function buscarCampanhasComTacosParaLojas(diasPeriodo: number, loja
     const margemReal = dados?.margemReal ?? null;
     return { ...c, tacosReal, acosIdeal, lucroReais: calcularLucroReal({ custo: c.custo, margemReal }) };
   });
+  return { campanhas: comTacos, lojasComFalha };
+}
+
+// Aviso pro agente quando a leitura falhou só em parte das lojas pedidas.
+function avisoLojasComFalha(lojas: LojaComFalhaAds[]): string {
+  if (lojas.length === 0) return "";
+  return `\n(ATENÇÃO: a leitura de Ads no Mercado Livre falhou agora nestas lojas: ${lojas
+    .map((l) => l.nome)
+    .join(", ")}. Elas NÃO estão na lista acima. NÃO trate como gasto zero — diga que a leitura dessas lojas falhou e peça pra tentar de novo em instantes.)`;
 }
 
 interface EntradaRankingSku {
@@ -254,14 +272,18 @@ async function montarContextoLojaUnica(
 ): Promise<ContextoDiretorAds> {
   const ehSua = LOJAS_AGENTE.includes(lojaId);
   let falhaBusca = false;
-  const campanhas = await (ehSua
-    ? buscarCampanhasComTacos(diasPeriodo, lojaId)
-    : buscarCampanhasComTacosParaLojas(diasPeriodo, [lojaId])
+  const { campanhas, lojasComFalha } = await (ehSua
+    ? buscarCampanhasComTacosEFalhas(diasPeriodo, lojaId)
+    : buscarCampanhasComTacosParaLojasEFalhas(diasPeriodo, [lojaId])
   ).catch((err) => {
     console.error(`Diretor de Ads: falha ao buscar campanhas da loja ${lojaId}:`, err);
     falhaBusca = true;
-    return [];
+    return { campanhas: [] as CampanhaComTacos[], lojasComFalha: [] as LojaComFalhaAds[] };
   });
+  // A leitura no Mercado Livre falha sem lançar erro (a lista vem vazia e a
+  // loja vem marcada). Sem olhar essa marca, o aviso abaixo nunca aparecia e
+  // o agente respondia que a loja estava com gasto zero.
+  if (lojasComFalha.length > 0) falhaBusca = true;
 
   const linhas = construirLinhasCampanhas(campanhas.filter((c) => c.status === "active" && c.custo > 0));
   // Falha de busca não é "zero campanhas" — avisa explicitamente, senão o
@@ -305,18 +327,24 @@ async function montarContextoDiretorAds(diasPeriodo: number, lojaIdFiltro?: numb
 
   let falhaSuas = false;
   let falhaOutras = false;
-  const [campanhasSuas, campanhasOutras] = await Promise.all([
-    buscarCampanhasComTacos(diasPeriodo).catch((err) => {
+  const vazio = { campanhas: [] as CampanhaComTacos[], lojasComFalha: [] as LojaComFalhaAds[] };
+  const [suas, demais] = await Promise.all([
+    buscarCampanhasComTacosEFalhas(diasPeriodo).catch((err) => {
       console.error("Diretor de Ads: falha ao buscar campanhas das suas 4 lojas:", err);
       falhaSuas = true;
-      return [];
+      return vazio;
     }),
-    buscarCampanhasComTacosParaLojas(diasPeriodo, outras).catch((err) => {
+    buscarCampanhasComTacosParaLojasEFalhas(diasPeriodo, outras).catch((err) => {
       console.error("Diretor de Ads: falha ao buscar campanhas das outras lojas do grupo:", err);
       falhaOutras = true;
-      return [];
+      return vazio;
     }),
   ]);
+  const campanhasSuas = suas.campanhas;
+  const campanhasOutras = demais.campanhas;
+  // Todas as lojas do bloco falharam = o bloco inteiro falhou.
+  if (suas.lojasComFalha.length >= LOJAS_AGENTE.length) falhaSuas = true;
+  if (outras.length > 0 && demais.lojasComFalha.length >= outras.length) falhaOutras = true;
 
   const linhasSuas = construirLinhasCampanhas(campanhasSuas.filter((c) => c.status === "active" && c.custo > 0));
   const linhasOutras = construirLinhasCampanhas(campanhasOutras.filter((c) => c.status === "active" && c.custo > 0));
@@ -324,10 +352,10 @@ async function montarContextoDiretorAds(diasPeriodo: number, lojaIdFiltro?: numb
   // montarContextoLojaUnica.
   const avisoFalhaSuas = falhaSuas
     ? "\n(ATENÇÃO: a busca das suas 4 lojas falhou agora por instabilidade pontual na API do Mercado Livre — NÃO trate isso como gasto zero, diga que a busca falhou e peça pra tentar de novo.)"
-    : "";
+    : avisoLojasComFalha(suas.lojasComFalha);
   const avisoFalhaOutras = falhaOutras
     ? "\n(ATENÇÃO: a busca das outras lojas do grupo falhou agora por instabilidade pontual na API do Mercado Livre — NÃO trate isso como gasto zero, diga que a busca falhou e peça pra tentar de novo.)"
-    : "";
+    : avisoLojasComFalha(demais.lojasComFalha);
 
   const texto = `=== ADS — suas 4 lojas pessoais, campanhas ativas com gasto (últimos ${diasPeriodo} dias) ===
 ${linhasSuas || "Nenhuma campanha ativa com gasto no período."}${avisoFalhaSuas}

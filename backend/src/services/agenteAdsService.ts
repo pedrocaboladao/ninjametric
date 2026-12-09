@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { env } from "../config/env";
 import { pool } from "../db/pool";
-import { listarCampanhasAds, type CampanhaAds } from "./adsService";
+import { listarCampanhasAdsComFalhas, type CampanhaAds, type LojaComFalhaAds } from "./adsService";
 import { listarReceitaRealPorCampanha } from "./tacosService";
 import { agendarPorHorario, dataISOBR } from "./dateUtils";
 
@@ -158,19 +158,36 @@ export const LOJAS_AGENTE = [1, 2, 3, 4];
 // opcional restringe a busca a uma única loja (usado pela verificação, que
 // analisa loja por loja).
 export async function buscarCampanhasComTacos(diasPeriodo: number, lojaId?: number): Promise<CampanhaComTacos[]> {
+  const { campanhas, lojasComFalha } = await buscarCampanhasComTacosEFalhas(diasPeriodo, lojaId);
+  // Pediu uma loja só e a leitura dela falhou: é erro, não "loja sem
+  // campanha". Quem chama (verificação automática, Diretor de Ads) já tem o
+  // tratamento de falha; antes ele nunca era acionado, porque a falha chegava
+  // aqui disfarçada de lista vazia.
+  if (lojaId !== undefined && lojasComFalha.length > 0) {
+    throw new Error(`A leitura das campanhas de Ads da loja ${lojasComFalha[0].nome} falhou no Mercado Livre.`);
+  }
+  return campanhas;
+}
+
+// Mesma busca, devolvendo também as lojas em que a leitura no Mercado Livre
+// falhou agora — pra quem precisa avisar isso em vez de mostrar gasto zero.
+export async function buscarCampanhasComTacosEFalhas(
+  diasPeriodo: number,
+  lojaId?: number
+): Promise<{ campanhas: CampanhaComTacos[]; lojasComFalha: LojaComFalhaAds[] }> {
   const hoje = new Date();
   const inicio = new Date(hoje.getTime() - (diasPeriodo - 1) * 24 * 60 * 60 * 1000);
   const dataInicio = dataISOBR(inicio);
   const dataFim = dataISOBR(hoje);
 
-  const [campanhas, receitas] = await Promise.all([
-    listarCampanhasAds(lojaId, LOJAS_AGENTE, dataInicio, dataFim),
+  const [{ campanhas, lojasComFalha }, receitas] = await Promise.all([
+    listarCampanhasAdsComFalhas(lojaId, LOJAS_AGENTE, dataInicio, dataFim),
     listarReceitaRealPorCampanha(lojaId, LOJAS_AGENTE, dataInicio, dataFim),
   ]);
 
   const receitaPorChave = new Map(receitas.map((r) => [`${r.lojaId}-${r.campanhaId}`, r]));
 
-  return campanhas.map((c) => {
+  const comTacos = campanhas.map((c) => {
     const dados = receitaPorChave.get(`${c.lojaId}-${c.campanhaId}`);
     const receitaReal = dados?.receitaTotalReal ?? 0;
     const receitaBase = Math.max(receitaReal, c.vendasTotais);
@@ -179,6 +196,7 @@ export async function buscarCampanhasComTacos(diasPeriodo: number, lojaId?: numb
     const margemReal = dados?.margemReal ?? null;
     return { ...c, tacosReal, acosIdeal, lucroReais: calcularLucroReal({ custo: c.custo, margemReal }) };
   });
+  return { campanhas: comTacos, lojasComFalha };
 }
 
 // Núcleo comum das duas verificações (7 dias e diária) — só muda a janela de
