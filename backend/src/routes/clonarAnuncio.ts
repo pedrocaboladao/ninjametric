@@ -303,6 +303,9 @@ clonarAnuncioRouter.post("/publicar", async (req, res) => {
     vincularCatalogo,
     preco,
     precosPorVariacao,
+    cores,
+    descricao,
+    atributos,
   } = req.body;
   const usuario = req.usuario!;
 
@@ -366,6 +369,33 @@ clonarAnuncioRouter.post("/publicar", async (req, res) => {
     }
   }
 
+  // Anúncio criado a partir de um modelo (ver OpcoesClone.cores): cores e
+  // SKUs da planilha, descrição e ficha próprias. Tudo opcional; o que vier
+  // tem que vir certo, pelo mesmo motivo do preço acima.
+  const textoOk = (v: unknown, max: number): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= max;
+  if (
+    cores !== undefined &&
+    (!Array.isArray(cores) || cores.length > 100 || cores.some((c) => !c || !textoOk(c.nome, 60) || !textoOk(c.sku, 100)))
+  ) {
+    res.status(400).json({ error: "Lista de cores inválida: cada cor precisa de nome e SKU." });
+    return;
+  }
+  if (Array.isArray(cores) && new Set(cores.map((c: { sku: string }) => c.sku.trim())).size !== cores.length) {
+    res.status(400).json({ error: "Há SKU repetido na lista de cores." });
+    return;
+  }
+  if (descricao !== undefined && !textoOk(descricao, 50000)) {
+    res.status(400).json({ error: "Descrição inválida." });
+    return;
+  }
+  if (
+    atributos !== undefined &&
+    (!Array.isArray(atributos) || atributos.some((a) => !a || !textoOk(a.id, 60) || !textoOk(a.value_name, 255)))
+  ) {
+    res.status(400).json({ error: "Ficha técnica inválida: cada campo precisa de id e valor." });
+    return;
+  }
+
   try {
     const resultados = await publicarClone(
       url.trim(),
@@ -378,6 +408,13 @@ clonarAnuncioRouter.post("/publicar", async (req, res) => {
         vincularCatalogo: Boolean(vincularCatalogo),
         preco: precoValido(preco) ? arredondar(preco) : undefined,
         precosPorVariacao: precosDasVariacoes,
+        cores: Array.isArray(cores)
+          ? cores.map((c: { nome: string; sku: string }) => ({ nome: c.nome.trim(), sku: c.sku.trim() }))
+          : undefined,
+        descricao: typeof descricao === "string" ? descricao.trim() : undefined,
+        atributos: Array.isArray(atributos)
+          ? atributos.map((a: { id: string; value_name: string }) => ({ id: a.id.trim(), value_name: a.value_name.trim() }))
+          : undefined,
       },
       lojasEfetivasParaClonagem(usuario)
     );

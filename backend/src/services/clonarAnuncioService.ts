@@ -789,6 +789,75 @@ export interface OpcoesClone {
   // pra família, onde cada variação é um anúncio e pode ter preço próprio.
   preco?: number;
   precosPorVariacao?: Record<number, number>;
+  // "Criar do zero" usando o anúncio como MODELO (categoria, fotos, ficha,
+  // frete): o padrão de anúncio da Impetrus exige as cores e os SKUs da
+  // planilha do editor, a descrição própria e a ficha completa — o clone puro
+  // copiava as cores, os SKUs e a descrição da loja de origem.
+  // "cores" substitui TODAS as variações do modelo (uma por cor, com o SKU
+  // dado); "descricao" substitui a descrição; "atributos" sobrescreve (por
+  // id) os campos da ficha técnica do modelo.
+  cores?: Array<{ nome: string; sku: string }>;
+  descricao?: string;
+  atributos?: Array<{ id: string; value_name: string }>;
+}
+
+// Monta o "original" e a família que de fato serão publicados quando a tela
+// pede cores/ficha próprias (ver OpcoesClone.cores). Sem nada disso, devolve
+// o modelo intacto — o clone puro continua igual ao que sempre foi.
+function aplicarModelo(
+  original: MlItemFull,
+  itensFamilia: MlItemFull[],
+  opcoes: OpcoesClone
+): { original: MlItemFull; itensFamilia: MlItemFull[] } {
+  const cores = opcoes.cores ?? [];
+  const extras: MlAttribute[] = (opcoes.atributos ?? []).map((a) => ({ id: a.id, value_name: a.value_name }));
+  if (cores.length === 0 && extras.length === 0) return { original, itensFamilia };
+
+  // O SKU e a cor do modelo são de OUTRA loja / outra cor: com cores
+  // próprias, saem antes de entrar os nossos.
+  const semCorNemSku = (attrs: MlAttribute[] | undefined) =>
+    (attrs ?? []).filter((a) => a.id !== "SELLER_SKU" && (cores.length === 0 || a.id !== "COLOR"));
+
+  if (itensFamilia.length > 1) {
+    // Modelo User Product: cada cor é um anúncio. A primeira cor do modelo
+    // serve de base pra todas (categoria, ficha, frete).
+    const base = itensFamilia[0];
+    const familia =
+      cores.length > 0
+        ? cores.map((c) => ({
+            ...base,
+            attributes: mesclarAtributosPorId(semCorNemSku(base.attributes), extras, [
+              { id: "COLOR", value_name: c.nome },
+              { id: "SELLER_SKU", value_name: c.sku },
+            ]),
+            seller_custom_field: c.sku,
+          }))
+        : itensFamilia.map((it) => ({ ...it, attributes: mesclarAtributosPorId(it.attributes, extras) }));
+    return { original, itensFamilia: familia };
+  }
+
+  const novo: MlItemFull = {
+    ...original,
+    attributes: mesclarAtributosPorId(cores.length > 0 ? semCorNemSku(original.attributes) : original.attributes, extras),
+    seller_custom_field: cores.length > 0 ? null : original.seller_custom_field,
+  };
+  if (cores.length > 0) {
+    const molde = original.variations?.[0];
+    novo.variations = cores.map((c) => ({
+      id: 0,
+      price: molde?.price ?? original.price,
+      available_quantity: molde?.available_quantity ?? original.available_quantity,
+      // Mantém as outras combinações do modelo (ex.: Acabamento: Fosco) e
+      // troca só a cor — sem value_id, que era o da cor do modelo.
+      attribute_combinations: [
+        ...(molde?.attribute_combinations ?? []).filter((a) => a.id !== "COLOR"),
+        { id: "COLOR", name: "Cor", value_name: c.nome },
+      ],
+      attributes: [{ id: "SELLER_SKU", value_name: c.sku }],
+      seller_custom_field: c.sku,
+    }));
+  }
+  return { original: novo, itensFamilia };
 }
 
 export interface ResultadoClone {
@@ -1362,12 +1431,16 @@ export async function publicarClone(
   lojasPermitidas?: number[]
 ): Promise<ResultadoClone[]> {
   const identificador = await extrairItemIdDaUrl(url);
-  const { lojaId: lojaOrigemId, mlUserId, item: original } = await encontrarLojaDonaEItem(
+  const { lojaId: lojaOrigemId, mlUserId, item: modelo } = await encontrarLojaDonaEItem(
     identificador,
     lojasPermitidas
   );
-  const itensFamilia = await buscarItensDaFamilia(lojaOrigemId, mlUserId, original);
-  const descricao = await getItemDescriptionComToken(lojaOrigemId, original.id);
+  const familiaDoModelo = await buscarItensDaFamilia(lojaOrigemId, mlUserId, modelo);
+  const { original, itensFamilia } = aplicarModelo(modelo, familiaDoModelo, opcoes);
+  const descricao = opcoes.descricao?.trim() || (await getItemDescriptionComToken(lojaOrigemId, modelo.id));
+  // As fotos por variação são por POSIÇÃO das cores do modelo — com cores
+  // próprias essa posição não vale mais.
+  if (opcoes.cores?.length) opcoes = { ...opcoes, imagensPorVariacao: undefined, precosPorVariacao: undefined };
 
   const titulos = opcoes.titulos.slice(0, 20);
   const resultados: ResultadoClone[] = [];
