@@ -70,6 +70,9 @@ async function buscarItensDaFamilia(lojaId: number, mlUserId: number, item: MlIt
   const irmaos = await listarFamiliaUserProducts(lojaId, item.site_id, item.family_id);
   const itens = await Promise.all(
     irmaos.map(async (userProductId) => {
+      // A cor do próprio link vale o anúncio que foi colado, mesmo que ela
+      // tenha outro anúncio (resolverItemIdPorUserProduct escolheria o ativo).
+      if (item.user_product_id === userProductId) return item;
       const itemId = await resolverItemIdPorUserProduct(lojaId, mlUserId, userProductId);
       if (!itemId) return null;
       try {

@@ -347,15 +347,43 @@ export async function resolverItemIdPorUserProduct(
   userProductId: string
 ): Promise<string | null> {
   const accessToken = await getValidAccessToken(lojaId);
+  const headers = { Authorization: `Bearer ${accessToken}` };
+  let ids: string[];
   try {
     const { data } = await axios.get<{ results: string[] }>(`${ML_API_BASE}/users/${mlUserId}/items/search`, {
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers,
       params: { user_product_id: userProductId },
     });
-    return data.results[0] ?? null;
+    ids = data.results ?? [];
   } catch {
     return null;
   }
+  if (ids.length <= 1) return ids[0] ?? null;
+
+  // O mesmo produto pode ter mais de um anúncio, e a busca devolve os
+  // encerrados junto, sem ordem garantida. Achado ao vivo (Hangar, 12/2026):
+  // a cor Camurça tinha um anúncio ativo e um encerrado antigo com outra
+  // "Linha" na ficha; o clone copiava o encerrado e o Mercado Livre punha essa
+  // cor numa família separada das outras. Vale o ativo; sem ativo, o pausado;
+  // encerrado só quando não existe outro.
+  const peso = (status: string | undefined): number =>
+    status === "active" ? 0 : status === "paused" ? 1 : status === "closed" ? 3 : 2;
+  const comStatus = await Promise.all(
+    ids.map(async (id) => {
+      try {
+        const { data } = await axios.get<{ status?: string }>(`${ML_API_BASE}/items/${id}`, {
+          headers,
+          params: { attributes: "id,status" },
+        });
+        return { id, peso: peso(data.status) };
+      } catch {
+        return { id, peso: 2 };
+      }
+    })
+  );
+  // sort é estável: no empate fica a ordem que a busca devolveu.
+  comStatus.sort((a, b) => a.peso - b.peso);
+  return comStatus[0].id;
 }
 
 // Lista todas as "cores" (user_product_ids) de uma família do modelo User Product.

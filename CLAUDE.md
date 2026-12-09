@@ -67,6 +67,12 @@ Página de catálogo (`mercadolivre.com.br/<nome>/p/MLB123`): o código do link 
 
 Alguns anúncios fazem o lote `/items?ids=` **inteiro** voltar 403 `ResourceDeprecated` (medido: 13 de 233 anúncios de catálogo da Catedral, sempre os mesmos), mas respondem normal lidos um a um por `/items/{id}`. `getItemsBasicInfo` tenta o plano B item por item ainda pelo lote, então esses anúncios ficam de fora de quem depende dela.
 
+### Clonar anúncio — o que faz as cores ficarem na mesma família
+
+No modelo em que cada cor é um anúncio (User Product), quem junta as cores é o Mercado Livre, sozinho: mesmo `family_name`, mesma loja, mesmo domínio e **mesmo valor nos atributos `PARENT_PK`** da categoria (o campo `hierarchy` de `/categories/{id}/attributes` diz quais são; em tintas: `BRAND`, `LINE`, `PAINT_TYPE`, `MODEL`). Cor, peso e afins são `CHILD_PK` e podem variar. Foto, preço e SKU não entram na conta.
+
+Uma cor pode ter mais de um anúncio, inclusive encerrado, e `/users/{id}/items/search?user_product_id=` devolve todos sem ordem garantida. `resolverItemIdPorUserProduct` escolhe o ativo (depois pausado; encerrado só se não houver outro). Antes pegava o primeiro: na Hangar (12/2026) a Camurça do Resiflex 18kg saiu numa família separada em 20 clones porque o copiado era um anúncio encerrado com outra "Linha" na ficha.
+
 ### Clonar anúncio — fotos escolhidas na tela
 
 A seção "Fotos" do clonador (`FotosDoClone.tsx`) deixa tirar, reordenar e juntar fotos antes de publicar. O que não é óbvio:
