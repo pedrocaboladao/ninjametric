@@ -7,6 +7,8 @@ import {
   setItemDescription,
   ativarEnviosFlex,
   atualizarFotosDasVariacoes,
+  atualizarFichaDoItem,
+  lerFamiliaEFicha,
   enviarFoto,
   requerModeloUserProduct,
   requerRemoverGtin,
@@ -941,7 +943,7 @@ async function publicarUmaCopia(
   return { novoItemId: novoItem.id, permalink: novoItem.permalink, avisos: avisos.length ? avisos : undefined };
 }
 
-interface FonteFamiliaItem {
+export interface FonteFamiliaItem {
   price: number;
   available_quantity: number;
   category_id: string;
@@ -987,6 +989,223 @@ async function comConcorrenciaLimitada<T, R>(
 
 const CONCORRENCIA_FAMILIA = 4;
 
+// ---------------------------------------------------------------------------
+// Todas as cores na mesma família
+//
+// Quem junta as cores é o Mercado Livre, e ele só junta as que têm o mesmo
+// valor nos campos "PARENT_PK" da categoria (em tintas: Marca, Linha, Tipo de
+// tinta, Modelo). Uma cor com a "Linha" diferente sai sozinha em outra
+// família (caso real: Camurça do Resiflex 18kg na Hangar, 12/2026). Duas
+// travas: iguala esses campos ANTES de publicar e confere a família DEPOIS.
+// ---------------------------------------------------------------------------
+
+interface CampoDaFamilia {
+  id: string;
+  nome: string;
+}
+
+// Sem resposta da categoria devolve vazio, e o clone segue como sempre foi.
+async function camposQueDefinemAFamilia(categoryId: string): Promise<CampoDaFamilia[]> {
+  try {
+    const definicoes = await getAtributosDaCategoria(categoryId);
+    return definicoes
+      .filter((d) => d.hierarchy === "PARENT_PK" && !d.tags?.read_only)
+      .map((d) => ({ id: d.id, nome: d.name || d.id }));
+  } catch {
+    return [];
+  }
+}
+
+function valorDoCampo(atributos: MlAttribute[], id: string): { chave: string; texto: string; atributo?: MlAttribute } {
+  const atributo = atributos.find((a) => a.id === id);
+  if (!atributo) return { chave: "", texto: "" };
+  const texto =
+    atributo.value_name ??
+    (atributo.values ?? [])
+      .map((v) => v.name ?? v.id ?? "")
+      .filter(Boolean)
+      .join(", ");
+  const visivel = String(texto || atributo.value_id || "");
+  return { chave: normalizarTexto(visivel).trim(), texto: visivel, atributo };
+}
+
+function nomeDaCor(atributos: MlAttribute[], reserva: string): string {
+  return atributos.find((a) => a.id === "COLOR")?.value_name || reserva;
+}
+
+// Antes de publicar: em cada campo que define a família, todas as cores
+// passam a usar o valor da maioria (no empate, o da primeira). Cor que não
+// tinha o campo ganha o valor das outras. Cada troca vira aviso na tela.
+export function igualarFichaDaFamilia(
+  fontes: FonteFamiliaItem[],
+  campos: CampoDaFamilia[],
+  avisos: string[]
+): FonteFamiliaItem[] {
+  if (fontes.length < 2) return fontes;
+  let resultado = fontes;
+  for (const campo of campos) {
+    const valores = resultado.map((f) => valorDoCampo(f.attributes, campo.id));
+    const contagem = new Map<string, number>();
+    for (const v of valores) {
+      if (v.chave) contagem.set(v.chave, (contagem.get(v.chave) ?? 0) + 1);
+    }
+    let vencedor = "";
+    let maior = 0;
+    for (const v of valores) {
+      const quantidade = v.chave ? contagem.get(v.chave) ?? 0 : 0;
+      if (quantidade > maior) {
+        maior = quantidade;
+        vencedor = v.chave;
+      }
+    }
+    if (!vencedor) continue; // nenhuma cor tem esse campo
+    const modelo = valores.find((v) => v.chave === vencedor);
+    if (!modelo?.atributo) continue;
+    const atributoModelo = modelo.atributo;
+
+    const trocadas: string[] = [];
+    resultado = resultado.map((fonte, i) => {
+      if (valores[i].chave === vencedor) return fonte;
+      trocadas.push(
+        `${nomeDaCor(fonte.attributes, fonte.sellerCustomField || `variação ${i + 1}`)} ` +
+          `(estava ${valores[i].texto ? `"${valores[i].texto}"` : "vazio"})`
+      );
+      return { ...fonte, attributes: [...fonte.attributes.filter((a) => a.id !== campo.id), atributoModelo] };
+    });
+    if (trocadas.length > 0) {
+      avisos.push(
+        `Pra todas as cores ficarem na mesma família, o campo "${campo.nome}" foi igualado a "${modelo.texto}" em: ` +
+          `${trocadas.join(", ")}.`
+      );
+    }
+  }
+  return resultado;
+}
+
+const esperar = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const ESPERAS_FAMILIA_MS = [4000, 8000];
+
+// Depois de publicar: lê a família de cada anúncio criado. Se alguma cor
+// ficou fora da família das outras, iguala nela os campos que definem a
+// família (os valores vêm de uma cor que ficou no grupo) e confere de novo.
+// Sempre melhor esforço: os anúncios já existem, então nada aqui derruba a
+// clonagem — o que não der pra resolver vira aviso com o código do anúncio.
+export async function conferirFamiliaDoClone(
+  lojaId: number,
+  criados: Array<{ itemId: string; nome: string }>,
+  campos: CampoDaFamilia[],
+  avisos: string[],
+  esperas: number[] = ESPERAS_FAMILIA_MS
+): Promise<void> {
+  if (criados.length < 2) return;
+  try {
+    const ler = () =>
+      Promise.all(criados.map(async (c) => ({ ...c, ...(await lerFamiliaEFicha(lojaId, c.itemId)) })));
+    type Lido = Awaited<ReturnType<typeof ler>>[number];
+    const separar = (lidos: Lido[]): { principal: string | null; fora: Lido[] } => {
+      const contagem = new Map<string, number>();
+      for (const l of lidos) {
+        if (l.familiaId) contagem.set(l.familiaId, (contagem.get(l.familiaId) ?? 0) + 1);
+      }
+      if (contagem.size <= 1) return { principal: null, fora: [] };
+      let principal = "";
+      let maior = 0;
+      for (const l of lidos) {
+        const quantidade = l.familiaId ? contagem.get(l.familiaId) ?? 0 : 0;
+        if (quantidade > maior) {
+          maior = quantidade;
+          principal = l.familiaId as string;
+        }
+      }
+      return { principal, fora: lidos.filter((l) => l.familiaId && l.familiaId !== principal) };
+    };
+
+    let lidos = await ler();
+    let { principal, fora } = separar(lidos);
+    if (fora.length === 0) return;
+
+    // O Mercado Livre pode levar uns segundos pra acomodar anúncio recém
+    // criado: confere de novo antes de mexer em qualquer coisa.
+    await esperar(esperas[0] ?? 0);
+    lidos = await ler();
+    ({ principal, fora } = separar(lidos));
+    if (fora.length === 0) return;
+
+    const referencia = lidos.find((l) => l.familiaId === principal);
+    if (!referencia) return;
+
+    const tentativas = new Map<string, { campos: string[]; erro?: string }>();
+    for (const item of fora) {
+      const diferentes = campos.filter((campo) => {
+        const certo = valorDoCampo(referencia.attributes, campo.id);
+        const atual = valorDoCampo(item.attributes, campo.id);
+        if (!certo.atributo) return false;
+        return certo.chave !== atual.chave || (certo.atributo.value_id ?? null) !== (atual.atributo?.value_id ?? null);
+      });
+      if (diferentes.length === 0) {
+        tentativas.set(item.itemId, { campos: [] });
+        continue;
+      }
+      const novos = sanearAtributos(
+        diferentes
+          .map((campo) => referencia.attributes.find((a) => a.id === campo.id))
+          .filter((a): a is MlAttribute => Boolean(a))
+      );
+      try {
+        await atualizarFichaDoItem(lojaId, item.itemId, novos);
+        tentativas.set(item.itemId, { campos: diferentes.map((c) => c.nome) });
+      } catch (err) {
+        tentativas.set(item.itemId, {
+          campos: diferentes.map((c) => c.nome),
+          erro: err instanceof Error ? err.message : "erro desconhecido",
+        });
+      }
+    }
+
+    const mexeuEmAlgum = [...tentativas.values()].some((t) => t.campos.length > 0 && !t.erro);
+    let aindaFora = fora;
+    if (mexeuEmAlgum) {
+      for (const espera of esperas) {
+        await esperar(espera);
+        aindaFora = separar(await ler()).fora;
+        if (aindaFora.length === 0) break;
+      }
+    }
+
+    const idsAindaFora = new Set(aindaFora.map((l) => l.itemId));
+    for (const item of fora) {
+      const tentativa = tentativas.get(item.itemId);
+      const listaDeCampos = tentativa?.campos.map((c) => `"${c}"`).join(", ") ?? "";
+      if (!idsAindaFora.has(item.itemId)) {
+        avisos.push(
+          `${item.nome} (${item.itemId}) tinha saído separada das outras cores; igualei ${listaDeCampos} na ficha ` +
+            `dela e ela voltou pra mesma família.`
+        );
+      } else if (tentativa?.erro) {
+        avisos.push(
+          `${item.nome} (${item.itemId}) ficou separada das outras cores e o Mercado Livre não deixou igualar ` +
+            `${listaDeCampos} na ficha dela: ${tentativa.erro}`
+        );
+      } else if (tentativa && tentativa.campos.length > 0) {
+        avisos.push(
+          `${item.nome} (${item.itemId}) ficou separada das outras cores mesmo depois de igualar ${listaDeCampos} ` +
+            `na ficha dela. Confira esse anúncio no Mercado Livre.`
+        );
+      } else {
+        avisos.push(
+          `${item.nome} (${item.itemId}) ficou separada das outras cores no Mercado Livre, e os campos que ` +
+            `definem a família estão iguais aos das outras. Confira esse anúncio no Mercado Livre.`
+        );
+      }
+    }
+  } catch (err) {
+    avisos.push(
+      `Os anúncios foram criados, mas não consegui conferir se todas as cores ficaram na mesma família: ` +
+        `${err instanceof Error ? err.message : "erro desconhecido"}`
+    );
+  }
+}
+
 // Cria um anúncio independente por "fonte" (uma cor/variação cada), todos com
 // o mesmo family_name — o Mercado Livre os agrupa automaticamente numa mesma
 // família na página do produto. Usado tanto para anúncios clássicos com
@@ -995,7 +1214,7 @@ const CONCORRENCIA_FAMILIA = 4;
 // Roda com um pouco de paralelismo (não um de cada vez) pra famílias grandes
 // não demorarem tanto a ponto de estourar o timeout do proxy.
 async function publicarFamiliaDeItens(
-  fontes: FonteFamiliaItem[],
+  fontesComoVieram: FonteFamiliaItem[],
   descricao: string,
   lojaDestinoId: number,
   titulo: string,
@@ -1005,6 +1224,9 @@ async function publicarFamiliaDeItens(
   // "item.family_name.length_invalid" cortando em 120).
   const familyName = titulo.slice(0, 60);
   const avisos: string[] = [];
+
+  const camposDaFamilia = await camposQueDefinemAFamilia(fontesComoVieram[0].category_id);
+  const fontes = igualarFichaDaFamilia(fontesComoVieram, camposDaFamilia, avisos);
 
   const resultados = await comConcorrenciaLimitada(fontes, CONCORRENCIA_FAMILIA, async (fonte, index) => {
     const fotos = (opcoes.imagensPorVariacao?.[index]?.length ? opcoes.imagensPorVariacao[index] : fonte.pictures).slice(
@@ -1093,6 +1315,11 @@ async function publicarFamiliaDeItens(
       `${falhas.length} de ${fontes.length} anúncios da família não foram criados (os outros ${sucessos.length} foram publicados normalmente). Motivo: ${detalhes}`
     );
   }
+
+  const criados = resultados.flatMap((r, i) =>
+    r.sucesso ? [{ itemId: r.valor.novoItemId, nome: nomeDaCor(fontes[i].attributes, r.valor.novoItemId) }] : []
+  );
+  await conferirFamiliaDoClone(lojaDestinoId, criados, camposDaFamilia, avisos);
 
   return { ...sucessos[0].valor, avisos: avisos.length ? avisos : undefined };
 }

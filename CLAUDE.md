@@ -73,6 +73,8 @@ No modelo em que cada cor é um anúncio (User Product), quem junta as cores é 
 
 Uma cor pode ter mais de um anúncio, inclusive encerrado, e `/users/{id}/items/search?user_product_id=` devolve todos sem ordem garantida. `resolverItemIdPorUserProduct` escolhe o ativo (depois pausado; encerrado só se não houver outro). Antes pegava o primeiro: na Hangar (12/2026) a Camurça do Resiflex 18kg saiu numa família separada em 20 clones porque o copiado era um anúncio encerrado com outra "Linha" na ficha.
 
+Duas travas em `publicarFamiliaDeItens`, as duas viram aviso na tela: `igualarFichaDaFamilia` põe o valor da maioria nos campos `PARENT_PK` de todas as cores antes de publicar; `conferirFamiliaDoClone` lê o `family_id` de cada anúncio criado e, se alguma cor ficou fora, iguala esses campos nela com um `PUT` (o Mercado Livre rejunta em segundos, medido) e confere de novo. A conferência nunca derruba o clone. O `family_id` é lido cru (`lerFamiliaEFicha`), pelo mesmo motivo da Curva ABC: 16 dígitos.
+
 ### Clonar anúncio — fotos escolhidas na tela
 
 A seção "Fotos" do clonador (`FotosDoClone.tsx`) deixa tirar, reordenar e juntar fotos antes de publicar. O que não é óbvio:

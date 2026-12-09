@@ -417,6 +417,41 @@ export async function getItemFullComToken(lojaId: number, itemId: string): Promi
   return data;
 }
 
+// Família e ficha de um anúncio, pra conferir se as cores de um clone ficaram
+// juntas. O family_id tem 16 dígitos e o JavaScript arredondaria: a resposta
+// é lida crua e o número vira texto antes do JSON.parse.
+export async function lerFamiliaEFicha(
+  lojaId: number,
+  itemId: string
+): Promise<{ familiaId: string | null; attributes: MlAttribute[] }> {
+  const accessToken = await getValidAccessToken(lojaId);
+  const { data } = await axios.get<string>(`${ML_API_BASE}/items/${itemId}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    params: { attributes: "id,family_id,attributes" },
+    transformResponse: (r) => r,
+  });
+  const item = JSON.parse(String(data).replace(/"family_id"\s*:\s*(\d+)/g, '"family_id":"$1"')) as {
+    family_id?: string | null;
+    attributes?: MlAttribute[];
+  };
+  return { familiaId: item.family_id ?? null, attributes: item.attributes ?? [] };
+}
+
+// Troca campos da ficha de um anúncio. O PUT de "attributes" mescla por id:
+// os campos que não forem enviados ficam como estão.
+export async function atualizarFichaDoItem(lojaId: number, itemId: string, attributes: MlAttribute[]): Promise<void> {
+  const accessToken = await getValidAccessToken(lojaId);
+  try {
+    await axios.put(
+      `${ML_API_BASE}/items/${itemId}`,
+      { attributes },
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+  } catch (err) {
+    throw mensagemErroMl(err, "Não consegui alterar a ficha do anúncio");
+  }
+}
+
 export async function getItemDescriptionComToken(lojaId: number, itemId: string): Promise<string> {
   try {
     const accessToken = await getValidAccessToken(lojaId);
@@ -446,6 +481,11 @@ export interface MlCategoryAttribute {
   // value_name é aceito). "list"/"boolean" etc. = valor fechado da lista.
   value_type?: string;
   values?: Array<{ id: string; name: string }>;
+  // Papel do campo na formação da família (modelo em que cada cor é um
+  // anúncio): "PARENT_PK" precisa ter o mesmo valor em todas as cores pra
+  // elas ficarem juntas; "CHILD_PK" (cor, peso...) pode variar.
+  hierarchy?: string;
+  tags?: Record<string, unknown>;
 }
 
 const cacheAtributosCategoria = new Map<string, MlCategoryAttribute[]>();
