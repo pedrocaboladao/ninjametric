@@ -1,5 +1,6 @@
 import { listLojas } from "./tokenStore";
-import { searchOrders, getCustoFreteDoEnvio, getItemsBasicInfo, MlOrder } from "./mercadoLivreApi";
+import { pool } from "../db/pool";
+import { searchOrders, getCustoFreteDoEnvio, getItemsBasicInfo, MlOrder, type MlItemBasicInfo } from "./mercadoLivreApi";
 import { listarProdutos } from "./produtosService";
 import { janelaUltimosDias, janelaEntre, janelaMesAtual } from "./dateUtils";
 import { obterGastoAdsHistorico, obterGastoAdsHistoricoPorLoja } from "./adsService";
@@ -311,6 +312,26 @@ export async function listarVendasFinanceiras(
   const skuAtualPorItem = new Map<string, string>();
   const skuAtualPorVariacao = new Map<string, string>();
   const fotoPorVariacao = new Map<string, string>();
+  // Anúncios que o Mercado Livre devolveu de fato (pra saber quem ficou de fora).
+  const itensLidos = new Set<string>();
+
+  function guardarDadosDosItens(info: Map<string, MlItemBasicInfo>) {
+    // O Mercado Livre devolve thumbnail em http:// — o painel é servido
+    // em https, então o navegador bloqueia como conteúdo misto. mlstatic
+    // aceita https normalmente, só troca o protocolo.
+    for (const [itemId, i] of info) {
+      itensLidos.add(itemId);
+      thumbnailPorItem.set(itemId, i.thumbnail ? i.thumbnail.replace(/^http:/, "https:") : null);
+      if (i.seller_custom_field) skuAtualPorItem.set(itemId, i.seller_custom_field);
+      for (const v of i.variations ?? []) {
+        const skuVariacao =
+          v.attributes?.find((a) => a.id === "SELLER_SKU")?.value_name ?? v.seller_custom_field ?? null;
+        if (skuVariacao) skuAtualPorVariacao.set(`${itemId}:${v.id}`, skuVariacao);
+        const foto = miniaturaDaFoto(v.picture_ids?.[0], i.pictures);
+        if (foto) fotoPorVariacao.set(`${itemId}:${v.id}`, foto);
+      }
+    }
+  }
 
   const [fretesPorPedido] = await Promise.all([
     comConcorrenciaLimitada(pedidosValidos, 15, async ({ loja, order }) => {
@@ -319,24 +340,44 @@ export async function listarVendasFinanceiras(
     }),
     Promise.all(
       Array.from(itemIdsPorLoja.entries()).map(async ([lojaId, ids]) => {
-        const info = await getItemsBasicInfo(lojaId, Array.from(ids));
-        // O Mercado Livre devolve thumbnail em http:// — o painel é servido
-        // em https, então o navegador bloqueia como conteúdo misto. mlstatic
-        // aceita https normalmente, só troca o protocolo.
-        for (const [itemId, i] of info) {
-          thumbnailPorItem.set(itemId, i.thumbnail ? i.thumbnail.replace(/^http:/, "https:") : null);
-          if (i.seller_custom_field) skuAtualPorItem.set(itemId, i.seller_custom_field);
-          for (const v of i.variations ?? []) {
-            const skuVariacao =
-              v.attributes?.find((a) => a.id === "SELLER_SKU")?.value_name ?? v.seller_custom_field ?? null;
-            if (skuVariacao) skuAtualPorVariacao.set(`${itemId}:${v.id}`, skuVariacao);
-            const foto = miniaturaDaFoto(v.picture_ids?.[0], i.pictures);
-            if (foto) fotoPorVariacao.set(`${itemId}:${v.id}`, foto);
-          }
-        }
+        guardarDadosDosItens(await getItemsBasicInfo(lojaId, Array.from(ids)));
       })
     ),
   ]);
+
+  // Repescagem. Com muitas lojas juntas, o Mercado Livre recusa parte dos lotes
+  // de anúncios e `getItemsBasicInfo` devolve só o que conseguiu, sem avisar
+  // (medido em 09/12/2026: "todas as lojas" num dia, 162 de 776 vendas sem
+  // foto, em 8 das 23 lojas; a mesma loja pedida sozinha vinha completa). Quem
+  // faltou é pedido de novo aqui, depois que as leituras de frete terminaram e
+  // poucas lojas por vez. Sem falta, não custa nada.
+  const faltando = Array.from(itemIdsPorLoja.entries())
+    .map(([lojaId, ids]) => ({ lojaId, ids: Array.from(ids).filter((id) => !itensLidos.has(id)) }))
+    .filter((l) => l.ids.length > 0);
+  if (faltando.length > 0) {
+    await comConcorrenciaLimitada(faltando, 3, async ({ lojaId, ids }) => {
+      try {
+        guardarDadosDosItens(await getItemsBasicInfo(lojaId, ids));
+      } catch (err) {
+        console.error(`Falha na repescagem dos anúncios da loja ${lojaId}:`, err);
+      }
+    });
+    // Último recurso, só pra foto: a capa que a Curva ABC guardou do anúncio.
+    // Não tem a foto da cor nem o SKU atual, mas a linha não fica sem imagem.
+    const aindaSemFoto = faltando.flatMap((l) => l.ids).filter((id) => !itensLidos.has(id));
+    if (aindaSemFoto.length > 0) {
+      console.error(`Feed financeiro: ${aindaSemFoto.length} anúncio(s) sem leitura no Mercado Livre, usando a capa guardada.`);
+      try {
+        const { rows } = await pool.query<{ item_id: string; thumbnail: string }>(
+          "SELECT item_id, thumbnail FROM curva_abc_itens WHERE item_id = ANY($1::text[]) AND thumbnail IS NOT NULL",
+          [aindaSemFoto]
+        );
+        for (const r of rows) thumbnailPorItem.set(r.item_id, r.thumbnail.replace(/^http:/, "https:"));
+      } catch (err) {
+        console.error("Falha ao buscar capas guardadas:", err);
+      }
+    }
+  }
 
   const vendas: VendaFinanceira[] = [];
   pedidosValidos.forEach(({ loja, order }, indice) => {

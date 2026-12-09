@@ -968,14 +968,30 @@ export async function getItemsBasicInfo(lojaId: number, itemIds: string[]): Prom
         await esperarMs(1500);
         data = await buscarLoteDeItens(batch, accessToken);
       } catch {
+        // Plano B: um a um por /items/{id}, NÃO pelo lote de um item só. O 403
+        // "ResourceDeprecated" é do endereço do lote: medido em 09/12/2026,
+        // ele vem e vai (6, 33 e 74 recusas em três leituras seguidas dos
+        // mesmos anúncios) e o lote de um item só era recusado junto — o feed
+        // financeiro de "todas as lojas" perdia 1 em cada 5 anúncios.
         data = [];
-        for (const itemId of batch) {
-          try {
-            const [entrada] = await buscarLoteDeItens([itemId], accessToken);
-            if (entrada) data.push(entrada);
-          } catch (errItem) {
-            console.error(`Falha ao buscar item ${itemId} (loja ${lojaId}), pulando:`, errItem);
-          }
+        for (let j = 0; j < batch.length; j += 5) {
+          const lidos = await Promise.all(
+            batch.slice(j, j + 5).map(async (itemId) => {
+              try {
+                const { data: body } = await axios.get<MlItemBasicInfo>(`${ML_API_BASE}/items/${itemId}`, {
+                  headers: { Authorization: `Bearer ${accessToken}` },
+                });
+                return { code: 200, body };
+              } catch (errItem) {
+                console.error(
+                  `Falha ao buscar item ${itemId} (loja ${lojaId}), pulando:`,
+                  errItem instanceof Error ? errItem.message : errItem
+                );
+                return null;
+              }
+            })
+          );
+          for (const entrada of lidos) if (entrada) data.push(entrada);
         }
       }
     }
