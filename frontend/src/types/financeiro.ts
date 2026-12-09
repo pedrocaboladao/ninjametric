@@ -7,6 +7,9 @@ export interface VendaFinanceira {
   titulo: string;
   sku: string | null;
   thumbnail: string | null;
+  // Foto da cor vendida (anúncio com as cores dentro do mesmo MLB). Nulo
+  // quando o anúncio não tem variação: aí a capa (`thumbnail`) já é a certa.
+  fotoVariacao: string | null;
   valorUnitario: number;
   quantidade: number;
   receitaTotal: number;

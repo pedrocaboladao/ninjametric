@@ -918,7 +918,12 @@ export interface MlItemBasicInfo {
     id: number;
     seller_custom_field?: string | null;
     attributes?: Array<{ id: string; value_name?: string | null }>;
+    // Fotos daquela cor, na ordem da galeria (ids de `pictures`).
+    picture_ids?: string[];
   }>;
+  // Todas as fotos do anúncio. Em anúncio com as variações dentro, as de todas
+  // as cores vêm juntas aqui; quem diz qual é de qual é o `picture_ids` acima.
+  pictures?: Array<{ id: string; url?: string; secure_url?: string }>;
   // Usados pelo Repricing (repricingService): preço cheio quando o anúncio
   // está em promoção, se o frete é por conta do vendedor, a página de
   // catálogo e o SKU gravado como atributo.

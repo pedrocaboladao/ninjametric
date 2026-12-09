@@ -14,6 +14,7 @@ import { formatCurrency, formatDataHora } from "../utils/format";
 import { useBuscaComCancelamento } from "../hooks/useBuscaComCancelamento";
 import { BotaoPlanilhaCustos } from "./BotaoPlanilhaCustos";
 import { Top5Produtos } from "./Top5Produtos";
+import { FotoVenda } from "./FotoVenda";
 
 interface Props {
   usuario: Usuario;
@@ -859,6 +860,7 @@ export function Financeiro({ usuario }: Props) {
               <table className="financeiro-tabela">
                 <thead>
                   <tr>
+                    <th className="financeiro-th-foto">Foto</th>
                     {COLUNAS.map((c) => (
                       <th
                         key={c.chave}
@@ -873,6 +875,9 @@ export function Financeiro({ usuario }: Props) {
                 <tbody>
                   {vendasOrdenadas.map((v) => (
                     <tr key={`${v.orderId}-${v.sku}`}>
+                      <td className="financeiro-td-foto">
+                        <FotoVenda url={v.fotoVariacao ?? v.thumbnail} titulo={v.titulo} />
+                      </td>
                       <td className="financeiro-td-titulo" title={v.titulo}>
                         {v.titulo}
                       </td>

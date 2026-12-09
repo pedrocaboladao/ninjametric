@@ -103,6 +103,8 @@ These are deliberately separate and non-overlapping:
 
 O Feed de vendas Shopee (`FinanceiroShopee.tsx`) usa o tema claro `.rp` (`Repricing.css` + `FinanceiroShopee.css`, classes `fs-*`), com pizza própria (`DonutFaturamento.tsx`) e o `Top5Produtos` na `variante="claro"`. O feed do Mercado Livre (`Financeiro.tsx`) segue no tema escuro com as classes `financeiro-*` — os dois dividem só o `Top5Produtos`.
 
+No feed do Mercado Livre cada linha tem a foto (`FotoVenda.tsx`, abre grande ao passar o mouse). Cada venda leva dois endereços: `thumbnail` é a **capa do anúncio** e `fotoVariacao` é a primeira foto da **cor vendida**, quando as cores ficam dentro do mesmo MLB (a capa pode ser de outra cor). A linha mostra `fotoVariacao ?? thumbnail`; `thumbnail` não muda de sentido porque o Top 5 e a Curva ABC (`curva_abc_itens.thumbnail`) guardam a capa por anúncio. Não custa chamada nova: sai do mesmo `getItemsBasicInfo` que o feed já fazia.
+
 ### Planilha de custos (Tabela de Preços)
 
 Custo e preço de tabela do sistema inteiro vêm de **uma** planilha do Google Sheets, lida por CSV público em `produtosService.ts` (`listarProdutos`, cache de 1h; `?atualizar=1` em `/api/produtos` fura o cache). Financeiro (ML e Shopee), Curva ABC, Repricing, Promoções, Agente de Catálogo, Consultor de preço, Anúncios negativos, Correções, Discrepâncias, Controle de Ads, a aba Produtos e a conferência da Fábrica bebem todos dali — nenhum guarda custo próprio.

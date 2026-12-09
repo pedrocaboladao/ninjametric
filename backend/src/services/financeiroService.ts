@@ -131,6 +131,10 @@ export interface VendaFinanceira {
   titulo: string;
   sku: string | null;
   thumbnail: string | null;
+  // Foto da cor que foi vendida, quando o anúncio tem as cores dentro do mesmo
+  // MLB. `thumbnail` é sempre a capa do anúncio, e a capa pode ser de outra
+  // cor. Nulo em anúncio sem variação (a capa já é a foto certa).
+  fotoVariacao: string | null;
   valorUnitario: number;
   quantidade: number;
   receitaTotal: number;
@@ -179,6 +183,24 @@ async function comConcorrenciaLimitada<T, R>(itens: T[], limite: number, fn: (it
   }
   await Promise.all(Array.from({ length: Math.min(limite, itens.length) }, worker));
   return resultados;
+}
+
+// Endereço da miniatura de uma foto do anúncio, a partir do id dela. As fotos
+// vêm no tamanho grande (`...-O.jpg`); a miniatura é o mesmo endereço com `-I`
+// (conferido: é assim que o próprio `thumbnail` do anúncio vem). Se a foto não
+// estiver na lista do anúncio, monta o endereço pelo id — o Mercado Livre
+// responde a mesma imagem em .jpg ou .webp.
+function miniaturaDaFoto(
+  pictureId: string | undefined,
+  fotos: Array<{ id: string; url?: string; secure_url?: string }> | undefined
+): string | null {
+  if (!pictureId) return null;
+  const foto = fotos?.find((f) => f.id === pictureId);
+  const endereco = foto?.secure_url ?? foto?.url;
+  if (endereco && /-O\.[a-z]+$/i.test(endereco)) {
+    return endereco.replace(/^http:/, "https:").replace(/-O(\.[a-z]+)$/i, "-I$1");
+  }
+  return `https://http2.mlstatic.com/D_${pictureId}-I.jpg`;
 }
 
 // Cache curto: é um feed de atividade recente, não precisa reprocessar tudo
@@ -288,6 +310,7 @@ export async function listarVendasFinanceiras(
   // (mesma busca da miniatura), então usamos o SKU atual como segunda chance.
   const skuAtualPorItem = new Map<string, string>();
   const skuAtualPorVariacao = new Map<string, string>();
+  const fotoPorVariacao = new Map<string, string>();
 
   const [fretesPorPedido] = await Promise.all([
     comConcorrenciaLimitada(pedidosValidos, 15, async ({ loja, order }) => {
@@ -307,6 +330,8 @@ export async function listarVendasFinanceiras(
             const skuVariacao =
               v.attributes?.find((a) => a.id === "SELLER_SKU")?.value_name ?? v.seller_custom_field ?? null;
             if (skuVariacao) skuAtualPorVariacao.set(`${itemId}:${v.id}`, skuVariacao);
+            const foto = miniaturaDaFoto(v.picture_ids?.[0], i.pictures);
+            if (foto) fotoPorVariacao.set(`${itemId}:${v.id}`, foto);
           }
         }
       })
@@ -377,6 +402,9 @@ export async function listarVendasFinanceiras(
         titulo: item.item.title,
         sku,
         thumbnail: thumbnailPorItem.get(item.item.id) ?? null,
+        fotoVariacao: item.item.variation_id
+          ? fotoPorVariacao.get(`${item.item.id}:${item.item.variation_id}`) ?? null
+          : null,
         valorUnitario: item.unit_price,
         quantidade: item.quantity,
         receitaTotal,
