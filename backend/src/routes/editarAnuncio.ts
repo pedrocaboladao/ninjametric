@@ -8,6 +8,7 @@ import {
   lerConteudo,
   alterarConteudo,
   aplicarPrecoComPromocao,
+  retratoDePrecos,
 } from "../services/editarAnuncioService";
 
 export const editarAnuncioRouter = Router();
@@ -162,5 +163,19 @@ editarAnuncioRouter.put("/preco-promocao", async (req, res) => {
     );
   } catch (err) {
     falhou(res, err, "Falha ao aplicar preço e promoção.");
+  }
+});
+
+// Retrato de preço e promoção dos anúncios ativos (só leitura, ver
+// retratoDePrecos). ?refazer=1 começa um novo; sem ele devolve o que já tem.
+// Enquanto roda, devolve só o andamento; os itens vêm quando fica pronto.
+editarAnuncioRouter.get("/retrato", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.query.lojaId);
+  if (lojaId === null) return;
+  try {
+    const r = await retratoDePrecos(lojaId, req.query.refazer === "1");
+    res.json(r.estado === "pronto" ? r : { ...r, itens: undefined });
+  } catch (err) {
+    falhou(res, err, "Falha ao montar o retrato.");
   }
 });
