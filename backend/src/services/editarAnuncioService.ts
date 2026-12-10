@@ -15,6 +15,8 @@ import {
   trocarDescricaoDoItem,
   trocarTituloDoItem,
   getItemDescriptionComToken,
+  atualizarPrecoItem,
+  criarDescontoDoVendedor,
 } from "./mercadoLivreItems";
 
 // Edição de anúncio pela API oficial — hoje só o SKU. Regras que esta tela segue:
@@ -275,4 +277,78 @@ export async function alterarConteudo(
   }
   if (pedido.descricao) await trocarDescricaoDoItem(lojaId, itemId, pedido.descricao);
   return lerConteudo(lojaId, itemId);
+}
+
+// Sobe o preço cheio do anúncio e cria em seguida o "Desconto por porcentagem"
+// que leva o preço final ao valor pedido (plano 999 da Collor Mix, 12/2026:
+// cheio = Tabela/0,90, final = Tabela). Pelo painel do Mercado Livre cada
+// anúncio leva ~1 min e a conta pede reconhecimento facial de tempos em
+// tempos; pela API são segundos e sem selfie.
+// Travas: só anúncio ativo, sem variações dentro e sem promoção ativa; o preço
+// de hoje tem que ser o informado (ou já o cheio novo, pra poder repetir); e
+// se a promoção for recusada o preço volta ao de antes na hora, pra nenhum
+// anúncio ficar no ar com o preço cheio sem desconto.
+export interface PrecoComPromocao {
+  itemId: string;
+  precoAntes: number;
+  precoCheio: number;
+  precoFinal: number;
+  inicio: string;
+  fim: string;
+}
+
+function horaLocalSp(d: Date): string {
+  const p = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+  }).format(d);
+  return p.replace(" ", "T");
+}
+
+export async function aplicarPrecoComPromocao(
+  lojaId: number,
+  itemId: string,
+  pedido: { precoHoje: number; precoCheio: number; precoFinal: number; dataFim: string }
+): Promise<PrecoComPromocao> {
+  await lojaDoMercadoLivre(lojaId);
+  if (!/^MLB\d+$/.test(itemId)) throw new Error("Código de anúncio inválido.");
+  const { precoHoje, precoCheio, precoFinal, dataFim } = pedido;
+  if (![precoHoje, precoCheio, precoFinal].every((v) => Number.isFinite(v) && v > 0)) {
+    throw new Error("Preços inválidos.");
+  }
+  if (precoFinal >= precoCheio) throw new Error("O preço final tem que ficar abaixo do cheio.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dataFim)) throw new Error("Data final inválida (AAAA-MM-DD).");
+  const inicio = horaLocalSp(new Date(Date.now() + 2 * 60 * 1000));
+  const fim = `${dataFim}T23:59:59`;
+  if (fim <= inicio) throw new Error("A data final já passou.");
+
+  const item = await lerItem(lojaId, itemId);
+  if (item.status !== "active") throw new Error(`Anúncio não está ativo (${item.status ?? "?"}).`);
+  if (item.variations?.length) throw new Error("Anúncio com variações dentro: fora desta rota.");
+  if (item.original_price && item.original_price > item.price) {
+    throw new Error(`Anúncio já tem promoção ativa (${item.price} de ${item.original_price}).`);
+  }
+  const precoAntes = item.price;
+  const igual = (a: number, b: number) => Math.abs(a - b) < 0.005;
+  if (!igual(precoAntes, precoHoje) && !igual(precoAntes, precoCheio)) {
+    throw new Error(`O preço de hoje é ${precoAntes}, não ${precoHoje}.`);
+  }
+
+  if (!igual(precoAntes, precoCheio)) await atualizarPrecoItem(lojaId, itemId, precoCheio);
+  try {
+    await criarDescontoDoVendedor(lojaId, itemId, precoFinal, inicio, fim);
+  } catch (err) {
+    if (!igual(precoAntes, precoCheio)) {
+      try {
+        await atualizarPrecoItem(lojaId, itemId, precoAntes);
+      } catch (errVolta) {
+        throw new Error(
+          `${err instanceof Error ? err.message : err} — e o preço NÃO voltou a ${precoAntes}: ${errVolta instanceof Error ? errVolta.message : errVolta}`
+        );
+      }
+    }
+    throw err;
+  }
+  return { itemId, precoAntes, precoCheio, precoFinal, inicio, fim };
 }

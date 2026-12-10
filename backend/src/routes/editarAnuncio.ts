@@ -7,6 +7,7 @@ import {
   listarHistoricoSku,
   lerConteudo,
   alterarConteudo,
+  aplicarPrecoComPromocao,
 } from "../services/editarAnuncioService";
 
 export const editarAnuncioRouter = Router();
@@ -140,5 +141,26 @@ editarAnuncioRouter.put("/conteudo", async (req, res) => {
     );
   } catch (err) {
     falhou(res, err, "Falha ao alterar o anúncio.");
+  }
+});
+
+// Preço cheio novo + "Desconto por porcentagem" no mesmo pedido (ver
+// aplicarPrecoComPromocao). Um anúncio por pedido: quem roda em lote chama
+// em sequência e lê o resultado de cada um.
+editarAnuncioRouter.put("/preco-promocao", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  const itemId = typeof req.body?.itemId === "string" ? req.body.itemId.trim() : "";
+  try {
+    res.json(
+      await aplicarPrecoComPromocao(lojaId, itemId, {
+        precoHoje: Number(req.body?.precoHoje),
+        precoCheio: Number(req.body?.precoCheio),
+        precoFinal: Number(req.body?.precoFinal),
+        dataFim: typeof req.body?.dataFim === "string" ? req.body.dataFim : "",
+      })
+    );
+  } catch (err) {
+    falhou(res, err, "Falha ao aplicar preço e promoção.");
   }
 });
