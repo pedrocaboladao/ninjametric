@@ -22,9 +22,17 @@ export const editarAnuncioRouter = Router();
 //   desde 12/2026, por pedido do dono. O que vale é a loja: cada rota confere
 //   temAcessoLoja, então cada um só mexe nos anúncios das lojas marcadas no
 //   cadastro dele. Tudo que a tela grava pede confirmação e deixa histórico.
-// - Os COMANDOS DE SCRIPT (/conteudo, /preco-promocao, /retrato) não têm tela,
-//   não deixam histórico e um deles muda preço. Esses continuam só pra quem o
-//   dono liberou pelo nome (soLiberados): nem outro admin entra.
+// - Os COMANDOS DE SCRIPT (/conteudo, /preco-promocao, /preco, /desconto,
+//   /retrato) não têm tela, não deixam histórico e três deles mudam preço.
+//   Esses continuam só pra quem o dono liberou pelo nome (soLiberados): nem
+//   outro admin entra.
+//
+// AVISO DO DONO (10/12/2026) — NÃO CRIE MAIS COMANDO DESTE TIPO AQUI.
+// Mudança em anúncio é pela tela do Impetrus Vision, com confirmação e
+// histórico. Cada comando novo é uma publicação em produção, e na de 10/12 às
+// 12h o servidor inteiro ficou fora do ar por pelo menos 15 minutos. Se falta
+// tela pro que você precisa, peça a tela ou fale com o Pedro antes. Ver "Regra
+// do dono" no CLAUDE.md.
 const USUARIOS_LIBERADOS = ["pedroca", "hudson"];
 
 function soLiberados(req: Request, res: Response, next: NextFunction) {
