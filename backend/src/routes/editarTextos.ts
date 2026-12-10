@@ -3,8 +3,8 @@ import { temAcessoLoja, lojasEfetivas } from "../services/usuariosService";
 import { lerTextos, gravarTextos, listarHistoricoDeTextos, type PedidoDeTextos } from "../services/editarTextosService";
 
 // Abas Título, Descrição e Ficha técnica da tela Editar anúncio. Montado dentro
-// de editarAnuncioRouter (em /api/editar-anuncio/textos), depois da trava de
-// quem pode usar o módulo: a lista de usuários liberados vale aqui também.
+// de editarAnuncioRouter (em /api/editar-anuncio/textos). Aberto a todo usuário
+// logado; o que vale é a loja (lojaPermitida em cada rota).
 export const editarTextosRouter = Router();
 
 function lojaPermitida(req: Request, res: Response, valor: unknown): number | null {

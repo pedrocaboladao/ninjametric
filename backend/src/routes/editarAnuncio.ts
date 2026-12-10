@@ -1,4 +1,4 @@
-import { Router, Request, Response } from "express";
+import { Router, Request, Response, NextFunction } from "express";
 import { temAcessoLoja, lojasEfetivas } from "../services/usuariosService";
 import {
   buscarAnuncio,
@@ -14,21 +14,26 @@ import { editarTextosRouter } from "./editarTextos";
 
 export const editarAnuncioRouter = Router();
 
-// Por enquanto o módulo é só de quem o dono liberou pelo nome (pedido dele):
-// nem outro admin entra. A mesma lista está em podeEditarAnuncio
-// (frontend/src/constants/modulos.ts) — mudar nas duas.
+// Duas portas diferentes neste arquivo:
+//
+// - A TELA (SKU, título, descrição e ficha) é aberta a todo usuário logado
+//   desde 12/2026, por pedido do dono. O que vale é a loja: cada rota confere
+//   temAcessoLoja, então cada um só mexe nos anúncios das lojas marcadas no
+//   cadastro dele. Tudo que a tela grava pede confirmação e deixa histórico.
+// - Os COMANDOS DE SCRIPT (/conteudo, /preco-promocao, /retrato) não têm tela,
+//   não deixam histórico e um deles muda preço. Esses continuam só pra quem o
+//   dono liberou pelo nome (soLiberados): nem outro admin entra.
 const USUARIOS_LIBERADOS = ["pedroca", "hudson"];
 
-editarAnuncioRouter.use((req, res, next) => {
+function soLiberados(req: Request, res: Response, next: NextFunction) {
   if (!req.usuario || !USUARIOS_LIBERADOS.includes(req.usuario.username)) {
-    res.status(403).json({ error: "Módulo disponível apenas para quem o dono liberou." });
+    res.status(403).json({ error: "Comando disponível apenas para quem o dono liberou." });
     return;
   }
   next();
-});
+}
 
 // Abas Título, Descrição e Ficha técnica da tela (routes/editarTextos.ts).
-// Fica depois da trava acima de propósito: vale a mesma lista de liberados.
 editarAnuncioRouter.use("/textos", editarTextosRouter);
 
 function lojaPermitida(req: Request, res: Response, valor: unknown): number | null {
@@ -99,7 +104,7 @@ editarAnuncioRouter.get("/historico", async (req, res) => {
 
 // Descrição e ficha de um anúncio que já está no ar (usado no lançamento do
 // Padrão Impetrus). Sem tela ainda: só a API, pros mesmos usuários liberados.
-editarAnuncioRouter.get("/conteudo", async (req, res) => {
+editarAnuncioRouter.get("/conteudo", soLiberados, async (req, res) => {
   const lojaId = lojaPermitida(req, res, req.query.lojaId);
   if (lojaId === null) return;
   const anuncio = typeof req.query.anuncio === "string" ? req.query.anuncio : "";
@@ -114,7 +119,7 @@ editarAnuncioRouter.get("/conteudo", async (req, res) => {
   }
 });
 
-editarAnuncioRouter.put("/conteudo", async (req, res) => {
+editarAnuncioRouter.put("/conteudo", soLiberados, async (req, res) => {
   const lojaId = lojaPermitida(req, res, req.body?.lojaId);
   if (lojaId === null) return;
   const itemId = typeof req.body?.itemId === "string" ? req.body.itemId : "";
@@ -153,7 +158,7 @@ editarAnuncioRouter.put("/conteudo", async (req, res) => {
 // Preço cheio novo + "Desconto por porcentagem" no mesmo pedido (ver
 // aplicarPrecoComPromocao). Um anúncio por pedido: quem roda em lote chama
 // em sequência e lê o resultado de cada um.
-editarAnuncioRouter.put("/preco-promocao", async (req, res) => {
+editarAnuncioRouter.put("/preco-promocao", soLiberados, async (req, res) => {
   const lojaId = lojaPermitida(req, res, req.body?.lojaId);
   if (lojaId === null) return;
   const itemId = typeof req.body?.itemId === "string" ? req.body.itemId.trim() : "";
@@ -174,7 +179,7 @@ editarAnuncioRouter.put("/preco-promocao", async (req, res) => {
 // Retrato de preço e promoção dos anúncios ativos (só leitura, ver
 // retratoDePrecos). ?refazer=1 começa um novo; sem ele devolve o que já tem.
 // Enquanto roda, devolve só o andamento; os itens vêm quando fica pronto.
-editarAnuncioRouter.get("/retrato", async (req, res) => {
+editarAnuncioRouter.get("/retrato", soLiberados, async (req, res) => {
   const lojaId = lojaPermitida(req, res, req.query.lojaId);
   if (lojaId === null) return;
   try {

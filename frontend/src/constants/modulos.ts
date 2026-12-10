@@ -43,11 +43,11 @@ export function temPermissao(usuario: { admin: boolean; permissoes: string[] } |
   return usuario.admin || usuario.permissoes.includes(modulo);
 }
 
-// "Editar anúncio" por enquanto é só de quem o dono liberou pelo nome: não
-// entra na lista de módulos da tela de Usuários e não vale a permissão de
-// admin. O servidor confere a mesma lista (routes/editarAnuncio.ts).
-const USUARIOS_EDITAR_ANUNCIO = ["pedroca", "hudson"];
-
-export function podeEditarAnuncio(usuario: { username: string }): boolean {
-  return USUARIOS_EDITAR_ANUNCIO.includes(usuario.username);
+// "Editar anúncio" e "Central de Promoções" não têm caixinha de módulo na tela
+// de Usuários: abrem pra todo usuário que tem pelo menos uma loja marcada no
+// cadastro (pedido do dono, 12/2026), e cada um só mexe nas lojas dele. Quem
+// barra de verdade é o servidor, loja a loja (temAcessoLoja em cada rota);
+// aqui é só pra não mostrar no menu uma tela que abriria sem loja nenhuma.
+export function temLojaLiberada(usuario: { admin: boolean; todasLojas: boolean; lojas: number[] }): boolean {
+  return usuario.admin || usuario.todasLojas || usuario.lojas.length > 0;
 }

@@ -45,7 +45,7 @@ import { usePerguntas } from "./hooks/usePerguntas";
 import { useMensagensNaoLidas } from "./hooks/useMensagensNaoLidas";
 import { useAgendaPendentes } from "./hooks/useAgendaPendentes";
 import { checarSessao, logout } from "./api/session";
-import { temPermissao, podeEditarAnuncio } from "./constants/modulos";
+import { temPermissao, temLojaLiberada } from "./constants/modulos";
 import type { Usuario } from "./types/usuarios";
 import "./App.css";
 
@@ -102,8 +102,6 @@ const VIEWS_VALIDAS: View[] = [
 // do conteudo — que carregou normalmente, porque a API usa a chave certa.
 const PERMISSAO_DA_VIEW: Partial<Record<View, string>> = {
   fabrica_ordem: "fabricacao",
-  // A Central de Promoções é de quem já cuida de Promoções.
-  central_promocoes: "promocoes",
 };
 
 function permissaoDaView(view: View): string {
@@ -114,8 +112,14 @@ function permissaoDaView(view: View): string {
 // dono). O servidor monta a rota delas só com requireAuth.
 const VIEWS_ABERTAS: View[] = ["editor_fotos"];
 
+// Views de quem tem pelo menos uma loja marcada no cadastro, sem permissão de
+// módulo (pedido do dono). O servidor confere a loja em cada pedido.
+const VIEWS_DE_QUEM_TEM_LOJA: View[] = ["editar_anuncio", "central_promocoes"];
+
 function podeVer(usuario: Usuario, view: View): boolean {
-  return VIEWS_ABERTAS.includes(view) || temPermissao(usuario, permissaoDaView(view));
+  if (VIEWS_ABERTAS.includes(view)) return true;
+  if (VIEWS_DE_QUEM_TEM_LOJA.includes(view)) return temLojaLiberada(usuario);
+  return temPermissao(usuario, permissaoDaView(view));
 }
 
 function viewInicial(usuario: Usuario): View {
@@ -258,9 +262,9 @@ function AppAutenticado({ usuario, onSair }: { usuario: Usuario; onSair: () => v
           />
         )}
         {view === "clonar" && temPermissao(usuario, "clonar") && <ClonarAnuncio />}
-        {view === "editar_anuncio" && podeEditarAnuncio(usuario) && <EditarAnuncio />}
+        {view === "editar_anuncio" && temLojaLiberada(usuario) && <EditarAnuncio />}
         {view === "editor_fotos" && <EditorFotos />}
-        {view === "central_promocoes" && temPermissao(usuario, "promocoes") && <CentralPromocoes />}
+        {view === "central_promocoes" && temLojaLiberada(usuario) && <CentralPromocoes />}
         {view === "produtos" && temPermissao(usuario, "produtos") && <Produtos />}
         {view === "correcoes" && temPermissao(usuario, "correcoes") && <Correcoes />}
         {view === "ean" && temPermissao(usuario, "ean") && <GeradorEan />}

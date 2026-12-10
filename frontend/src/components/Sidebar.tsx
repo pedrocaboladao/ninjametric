@@ -31,7 +31,7 @@ import {
   IconRefresh,
 } from "./icons";
 import type { Usuario } from "../types/usuarios";
-import { temPermissao, podeEditarAnuncio } from "../constants/modulos";
+import { temPermissao, temLojaLiberada } from "../constants/modulos";
 
 export type View =
   | "dashboard"
@@ -100,7 +100,9 @@ export function Sidebar({ view, onChangeView, perguntasPendentes, mensagensNaoLi
   const podeDashboard = temPermissao(usuario, "dashboard");
   const podePerguntas = temPermissao(usuario, "perguntas");
   const podeClonar = temPermissao(usuario, "clonar");
-  const podeEditar = podeEditarAnuncio(usuario);
+  // Editar Anúncio e Central de Promoções: de quem tem loja marcada no cadastro.
+  const temLoja = temLojaLiberada(usuario);
+  const podeEditar = temLoja;
   const podeProdutos = temPermissao(usuario, "produtos");
   const podeFinanceiro = temPermissao(usuario, "financeiro");
   const podeFinanceiroShopee = temPermissao(usuario, "financeiro_shopee");
@@ -404,22 +406,26 @@ export function Sidebar({ view, onChangeView, perguntasPendentes, mensagensNaoLi
           </>
         )}
 
-        {podePromocoes && (
+        {(podePromocoes || temLoja) && (
           <>
-            <button
-              className={`sidebar-item ${view === "promocoes" ? "sidebar-item-ativo" : ""}`}
-              onClick={() => trocarView("promocoes")}
-            >
-              <IconTag size={16} />
-              <span>Promoções</span>
-            </button>
-            <button
-              className={`sidebar-item ${view === "central_promocoes" ? "sidebar-item-ativo" : ""}`}
-              onClick={() => trocarView("central_promocoes")}
-            >
-              <IconTag size={16} />
-              <span>Central de Promoções</span>
-            </button>
+            {podePromocoes && (
+              <button
+                className={`sidebar-item ${view === "promocoes" ? "sidebar-item-ativo" : ""}`}
+                onClick={() => trocarView("promocoes")}
+              >
+                <IconTag size={16} />
+                <span>Promoções</span>
+              </button>
+            )}
+            {temLoja && (
+              <button
+                className={`sidebar-item ${view === "central_promocoes" ? "sidebar-item-ativo" : ""}`}
+                onClick={() => trocarView("central_promocoes")}
+              >
+                <IconTag size={16} />
+                <span>Central de Promoções</span>
+              </button>
+            )}
             <div className="sidebar-divider" />
           </>
         )}

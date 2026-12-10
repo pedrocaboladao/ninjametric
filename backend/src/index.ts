@@ -154,11 +154,16 @@ app.use(
 app.use("/api/fabrica-ordem", requireAuth, requirePermissao("fabricacao"), fabricaOrdemRouter);
 app.use("/api/promocoes", requireAuth, requirePermissao("promocoes"), promocoesRouter);
 // Central de Promoções: mesma permissão do módulo Promoções.
-app.use("/api/central-promocoes", requireAuth, requirePermissao("promocoes"), centralPromocoesRouter);
+// Aberta a todo usuário logado (pedido do dono, 12/2026): quem manda é a loja.
+// Cada rota confere temAcessoLoja, então cada um só mexe nas lojas que tem
+// marcadas no cadastro. A tela "Promoções" continua pedindo a permissão dela.
+app.use("/api/central-promocoes", requireAuth, centralPromocoesRouter);
 app.use("/api/pesquisa", requireAuth, requirePermissao("pesquisa"), pesquisaRouter);
 app.use("/api/repricing", requireAuth, requirePermissao("repricing"), repricingRouter);
 app.use("/api/curva-abc", requireAuth, requirePermissao("curva_abc"), curvaAbcRouter);
-app.use("/api/editar-anuncio", requireAuth, editarAnuncioRouter); // só quem o dono liberou (ver a rota)
+// A tela (SKU, título, descrição, ficha) é aberta a todo usuário logado, pela
+// loja; os comandos de script ficam só pra quem o dono liberou (ver a rota).
+app.use("/api/editar-anuncio", requireAuth, editarAnuncioRouter);
 // Editor de fotos: aberto a todo usuário logado (pedido do dono), sem
 // permissão de módulo. A rota confere a loja de cada pedido.
 app.use("/api/editor-fotos", requireAuth, editorFotosRouter);
