@@ -706,7 +706,9 @@ export interface PreviewAnuncio {
   numVariacoes: number;
   // "fotos" de cada variação: na família, as do anúncio daquela variação; no
   // modelo clássico, as que o original liga àquela variação.
-  variacoes: Array<{ index: number; resumo: string; preco: number; fotos: string[] }>;
+  // itemId: em família, o anúncio (MLB) daquela cor; no modelo clássico, o
+  // MLB do próprio anúncio.
+  variacoes: Array<{ index: number; resumo: string; preco: number; fotos: string[]; itemId: string; sku: string | null }>;
   frete: { modo: string; freteGratis: boolean; retiradaLocal: boolean };
   descricao: string;
   linkOriginal: string;
@@ -749,12 +751,16 @@ export async function montarPreview(url: string, lojasPermitidas?: number[]): Pr
           resumo: resumoItemDaFamilia(it),
           preco: it.price,
           fotos: it.pictures.map((p) => p.secure_url),
+          itemId: it.id,
+          sku: extrairSkuDoItem(it) ?? null,
         }))
       : (item.variations ?? []).map((v, index) => ({
           index,
           resumo: resumoVariacao(v.attribute_combinations),
           preco: v.price,
           fotos: fotosDaVariacaoOriginal(item, v),
+          itemId: item.id,
+          sku: extrairSkuDoItem(v) ?? null,
         })),
     frete: {
       modo: item.shipping.mode,
