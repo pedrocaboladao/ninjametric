@@ -1,5 +1,7 @@
 import { pool } from "../db/pool";
-import { listLojas } from "./tokenStore";
+import axios from "axios";
+import { listLojas, getValidAccessToken } from "./tokenStore";
+import { listarItensAtivos, getItemsBasicInfo } from "./mercadoLivreApi";
 import { listarProdutos } from "./produtosService";
 import { normalizarSku } from "./financeiroService";
 import {
@@ -351,4 +353,105 @@ export async function aplicarPrecoComPromocao(
     throw err;
   }
   return { itemId, precoAntes, precoCheio, precoFinal, inicio, fim };
+}
+
+// Retrato de preço e promoção de todos os anúncios ativos de uma loja — só
+// leitura. Criado em 12/2026 porque a lista de anúncios do painel do Mercado
+// Livre ficou fora do ar ("Não foi possível mostrar seus anúncios") e era a
+// única fonte pra conferir se cada anúncio está em promoção e no preço da
+// Tabela. Roda em segundo plano (a loja grande passa de 2 mil anúncios, uma
+// chamada de promoção por anúncio); a tela/o script pede de novo até vir
+// "pronto". Fica na memória: um deploy no meio perde o retrato.
+export interface LinhaDoRetrato {
+  itemId: string;
+  sku: string | null;
+  titulo: string;
+  tipo: string | null;
+  preco: number;
+  promocoes: Array<{ tipo: string; nome: string | null; precoFinal: number | null }>;
+  precoFinal: number;
+  erro?: string;
+}
+
+interface RetratoEmAndamento {
+  estado: "rodando" | "pronto" | "falhou";
+  iniciadoEm: string;
+  total: number;
+  feitos: number;
+  itens: LinhaDoRetrato[];
+  erro?: string;
+}
+
+const retratos = new Map<number, RetratoEmAndamento>();
+
+async function promocoesAtivasDoItem(lojaId: number, itemId: string): Promise<LinhaDoRetrato["promocoes"]> {
+  for (let tentativa = 0; ; tentativa++) {
+    try {
+      const accessToken = await getValidAccessToken(lojaId);
+      const { data } = await axios.get<Array<{ type?: string; name?: string; status: string; deal_price?: number; price?: number }>>(
+        `https://api.mercadolibre.com/seller-promotions/items/${itemId}`,
+        { headers: { Authorization: `Bearer ${accessToken}` }, params: { app_version: "v2" } }
+      );
+      return data
+        .filter((p) => p.status === "started")
+        .map((p) => ({ tipo: p.type ?? "?", nome: p.name ?? null, precoFinal: p.deal_price ?? p.price ?? null }));
+    } catch (err) {
+      const status = axios.isAxiosError(err) ? err.response?.status ?? 0 : 0;
+      if (tentativa < 3 && (status === 0 || status === 409 || status === 429 || status >= 500)) {
+        await new Promise((r) => setTimeout(r, 2000 * (tentativa + 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+async function montarRetrato(lojaId: number, mlUserId: number, r: RetratoEmAndamento): Promise<void> {
+  const ids = await listarItensAtivos(lojaId, mlUserId);
+  r.total = ids.length;
+  const info = await getItemsBasicInfo(lojaId, ids);
+  let i = 0;
+  const worker = async () => {
+    while (i < ids.length) {
+      const itemId = ids[i++];
+      const item = info.get(itemId);
+      const linha: LinhaDoRetrato = {
+        itemId,
+        sku: item?.seller_custom_field ?? null,
+        titulo: item?.title ?? "",
+        tipo: item?.listing_type_id ?? null,
+        preco: item?.price ?? 0,
+        promocoes: [],
+        precoFinal: item?.price ?? 0,
+      };
+      if (!item) linha.erro = "não li o anúncio";
+      try {
+        linha.promocoes = await promocoesAtivasDoItem(lojaId, itemId);
+        const precos = linha.promocoes.map((p) => p.precoFinal).filter((v): v is number => v !== null && v > 0);
+        if (precos.length) linha.precoFinal = Math.min(...precos);
+      } catch (err) {
+        linha.erro = `promoção: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      r.itens.push(linha);
+      r.feitos++;
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, worker));
+}
+
+export async function retratoDePrecos(lojaId: number, refazer: boolean): Promise<RetratoEmAndamento> {
+  const loja = await lojaDoMercadoLivre(lojaId);
+  const atual = retratos.get(lojaId);
+  if (atual && (atual.estado === "rodando" || !refazer)) return atual;
+  const r: RetratoEmAndamento = { estado: "rodando", iniciadoEm: new Date().toISOString(), total: 0, feitos: 0, itens: [] };
+  retratos.set(lojaId, r);
+  montarRetrato(lojaId, loja.ml_user_id as number, r)
+    .then(() => {
+      r.estado = "pronto";
+    })
+    .catch((err) => {
+      r.estado = "falhou";
+      r.erro = err instanceof Error ? err.message : String(err);
+    });
+  return r;
 }
