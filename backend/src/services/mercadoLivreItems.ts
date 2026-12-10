@@ -730,6 +730,20 @@ export async function criarDescontoDoVendedor(
   }
 }
 
+// Tira o "Desconto por porcentagem" (PRICE_DISCOUNT) do anúncio; o preço
+// volta ao cheio. Não mexe em campanhas (SELLER_CAMPAIGN, OFERTA NATAL...).
+export async function tirarDescontoDoVendedor(lojaId: number, itemId: string): Promise<void> {
+  const accessToken = await getValidAccessToken(lojaId);
+  try {
+    await axios.delete(`${ML_API_BASE}/seller-promotions/items/${itemId}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      params: { promotion_type: "PRICE_DISCOUNT", app_version: "v2" },
+    });
+  } catch (err) {
+    throw mensagemErroMl(err, "O Mercado Livre não tirou o desconto");
+  }
+}
+
 // Grava o SKU do item. O que vale pra tela e pras buscas é o ATRIBUTO
 // SELLER_SKU ("só a informação carregada no atributo SELLER_SKU é levada em
 // conta", segundo a documentação) — o seller_custom_field vai junto só por

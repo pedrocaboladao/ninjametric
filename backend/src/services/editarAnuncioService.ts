@@ -18,7 +18,7 @@ import {
   trocarTituloDoItem,
   getItemDescriptionComToken,
   atualizarPrecoItem,
-  criarDescontoDoVendedor,
+  criarDescontoDoVendedor, tirarDescontoDoVendedor,
 } from "./mercadoLivreItems";
 
 // Edição de anúncio pela API oficial — hoje só o SKU. Regras que esta tela segue:
@@ -378,6 +378,26 @@ export async function aplicarPrecoNovo(
   if (!igual(item.price, precoHoje)) throw new Error(`O preço de hoje é ${item.price}, não ${precoHoje}.`);
   if (!igual(item.price, precoNovo)) await atualizarPrecoItem(lojaId, itemId, precoNovo);
   return { itemId, precoAntes: item.price, precoNovo };
+}
+
+// Tira o desconto próprio (PRICE_DISCOUNT) e o anúncio volta ao preço cheio.
+// 12/2026: Resiflex com desconto abaixo da Tabela, e a tela do ML dava erro.
+// Só tira se o preço cheio é o informado, pra não deixar o anúncio num preço
+// que ninguém conferiu.
+export async function tirarDescontoProprio(
+  lojaId: number,
+  itemId: string,
+  precoCheio: number
+): Promise<{ itemId: string; precoCheio: number }> {
+  await lojaDoMercadoLivre(lojaId);
+  if (!/^MLB\d+$/.test(itemId)) throw new Error("Código de anúncio inválido.");
+  if (!Number.isFinite(precoCheio) || precoCheio <= 0) throw new Error("Preço cheio inválido.");
+  const item = await lerItem(lojaId, itemId);
+  if (item.status !== "active") throw new Error(`Anúncio não está ativo (${item.status ?? "?"}).`);
+  const cheio = item.original_price && item.original_price > item.price ? item.original_price : item.price;
+  if (Math.abs(cheio - precoCheio) >= 0.005) throw new Error(`O preço cheio é ${cheio}, não ${precoCheio}.`);
+  await tirarDescontoDoVendedor(lojaId, itemId);
+  return { itemId, precoCheio };
 }
 
 // Retrato de preço e promoção de todos os anúncios ativos de uma loja — só

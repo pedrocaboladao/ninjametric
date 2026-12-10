@@ -9,6 +9,7 @@ import {
   alterarConteudo,
   aplicarPrecoComPromocao,
   aplicarPrecoNovo,
+  tirarDescontoProprio,
   retratoDePrecos,
 } from "../services/editarAnuncioService";
 import { editarTextosRouter } from "./editarTextos";
@@ -191,6 +192,18 @@ editarAnuncioRouter.put("/preco", soLiberados, async (req, res) => {
     );
   } catch (err) {
     falhou(res, err, "Falha ao trocar o preço.");
+  }
+});
+
+// Tira o desconto próprio do anúncio (ver tirarDescontoProprio). Um por pedido.
+editarAnuncioRouter.delete("/desconto", soLiberados, async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  const itemId = typeof req.body?.itemId === "string" ? req.body.itemId.trim() : "";
+  try {
+    res.json(await tirarDescontoProprio(lojaId, itemId, Number(req.body?.precoCheio)));
+  } catch (err) {
+    falhou(res, err, "Falha ao tirar o desconto.");
   }
 });
 
