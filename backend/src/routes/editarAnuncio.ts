@@ -8,6 +8,7 @@ import {
   lerConteudo,
   alterarConteudo,
   aplicarPrecoComPromocao,
+  aplicarPrecoNovo,
   retratoDePrecos,
 } from "../services/editarAnuncioService";
 import { editarTextosRouter } from "./editarTextos";
@@ -173,6 +174,23 @@ editarAnuncioRouter.put("/preco-promocao", soLiberados, async (req, res) => {
     );
   } catch (err) {
     falhou(res, err, "Falha ao aplicar preço e promoção.");
+  }
+});
+
+// Só o preço cheio, sem promoção (ver aplicarPrecoNovo). Um anúncio por pedido.
+editarAnuncioRouter.put("/preco", soLiberados, async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  const itemId = typeof req.body?.itemId === "string" ? req.body.itemId.trim() : "";
+  try {
+    res.json(
+      await aplicarPrecoNovo(lojaId, itemId, {
+        precoHoje: Number(req.body?.precoHoje),
+        precoNovo: Number(req.body?.precoNovo),
+      })
+    );
+  } catch (err) {
+    falhou(res, err, "Falha ao trocar o preço.");
   }
 });
 

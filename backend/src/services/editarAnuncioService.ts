@@ -355,6 +355,31 @@ export async function aplicarPrecoComPromocao(
   return { itemId, precoAntes, precoCheio, precoFinal, inicio, fim };
 }
 
+// Só troca o preço cheio, sem promoção (12/2026: Pedra Ingá 40KG da Collor
+// Mix vendia abaixo da Tabela). Pela API o preço muda só no anúncio pedido; a
+// tela "Alterar anúncio" do ML muda a família inteira. Só mexe se o preço de
+// hoje é o informado e não há promoção ativa (o cheio mudaria por baixo dela).
+export async function aplicarPrecoNovo(
+  lojaId: number,
+  itemId: string,
+  pedido: { precoHoje: number; precoNovo: number }
+): Promise<{ itemId: string; precoAntes: number; precoNovo: number }> {
+  await lojaDoMercadoLivre(lojaId);
+  if (!/^MLB\d+$/.test(itemId)) throw new Error("Código de anúncio inválido.");
+  const { precoHoje, precoNovo } = pedido;
+  if (![precoHoje, precoNovo].every((v) => Number.isFinite(v) && v > 0)) throw new Error("Preços inválidos.");
+  const item = await lerItem(lojaId, itemId);
+  if (item.status !== "active") throw new Error(`Anúncio não está ativo (${item.status ?? "?"}).`);
+  if (item.variations?.length) throw new Error("Anúncio com variações dentro: fora desta rota.");
+  if (item.original_price && item.original_price > item.price) {
+    throw new Error(`Anúncio tem promoção ativa (${item.price} de ${item.original_price}).`);
+  }
+  const igual = (a: number, b: number) => Math.abs(a - b) < 0.005;
+  if (!igual(item.price, precoHoje)) throw new Error(`O preço de hoje é ${item.price}, não ${precoHoje}.`);
+  if (!igual(item.price, precoNovo)) await atualizarPrecoItem(lojaId, itemId, precoNovo);
+  return { itemId, precoAntes: item.price, precoNovo };
+}
+
 // Retrato de preço e promoção de todos os anúncios ativos de uma loja — só
 // leitura. Criado em 12/2026 porque a lista de anúncios do painel do Mercado
 // Livre ficou fora do ar ("Não foi possível mostrar seus anúncios") e era a
