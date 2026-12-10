@@ -653,6 +653,21 @@ export async function setItemDescription(lojaId: number, itemId: string, plainTe
   }
 }
 
+// Troca a descrição de um anúncio que já existe. O POST acima só serve pra
+// anúncio que ainda não tem descrição; pra trocar, o Mercado Livre usa PUT.
+export async function trocarDescricaoDoItem(lojaId: number, itemId: string, plainText: string): Promise<void> {
+  const accessToken = await getValidAccessToken(lojaId);
+  try {
+    await axios.put(
+      `${ML_API_BASE}/items/${itemId}/description`,
+      { plain_text: plainText },
+      { headers: { Authorization: `Bearer ${accessToken}` }, params: { api_version: 2 } }
+    );
+  } catch (err) {
+    throw mensagemErroMl(err, "O Mercado Livre não aceitou a descrição nova");
+  }
+}
+
 // Existiu aqui a ativação de "Envios Flex" pro clone (ativarEnviosFlex). Foi
 // tirada em 12/2026 por decisão do dono: o servidor da frente do Mercado
 // Livre barrava essa chamada como robô, e pra passar ela se identificava

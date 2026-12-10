@@ -11,6 +11,9 @@ import {
   definirSkusDasVariacoes,
   extrairSkuDoItem,
   MlItemFull,
+  atualizarFichaDoItem,
+  trocarDescricaoDoItem,
+  getItemDescriptionComToken,
 } from "./mercadoLivreItems";
 
 // Edição de anúncio pela API oficial — hoje só o SKU. Regras que esta tela segue:
@@ -226,4 +229,43 @@ export async function listarHistoricoSku(lojasPermitidas?: number[]): Promise<Hi
     usuarioNome: r.usuario_nome,
     criadoEm: new Date(r.criado_em).toISOString(),
   }));
+}
+
+// Descrição e ficha de um anúncio que já está no ar. A ficha mescla por id:
+// só os campos enviados mudam. Depois de gravar, relê pra conferir.
+export interface ConteudoDoAnuncio {
+  itemId: string;
+  titulo: string;
+  descricao: string;
+  ficha: Array<{ id: string; nome: string; valor: string | null }>;
+}
+
+export async function lerConteudo(lojaId: number, entrada: string): Promise<ConteudoDoAnuncio> {
+  const loja = await lojaDoMercadoLivre(lojaId);
+  const itemId = await descobrirItemId(lojaId, loja.ml_user_id as number, entrada);
+  const [item, descricao] = await Promise.all([lerItem(lojaId, itemId), getItemDescriptionComToken(lojaId, itemId)]);
+  return {
+    itemId,
+    titulo: item.title,
+    descricao,
+    ficha: (item.attributes ?? []).map((a) => ({ id: a.id, nome: a.name ?? a.id, valor: a.value_name ?? null })),
+  };
+}
+
+export async function alterarConteudo(
+  lojaId: number,
+  itemId: string,
+  pedido: { descricao?: string; atributos?: Array<{ id: string; value_name: string }> }
+): Promise<ConteudoDoAnuncio> {
+  await lojaDoMercadoLivre(lojaId);
+  if (!/^MLB\d+$/.test(itemId)) throw new Error("Código de anúncio inválido.");
+  if (!pedido.descricao && !pedido.atributos?.length) throw new Error("Nada pra alterar.");
+  if (pedido.atributos?.length) {
+    if (pedido.atributos.some((a) => a.id === "SELLER_SKU")) {
+      throw new Error("O SKU muda pela tela de SKU, não por aqui.");
+    }
+    await atualizarFichaDoItem(lojaId, itemId, pedido.atributos as MlItemFull["attributes"]);
+  }
+  if (pedido.descricao) await trocarDescricaoDoItem(lojaId, itemId, pedido.descricao);
+  return lerConteudo(lojaId, itemId);
 }

@@ -1,6 +1,13 @@
 import { Router, Request, Response } from "express";
 import { temAcessoLoja, lojasEfetivas } from "../services/usuariosService";
-import { buscarAnuncio, alterarSku, custoDoSku, listarHistoricoSku } from "../services/editarAnuncioService";
+import {
+  buscarAnuncio,
+  alterarSku,
+  custoDoSku,
+  listarHistoricoSku,
+  lerConteudo,
+  alterarConteudo,
+} from "../services/editarAnuncioService";
 
 export const editarAnuncioRouter = Router();
 
@@ -80,5 +87,52 @@ editarAnuncioRouter.get("/historico", async (req, res) => {
     res.json(await listarHistoricoSku(lojasEfetivas(req.usuario!)));
   } catch (err) {
     falhou(res, err, "Falha ao carregar o histórico.");
+  }
+});
+
+// Descrição e ficha de um anúncio que já está no ar (usado no lançamento do
+// Padrão Impetrus). Sem tela ainda: só a API, pros mesmos usuários liberados.
+editarAnuncioRouter.get("/conteudo", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.query.lojaId);
+  if (lojaId === null) return;
+  const anuncio = typeof req.query.anuncio === "string" ? req.query.anuncio : "";
+  if (!anuncio.trim()) {
+    res.status(400).json({ error: "Informe o código ou o link do anúncio." });
+    return;
+  }
+  try {
+    res.json(await lerConteudo(lojaId, anuncio));
+  } catch (err) {
+    falhou(res, err, "Falha ao ler o anúncio.");
+  }
+});
+
+editarAnuncioRouter.put("/conteudo", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  const itemId = typeof req.body?.itemId === "string" ? req.body.itemId : "";
+  const descricao = typeof req.body?.descricao === "string" ? req.body.descricao.trim() : "";
+  if (descricao.length > 50000) {
+    res.status(400).json({ error: "A descrição passa de 50 mil caracteres." });
+    return;
+  }
+  const brutos: unknown[] = Array.isArray(req.body?.atributos) ? req.body.atributos : [];
+  const atributos = brutos.map((a) => a as { id?: unknown; value_name?: unknown });
+  if (
+    atributos.length > 100 ||
+    atributos.some((a) => typeof a.id !== "string" || !/^[A-Z0-9_]{2,60}$/.test(a.id) || typeof a.value_name !== "string" || !a.value_name.trim() || a.value_name.length > 255)
+  ) {
+    res.status(400).json({ error: "Ficha inválida: cada campo precisa de id e value_name." });
+    return;
+  }
+  try {
+    res.json(
+      await alterarConteudo(lojaId, itemId, {
+        descricao: descricao || undefined,
+        atributos: atributos.map((a) => ({ id: a.id as string, value_name: (a.value_name as string).trim() })),
+      })
+    );
+  } catch (err) {
+    falhou(res, err, "Falha ao alterar o anúncio.");
   }
 });
