@@ -707,6 +707,29 @@ export async function atualizarPrecoItem(lojaId: number, itemId: string, novoPre
   }
 }
 
+// Cria o "Desconto por porcentagem" do vendedor (PRICE_DISCOUNT) com o preço
+// final em R$. É o mesmo desconto da tela "Criar Desconto por porcentagem" do
+// Mercado Livre, que pelo painel deles pede reconhecimento facial a cada
+// tantas edições; pela API não pede. Datas no formato local sem fuso.
+export async function criarDescontoDoVendedor(
+  lojaId: number,
+  itemId: string,
+  precoFinal: number,
+  inicio: string,
+  fim: string
+): Promise<void> {
+  const accessToken = await getValidAccessToken(lojaId);
+  try {
+    await axios.post(
+      `${ML_API_BASE}/seller-promotions/items/${itemId}`,
+      { promotion_type: "PRICE_DISCOUNT", deal_price: precoFinal, start_date: inicio, finish_date: fim },
+      { headers: { Authorization: `Bearer ${accessToken}` }, params: { app_version: "v2" } }
+    );
+  } catch (err) {
+    throw mensagemErroMl(err, "O Mercado Livre não aceitou a promoção");
+  }
+}
+
 // Grava o SKU do item. O que vale pra tela e pras buscas é o ATRIBUTO
 // SELLER_SKU ("só a informação carregada no atributo SELLER_SKU é levada em
 // conta", segundo a documentação) — o seller_custom_field vai junto só por
