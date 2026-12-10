@@ -112,6 +112,11 @@ editarAnuncioRouter.put("/conteudo", async (req, res) => {
   if (lojaId === null) return;
   const itemId = typeof req.body?.itemId === "string" ? req.body.itemId : "";
   const descricao = typeof req.body?.descricao === "string" ? req.body.descricao.trim() : "";
+  const titulo = typeof req.body?.titulo === "string" ? req.body.titulo.trim() : "";
+  if (titulo.length > 60) {
+    res.status(400).json({ error: "O título passa de 60 caracteres." });
+    return;
+  }
   if (descricao.length > 50000) {
     res.status(400).json({ error: "A descrição passa de 50 mil caracteres." });
     return;
@@ -128,6 +133,7 @@ editarAnuncioRouter.put("/conteudo", async (req, res) => {
   try {
     res.json(
       await alterarConteudo(lojaId, itemId, {
+        titulo: titulo || undefined,
         descricao: descricao || undefined,
         atributos: atributos.map((a) => ({ id: a.id as string, value_name: (a.value_name as string).trim() })),
       })

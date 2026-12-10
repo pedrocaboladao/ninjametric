@@ -668,6 +668,21 @@ export async function trocarDescricaoDoItem(lojaId: number, itemId: string, plai
   }
 }
 
+// Troca o título. Em anúncio de família (cada cor é um MLB) o título é
+// gerado do family_name, então é esse campo que vai; nos outros vai o title.
+export async function trocarTituloDoItem(lojaId: number, itemId: string, titulo: string, familia: boolean): Promise<void> {
+  const accessToken = await getValidAccessToken(lojaId);
+  try {
+    await axios.put(
+      `${ML_API_BASE}/items/${itemId}`,
+      familia ? { family_name: titulo } : { title: titulo },
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+  } catch (err) {
+    throw mensagemErroMl(err, "O Mercado Livre não aceitou o título novo");
+  }
+}
+
 // Existiu aqui a ativação de "Envios Flex" pro clone (ativarEnviosFlex). Foi
 // tirada em 12/2026 por decisão do dono: o servidor da frente do Mercado
 // Livre barrava essa chamada como robô, e pra passar ela se identificava
