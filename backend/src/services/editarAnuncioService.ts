@@ -377,6 +377,8 @@ interface RetratoEmAndamento {
   estado: "rodando" | "pronto" | "falhou";
   iniciadoEm: string;
   total: number;
+  // Soma do paging.total que o ML informa por tipo de anúncio (conferência).
+  totalMl?: number;
   feitos: number;
   itens: LinhaDoRetrato[];
   erro?: string;
@@ -406,8 +408,36 @@ async function promocoesAtivasDoItem(lojaId: number, itemId: string): Promise<Li
   }
 }
 
+// listarItensAtivos parou em 2.500 na Collor Mix (10/12/2026), que tem mais
+// que isso: o scan do ML não entregou o resto. Aqui a busca é repetida por
+// tipo de anúncio (cada um fica abaixo do teto) e somada à lista geral; o
+// total que o próprio ML informa vai junto no retrato pra conferir.
+async function idsAtivosPorTipo(lojaId: number, mlUserId: number, tipo: string): Promise<{ ids: string[]; totalMl: number }> {
+  const accessToken = await getValidAccessToken(lojaId);
+  const ids: string[] = [];
+  let scrollId: string | undefined;
+  let totalMl = 0;
+  for (let pagina = 0; pagina < 100; pagina++) {
+    const { data } = await axios.get<{ results: string[]; scroll_id?: string; paging?: { total?: number } }>(
+      `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        params: { status: "active", listing_type_id: tipo, search_type: "scan", limit: 100, ...(scrollId ? { scroll_id: scrollId } : {}) },
+      }
+    );
+    if (pagina === 0) totalMl = data.paging?.total ?? 0;
+    ids.push(...data.results);
+    if (data.results.length === 0 || !data.scroll_id) break;
+    scrollId = data.scroll_id;
+  }
+  return { ids, totalMl };
+}
+
 async function montarRetrato(lojaId: number, mlUserId: number, r: RetratoEmAndamento): Promise<void> {
-  const ids = await listarItensAtivos(lojaId, mlUserId);
+  const geral = await listarItensAtivos(lojaId, mlUserId);
+  const porTipo = await Promise.all(["gold_pro", "gold_special", "free"].map((t) => idsAtivosPorTipo(lojaId, mlUserId, t)));
+  r.totalMl = porTipo.reduce((s, t) => s + t.totalMl, 0);
+  const ids = Array.from(new Set([...geral, ...porTipo.flatMap((t) => t.ids)]));
   r.total = ids.length;
   const info = await getItemsBasicInfo(lojaId, ids);
   let i = 0;
