@@ -27,12 +27,12 @@ export const editarAnuncioRouter = Router();
 //   Esses continuam só pra quem o dono liberou pelo nome (soLiberados): nem
 //   outro admin entra.
 //
-// AVISO DO DONO (10/12/2026) — NÃO CRIE MAIS COMANDO DESTE TIPO AQUI.
+// REGRA DO SERVIDOR (10/12/2026) — NÃO CRIE MAIS COMANDO DESTE TIPO AQUI.
 // Mudança em anúncio é pela tela do Impetrus Vision, com confirmação e
 // histórico. Cada comando novo é uma publicação em produção, e na de 10/12 às
 // 12h o servidor inteiro ficou fora do ar por pelo menos 15 minutos. Se falta
-// tela pro que você precisa, peça a tela ou fale com o Pedro antes. Ver "Regra
-// do dono" no CLAUDE.md.
+// tela pro que você precisa, crie a tela e alinhe com os sócios antes de
+// publicar. Ver "Regra do servidor" no CLAUDE.md.
 const USUARIOS_LIBERADOS = ["pedroca", "hudson"];
 
 function soLiberados(req: Request, res: Response, next: NextFunction) {

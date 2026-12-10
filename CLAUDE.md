@@ -36,11 +36,11 @@ The "Conectar no VPS e atualizar" step fails intermittently (SSH flake, not code
 
 Stack in prod: Docker Compose (Postgres + backend + frontend/Nginx), with a host-level Nginx doing HTTPS + reverse proxy. See `DEPLOY.md` for full VPS setup steps (only needed once, or if the workflow itself needs rebuilding).
 
-## Regra do dono: mudança em anúncio é pela tela, não por comando de script
+## Regra do servidor: mudança em anúncio é pela tela, não por comando de script
 
-Pedido do Pedro (dono) em 10/12/2026. Vale pra qualquer pessoa ou sessão que mexa neste projeto.
+Em vigor desde 10/12/2026, depois da queda do servidor nesse dia. Vale pra qualquer pessoa ou sessão que mexa neste projeto.
 
-- **Não crie rota nova pra alterar anúncio, preço ou promoção por script, sem tela.** Mudança em anúncio passa pela interface do Impetrus Vision, com confirmação e histórico, como todo mundo faz. Se o que você precisa ainda não tem tela, o caminho é pedir a tela (ou falar com o Pedro antes), não abrir mais um comando.
+- **Não crie rota nova pra alterar anúncio, preço ou promoção por script, sem tela.** Mudança em anúncio passa pela interface do Impetrus Vision, com confirmação e histórico, como todo mundo faz. Se o que você precisa ainda não tem tela, o caminho é criar a tela (e alinhar com os sócios antes de publicar), não abrir mais um comando.
 - **Por quê.** Cada comando novo é uma publicação em produção, e publicar reconstrói o painel dentro do servidor e derruba o site por instantes. Em 10/12/2026, na publicação de um desses comandos (12h00), o servidor inteiro parou de responder por pelo menos 15 minutos: site, API e SSH. A causa exata não foi confirmada (ninguém olhou dentro do servidor), mas foram mais de 15 publicações em 24 horas, a maior parte comandos de script. E esses comandos mudam preço e conteúdo de anúncio real sem deixar histórico nenhum no painel.
 - **Os comandos que já existem** (`/conteudo`, `/preco-promocao`, `/preco`, `/desconto` e `/retrato`, em `routes/editarAnuncio.ts`) continuam funcionando por enquanto, mas não são o caminho indicado e não devem ganhar irmãos. O que já tem tela: título, descrição, ficha e SKU (Editar anúncio), fotos (Editor de fotos), campanha própria e preço promocional (Central de Promoções). O que ainda não tem: trocar o preço cheio e tirar desconto individual.
 - **Publicação.** Junte as mudanças e publique poucas vezes. Não publique enquanto outra publicação está rodando, e evite o horário de uso pesado do painel.
