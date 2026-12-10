@@ -9,7 +9,9 @@ import {
   type HistoricoSku,
 } from "../api/editarAnuncio";
 import { fetchHistoricoDeTextos, type CampoEditado, type HistoricoDeTextos } from "../api/editarAnuncioTextos";
+import { fetchHistoricoDePrecos, type HistoricoDePreco } from "../api/editarAnuncioPreco";
 import { EditarAnuncioTextos } from "./EditarAnuncioTextos";
+import { EditarAnuncioPreco } from "./EditarAnuncioPreco";
 import "./Repricing.css";
 import "./EditarAnuncio.css";
 
@@ -18,14 +20,17 @@ const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL
 // Chave usada pro SKU de anúncio sem variações nos campos de edição.
 const SEM_VARIACAO = 0;
 
-type Aba = "sku" | CampoEditado;
+type Aba = "sku" | CampoEditado | "preco";
 
 const ABAS: { chave: Aba; nome: string }[] = [
   { chave: "sku", nome: "SKU" },
   { chave: "titulo", nome: "Título" },
   { chave: "descricao", nome: "Descrição" },
   { chave: "ficha", nome: "Ficha técnica" },
+  { chave: "preco", nome: "Preço" },
 ];
+
+const moedaDoHistorico = (valor: number | null) => (valor === null ? "—" : moeda.format(valor));
 
 const NOME_DO_CAMPO: Record<CampoEditado, string> = { titulo: "Título", descricao: "Descrição", ficha: "Ficha técnica" };
 
@@ -66,6 +71,11 @@ export function EditarAnuncio() {
   const [busca, setBusca] = useState(0);
   const [historicoTextos, setHistoricoTextos] = useState<HistoricoDeTextos[]>([]);
   const [preencher, setPreencher] = useState<HistoricoDeTextos | null>(null);
+  // Aba Preço: mesma ideia das abas de texto (fica montada depois de aberta).
+  const [precoAberto, setPrecoAberto] = useState(false);
+  const [historicoPrecos, setHistoricoPrecos] = useState<HistoricoDePreco[]>([]);
+  const [preencherPreco, setPreencherPreco] = useState<HistoricoDePreco | null>(null);
+  const [colarNoLote, setColarNoLote] = useState<{ chave: string; lojaId: number; texto: string } | null>(null);
 
   function recarregarHistorico() {
     fetchHistoricoSku().then(setHistorico).catch(() => undefined);
@@ -75,13 +85,18 @@ export function EditarAnuncio() {
     fetchHistoricoDeTextos().then(setHistoricoTextos).catch(() => undefined);
   }, []);
 
+  const recarregarHistoricoPrecos = useCallback(() => {
+    fetchHistoricoDePrecos().then(setHistoricoPrecos).catch(() => undefined);
+  }, []);
+
   useEffect(() => {
     fetchLojas()
       .then(setLojas)
       .catch(() => setErro("Não consegui carregar as lojas."));
     recarregarHistorico();
     recarregarHistoricoTextos();
-  }, [recarregarHistoricoTextos]);
+    recarregarHistoricoPrecos();
+  }, [recarregarHistoricoTextos, recarregarHistoricoPrecos]);
 
   function limparEdicao() {
     setNovos({});
@@ -91,7 +106,9 @@ export function EditarAnuncio() {
 
   function abrirAba(nova: Aba) {
     setAba(nova);
-    if (nova !== "sku") {
+    if (nova === "preco") {
+      setPrecoAberto(true);
+    } else if (nova !== "sku") {
       setAbaDeTexto(nova);
       setTextosAbertos(true);
     }
@@ -117,8 +134,50 @@ export function EditarAnuncio() {
     e.preventDefault();
     if (lojaId === "" || !codigo.trim()) return;
     setPreencher(null);
+    setPreencherPreco(null);
     void carregar(lojaId, codigo);
   }
+
+  // "Voltar ao preço de antes": abre o anúncio na aba Preço com o preço antigo
+  // já no campo. Não grava nada sozinho.
+  function voltarAoPrecoDeAntes(h: HistoricoDePreco) {
+    setLojaId(h.lojaId);
+    setCodigo(h.itemId);
+    setPreencherPreco(h);
+    abrirAba("preco");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    void carregar(h.lojaId, h.itemId);
+  }
+
+  const preenchimentoDePrecoUsado = useCallback(() => setPreencherPreco(null), []);
+
+  // "Desfazer o lote": monta a lista "código + preço de antes" e deixa na caixa
+  // do modo "Vários de uma vez". Não grava nada sozinho.
+  function desfazerLote(grupo: HistoricoDePreco[]) {
+    const texto = grupo
+      .filter((h) => h.acao === "preco" && h.precoAntes !== null)
+      .map((h) => `${h.itemId} ${(h.precoAntes as number).toFixed(2).replace(".", ",")}`)
+      .join("\n");
+    setLojaId(grupo[0].lojaId);
+    setColarNoLote({ chave: `${grupo[0].id}`, lojaId: grupo[0].lojaId, texto });
+    abrirAba("preco");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  const colagemUsada = useCallback(() => setColarNoLote(null), []);
+
+  // O que foi gravado junto (as cores de uma família, ou um lote colado) vira
+  // uma linha só no histórico de preço.
+  const lotesDePreco = useMemo(() => {
+    const porLote = new Map<string, HistoricoDePreco[]>();
+    for (const h of historicoPrecos) {
+      const chave = h.loteId ?? `sem-lote-${h.id}`;
+      const grupo = porLote.get(chave);
+      if (grupo) grupo.push(h);
+      else porLote.set(chave, [h]);
+    }
+    return Array.from(porLote.values());
+  }, [historicoPrecos]);
 
   // "Usar o de antes": abre o anúncio na aba certa com o texto antigo já no
   // editor. Não grava nada sozinho — a pessoa confere e grava pelo caminho normal.
@@ -222,7 +281,7 @@ export function EditarAnuncio() {
           <span className="rp-eyebrow">Mercado Livre</span>
           <h1>Editar anúncio</h1>
           <p>
-            Troque o SKU, o título, a descrição e a ficha técnica de um anúncio pela API oficial. Nada muda sem você confirmar, e preço,
+            Troque o SKU, o título, a descrição, a ficha técnica e o preço de um anúncio pela API oficial. Nada muda sem você confirmar, e
             estoque e fotos não são tocados.
           </p>
         </div>
@@ -277,10 +336,25 @@ export function EditarAnuncio() {
       )}
       {aviso && aba === "sku" && <div className="rp-faixa rp-faixa-ok">{aviso}</div>}
       {ocupado && <div className="rp-vazio">Aguarde…</div>}
-      {!anuncio && !ocupado && !erro && <div className="rp-vazio">Escolha a loja e busque um anúncio para começar.</div>}
+      {!anuncio && !ocupado && !erro && aba !== "preco" && <div className="rp-vazio">Escolha a loja e busque um anúncio para começar.</div>}
+
+      {precoAberto && (
+        <div className="ea-textos" style={aba === "preco" ? undefined : { display: "none" }}>
+          <EditarAnuncioPreco
+            lojaId={lojaId}
+            lojaNome={lojas.find((l) => l.id === lojaId)?.nome ?? ""}
+            anuncio={anuncio ? { lojaId: anuncio.lojaId, itemId: anuncio.itemId, busca } : null}
+            preencher={preencherPreco}
+            aoUsarPreenchimento={preenchimentoDePrecoUsado}
+            colar={colarNoLote}
+            aoUsarColagem={colagemUsada}
+            aoGravar={recarregarHistoricoPrecos}
+          />
+        </div>
+      )}
 
       {anuncio && textosAbertos && (
-        <div className="ea-textos" style={aba === "sku" ? { display: "none" } : undefined}>
+        <div className="ea-textos" style={aba === "sku" || aba === "preco" ? { display: "none" } : undefined}>
           <EditarAnuncioTextos
             key={`${anuncio.lojaId}-${anuncio.itemId}-${busca}`}
             lojaId={anuncio.lojaId}
@@ -391,7 +465,61 @@ export function EditarAnuncio() {
         </div>
       )}
 
-      {aba !== "sku" && lotesDeTextos.length > 0 && (
+      {aba === "preco" && historicoPrecos.length > 0 && (
+        <div className="rp-cartao ea-rolagem">
+          <strong>Últimas trocas de preço</strong>
+          <table className="ea-historico">
+            <thead>
+              <tr>
+                <th>Quando</th>
+                <th>Quem</th>
+                <th>Loja</th>
+                <th>Anúncio</th>
+                <th>O quê</th>
+                <th>Antes</th>
+                <th>Depois</th>
+                <th aria-label="Ação" />
+              </tr>
+            </thead>
+            <tbody>
+              {lotesDePreco.map((grupo) => {
+                // Chegam da mais nova pra mais antiga: a última do grupo foi a
+                // primeira gravada (em família, o anúncio que estava aberto).
+                const h = grupo[grupo.length - 1];
+                const mesmo = (campo: "precoAntes" | "precoDepois") => grupo.every((x) => x[campo] === h[campo]);
+                return (
+                  <tr key={h.id}>
+                    <td>{new Date(h.criadoEm).toLocaleString("pt-BR")}</td>
+                    <td>{h.usuarioNome ?? "—"}</td>
+                    <td>{h.lojaNome}</td>
+                    <td title={h.titulo ?? undefined}>
+                      {h.itemId}
+                      {grupo.length > 1 && <small className="ea-selo">+{grupo.length - 1} no mesmo lote</small>}
+                    </td>
+                    <td>{h.acao === "preco" ? "Preço cheio" : "Tirou o desconto individual"}</td>
+                    <td>{mesmo("precoAntes") ? moedaDoHistorico(h.precoAntes) : "vários"}</td>
+                    <td>{mesmo("precoDepois") ? moedaDoHistorico(h.precoDepois) : "vários"}</td>
+                    <td>
+                      {h.acao === "preco" &&
+                        (grupo.length > 1 ? (
+                          <button type="button" className="rp-botao ea-botao-pequeno" onClick={() => desfazerLote(grupo)} disabled={ocupado}>
+                            Desfazer o lote
+                          </button>
+                        ) : (
+                          <button type="button" className="rp-botao ea-botao-pequeno" onClick={() => voltarAoPrecoDeAntes(h)} disabled={ocupado}>
+                            Voltar ao preço de antes
+                          </button>
+                        ))}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {aba !== "sku" && aba !== "preco" && lotesDeTextos.length > 0 && (
         <div className="rp-cartao ea-rolagem">
           <strong>Últimas trocas de título, descrição e ficha</strong>
           <table className="ea-historico">

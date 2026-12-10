@@ -13,15 +13,16 @@ import {
   retratoDePrecos,
 } from "../services/editarAnuncioService";
 import { editarTextosRouter } from "./editarTextos";
+import { editarPrecoRouter } from "./editarPreco";
 
 export const editarAnuncioRouter = Router();
 
 // Duas portas diferentes neste arquivo:
 //
-// - A TELA (SKU, título, descrição e ficha) é aberta a todo usuário logado
-//   desde 12/2026, por pedido do dono. O que vale é a loja: cada rota confere
-//   temAcessoLoja, então cada um só mexe nos anúncios das lojas marcadas no
-//   cadastro dele. Tudo que a tela grava pede confirmação e deixa histórico.
+// - A TELA (SKU, título, descrição, ficha e preço) é aberta a todo usuário
+//   logado desde 12/2026, por pedido do dono. O que vale é a loja: cada rota
+//   confere temAcessoLoja, então cada um só mexe nos anúncios das lojas a que
+//   tem acesso. Tudo que a tela grava pede confirmação e deixa histórico.
 // - Os COMANDOS DE SCRIPT (/conteudo, /preco-promocao, /preco, /desconto,
 //   /retrato) não têm tela, não deixam histórico e três deles mudam preço.
 //   Esses continuam só pra quem o dono liberou pelo nome (soLiberados): nem
@@ -45,6 +46,10 @@ function soLiberados(req: Request, res: Response, next: NextFunction) {
 
 // Abas Título, Descrição e Ficha técnica da tela (routes/editarTextos.ts).
 editarAnuncioRouter.use("/textos", editarTextosRouter);
+
+// Aba Preço da tela (routes/editarPreco.ts). Aberta como as outras abas: o
+// dono pediu que cada um troque o preço nas lojas a que tem acesso.
+editarAnuncioRouter.use("/precos", editarPrecoRouter);
 
 function lojaPermitida(req: Request, res: Response, valor: unknown): number | null {
   const lojaId = Number(valor);

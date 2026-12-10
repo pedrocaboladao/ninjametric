@@ -253,7 +253,7 @@ function montarFicha(item: MlItemFull, definicoes: DefinicaoDoCampo[]): CampoDaF
 
 // Nome da cor pra mostrar na tela: os campos que diferenciam uma cor da outra
 // (CHILD_PK), juntos. Em tintas costuma ser "Cor · Acabamento".
-function nomeDaCor(atributos: MlAttribute[], definicoes: DefinicaoDoCampo[], reserva: string): string {
+export function nomeDaCor(atributos: MlAttribute[], definicoes: MlCategoryAttribute[], reserva: string): string {
   const queDiferenciam = new Set(definicoes.filter((d) => d.hierarchy === "CHILD_PK").map((d) => d.id));
   const partes = atributos
     .filter((a) => queDiferenciam.has(a.id))
@@ -312,20 +312,27 @@ async function lerCoresDaFamilia(
   };
   if (!item.family_name) return [propria];
 
+  const outras = await emGrupos(await anunciosDasOutrasCores(lojaId, mlUserId, item), 6, (itemId) =>
+    lerCor(lojaId, itemId, definicoes, false)
+  );
+  return [propria, ...outras];
+}
+
+// Código (MLB) do anúncio de cada OUTRA cor da família, um por cor (o ativo,
+// quando a cor tem mais de um). Vazio fora de família. Também usado pela aba
+// Preço (editarPrecoService.ts). Lança erro se a família não puder ser lida.
+export async function anunciosDasOutrasCores(lojaId: number, mlUserId: number, item: MlItemFull): Promise<string[]> {
+  if (!item.family_name) return [];
   // O código da família tem 16 dígitos: lido como texto, não como número.
   const { familiaId } = await lerFamiliaEFicha(lojaId, item.id);
-  if (!familiaId) return [propria];
+  if (!familiaId) return [];
   const cores = await listarFamiliaUserProducts(lojaId, item.site_id, familiaId as unknown as number);
-  const outras = await emGrupos(
+  const ids = await emGrupos(
     cores.filter((c) => c !== item.user_product_id),
     6,
-    async (userProductId) => {
-      const itemId = await resolverItemIdPorUserProduct(lojaId, mlUserId, userProductId);
-      if (!itemId || itemId === item.id) return null;
-      return lerCor(lojaId, itemId, definicoes, false);
-    }
+    (userProductId) => resolverItemIdPorUserProduct(lojaId, mlUserId, userProductId)
   );
-  return [propria, ...outras.filter((c): c is CorLida => c !== null)];
+  return Array.from(new Set(ids.filter((id): id is string => Boolean(id) && id !== item.id)));
 }
 
 function resumoDaCor(c: CorLida): CorDaFamilia {

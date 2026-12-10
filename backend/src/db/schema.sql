@@ -2528,3 +2528,22 @@ CREATE TABLE IF NOT EXISTS anuncio_exclusoes (
   usuario_nome TEXT,
   criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Trocas de preço cheio e retiradas de desconto individual feitas pela aba
+-- "Preço" da tela "Editar anúncio" (editarPrecoService.ts). Uma linha por
+-- anúncio; as que foram gravadas juntas (lote, ou as cores de uma família)
+-- levam o mesmo lote_id. acao: 'preco' (preco_antes/depois = preço cheio) ou
+-- 'tirou_desconto' (antes = o que o cliente pagava, depois = o preço cheio).
+CREATE TABLE IF NOT EXISTS anuncio_preco_historico (
+  id SERIAL PRIMARY KEY,
+  loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,
+  titulo TEXT,
+  acao TEXT NOT NULL,
+  preco_antes NUMERIC(12, 2),
+  preco_depois NUMERIC(12, 2),
+  lote_id TEXT,
+  usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+  usuario_nome TEXT,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);
