@@ -10,6 +10,7 @@ import {
   aplicarPrecoComPromocao,
   retratoDePrecos,
 } from "../services/editarAnuncioService";
+import { editarTextosRouter } from "./editarTextos";
 
 export const editarAnuncioRouter = Router();
 
@@ -25,6 +26,10 @@ editarAnuncioRouter.use((req, res, next) => {
   }
   next();
 });
+
+// Abas Título, Descrição e Ficha técnica da tela (routes/editarTextos.ts).
+// Fica depois da trava acima de propósito: vale a mesma lista de liberados.
+editarAnuncioRouter.use("/textos", editarTextosRouter);
 
 function lojaPermitida(req: Request, res: Response, valor: unknown): number | null {
   const lojaId = Number(valor);

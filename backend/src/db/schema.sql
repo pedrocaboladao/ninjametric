@@ -2490,3 +2490,22 @@ CREATE TABLE IF NOT EXISTS promocoes_central_historico (
   usuario_nome TEXT,
   criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Trocas de título, descrição e ficha técnica feitas pelas abas da tela
+-- "Editar anúncio" (editarTextosService.ts). Uma linha por anúncio alterado;
+-- quando a mesma gravação vai em várias cores de uma família, todas levam o
+-- mesmo lote_id. "antes" e "depois": {"texto": ...} em título e descrição,
+-- {"campos": [{id, nome, valor}]} na ficha. É daqui que a tela traz o texto
+-- antigo de volta.
+CREATE TABLE IF NOT EXISTS anuncio_conteudo_historico (
+  id SERIAL PRIMARY KEY,
+  loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,
+  campo TEXT NOT NULL,
+  antes JSONB NOT NULL,
+  depois JSONB NOT NULL,
+  lote_id TEXT,
+  usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+  usuario_nome TEXT,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);

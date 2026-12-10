@@ -93,8 +93,95 @@
   overflow-x: auto;
 }
 
+/* Abas Título, Descrição e Ficha técnica (EditarAnuncioTextos.tsx).
+   O componente fica montado mesmo com a aba SKU aberta, só escondido, pra não
+   perder o que foi digitado; este invólucro repete o espaçamento da tela. */
+.ea-textos {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ea-bloco {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 14px;
+  margin-top: 14px;
+  border-top: 1px solid var(--rp-borda);
+}
+
+.ea-rotulo {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--rp-secundario);
+}
+
+.ea-larga {
+  width: 100%;
+}
+
+.ea-descricao {
+  min-height: 360px;
+  resize: vertical;
+  line-height: 1.5;
+  font-size: 14px;
+}
+
+.ea-passou {
+  color: var(--rp-ruim) !important;
+  font-weight: 600;
+}
+
+.ea-opcao {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  cursor: pointer;
+}
+
+.ea-opcao input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--rp-coral-forte);
+}
+
+/* Cabeçalho de cada grupo da ficha (definem a família / só desta cor / gerais) */
+.ea-grupo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 16px 0 8px;
+}
+
+.ea-bloco > div:first-child > .ea-grupo {
+  padding-top: 0;
+}
+
+.ea-selo {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--rp-coral-suave);
+  color: var(--rp-coral-forte) !important;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ea-botao-pequeno {
+  padding: 4px 10px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
 @media (max-width: 640px) {
   .ea-linha {
     grid-template-columns: 1fr;
+  }
+
+  .ea-descricao {
+    min-height: 240px;
   }
 }

@@ -97,6 +97,19 @@ Módulo `editor_fotos` (`editorFotosService.ts` + `routes/editorFotos.ts` + `Edi
 - `anuncio_fotos_historico` guarda antes e depois. "Usar as fotos de antes" não grava nada sozinho: recarrega o anúncio com a lista antiga na tela, e a gravação passa pelo mesmo caminho e pelas mesmas travas.
 - A tela reaproveita o `FotosDoClone` do clonador (classes `.cl-*`, feitas pro tema escuro) dentro do tema claro `.rp`: `EditorFotos.css` só reaponta as variáveis de cor em `.ef-fotos`.
 
+### Editar anúncio — abas Título, Descrição e Ficha técnica
+
+A tela Editar anúncio (`EditarAnuncio.tsx`) tem quatro abas: SKU (a original) e três de texto, que moram em `EditarAnuncioTextos.tsx` e usam `editarTextosService.ts` + `routes/editarTextos.ts` (montado **dentro** de `editarAnuncioRouter`, em `/api/editar-anuncio/textos`, depois da trava de usuários liberados). As rotas `/conteudo`, `/preco-promocao` e `/retrato` do mesmo módulo são outra coisa: comandos pra script, sem tela e sem histórico. O que não é óbvio:
+
+- **Na família, título e campos `PARENT_PK` vão sempre em todas as cores.** O que se edita na aba Título é o `family_name` (o Mercado Livre monta o título de cada cor a partir dele); trocar em uma cor só a tiraria da família. A cor aberta na tela vai primeiro, sozinha: se o Mercado Livre recusar nela, as outras não são tocadas. Se uma cor falhar no meio, gravar de novo o mesmo valor altera só quem faltou.
+- **Papel de cada campo da ficha** vem do `hierarchy` da categoria: `PARENT_PK` vai em todas as cores; `CHILD_PK` e `CHILD_DEPENDENT` (cor, acabamento, rendimento...) só no anúncio aberto, nunca copiados; o resto só no anúncio aberto, ou em todas as cores se a pessoa marcar. Descrição segue a mesma opção.
+- A ficha da tela são os campos da categoria que não são `hidden` nem `read_only`, menos `SELLER_SKU` (aba própria) e `GTIN`. Inclui campo que o anúncio ainda não tem, pra dar pra preencher. Em anúncio com as variações dentro, os campos que moram nas variações ficam de fora. Não tem "esvaziar campo".
+- `lerDescricao` é rígida de propósito: `getItemDescriptionComToken` devolve "" em qualquer falha, e na tela isso viraria caixa vazia pronta pra gravar por cima.
+- Travas: a tela manda o que tinha na frente (`base`) e o servidor recusa se o anúncio mudou; tudo é relido depois de gravar, e "aceitou mas não mudou" vira aviso por cor, não sucesso.
+- `anuncio_conteudo_historico` guarda antes e depois, uma linha por anúncio, com `lote_id` igual quando a gravação foi em várias cores. "Usar o de antes" só recarrega o texto antigo no editor; a gravação passa pelo caminho normal.
+- **Nunca foi gravado de verdade pela tela antes do deploy**: todos os testes de gravação foram com o Mercado Livre simulado. Em aberto: se o Mercado Livre aceita trocar `family_name` de anúncio que já vendeu, e se campo de vários valores entra por `PUT` no formato `values: [{ name }]` (é o formato que a criação aceita).
+- Pra testar localmente sem risco: interceptar o axios pra responder toda chamada que não seja GET. O interceptor precisa de `import axios from "axios"` **estático**; com `await import("axios")` o Node carrega outra cópia e a trava não pega nada (medido: 0 de 4 gravações seguradas).
+
 ### Financeiro vs Contas a pagar/receber
 
 These are deliberately separate and non-overlapping:

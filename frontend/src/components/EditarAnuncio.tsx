@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { fetchLojas, type Loja } from "../api/lojas";
 import {
   buscarAnuncio,
@@ -8,6 +8,8 @@ import {
   type AnuncioEditavel,
   type HistoricoSku,
 } from "../api/editarAnuncio";
+import { fetchHistoricoDeTextos, type CampoEditado, type HistoricoDeTextos } from "../api/editarAnuncioTextos";
+import { EditarAnuncioTextos } from "./EditarAnuncioTextos";
 import "./Repricing.css";
 import "./EditarAnuncio.css";
 
@@ -16,8 +18,29 @@ const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL
 // Chave usada pro SKU de anúncio sem variações nos campos de edição.
 const SEM_VARIACAO = 0;
 
+type Aba = "sku" | CampoEditado;
+
+const ABAS: { chave: Aba; nome: string }[] = [
+  { chave: "sku", nome: "SKU" },
+  { chave: "titulo", nome: "Título" },
+  { chave: "descricao", nome: "Descrição" },
+  { chave: "ficha", nome: "Ficha técnica" },
+];
+
+const NOME_DO_CAMPO: Record<CampoEditado, string> = { titulo: "Título", descricao: "Descrição", ficha: "Ficha técnica" };
+
 function textoDoCusto(custo: number | null): string {
   return custo === null ? "sem custo na planilha" : `custo ${moeda.format(custo)}`;
+}
+
+function resumoDoHistorico(h: HistoricoDeTextos, lado: "antes" | "depois"): string {
+  const v = h[lado];
+  if (h.campo === "ficha") return (v.campos ?? []).map((c) => `${c.nome}: ${c.valor ?? "(vazio)"}`).join("; ");
+  return v.texto || "(vazio)";
+}
+
+function cortar(texto: string, tamanho: number): string {
+  return texto.length > tamanho ? `${texto.slice(0, tamanho)}…` : texto;
 }
 
 export function EditarAnuncio() {
@@ -33,16 +56,32 @@ export function EditarAnuncio() {
   const [aviso, setAviso] = useState<string | null>(null);
   const [historico, setHistorico] = useState<HistoricoSku[]>([]);
 
+  const [aba, setAba] = useState<Aba>("sku");
+  // As três abas de texto dividem um componente só, que fica montado (escondido)
+  // enquanto a aba SKU está aberta: assim o que foi digitado não se perde na
+  // troca de aba. "abaDeTexto" lembra qual delas mostrar.
+  const [abaDeTexto, setAbaDeTexto] = useState<CampoEditado>("titulo");
+  const [textosAbertos, setTextosAbertos] = useState(false);
+  // Muda a cada busca: buscar o mesmo anúncio de novo relê os textos.
+  const [busca, setBusca] = useState(0);
+  const [historicoTextos, setHistoricoTextos] = useState<HistoricoDeTextos[]>([]);
+  const [preencher, setPreencher] = useState<HistoricoDeTextos | null>(null);
+
   function recarregarHistorico() {
     fetchHistoricoSku().then(setHistorico).catch(() => undefined);
   }
+
+  const recarregarHistoricoTextos = useCallback(() => {
+    fetchHistoricoDeTextos().then(setHistoricoTextos).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     fetchLojas()
       .then(setLojas)
       .catch(() => setErro("Não consegui carregar as lojas."));
     recarregarHistorico();
-  }, []);
+    recarregarHistoricoTextos();
+  }, [recarregarHistoricoTextos]);
 
   function limparEdicao() {
     setNovos({});
@@ -50,22 +89,61 @@ export function EditarAnuncio() {
     setConfirmando(false);
   }
 
-  async function buscar(e: FormEvent) {
-    e.preventDefault();
-    if (lojaId === "" || !codigo.trim()) return;
+  function abrirAba(nova: Aba) {
+    setAba(nova);
+    if (nova !== "sku") {
+      setAbaDeTexto(nova);
+      setTextosAbertos(true);
+    }
+  }
+
+  async function carregar(loja: number, anuncioBuscado: string) {
     setOcupado(true);
     setErro(null);
     setAviso(null);
     setAnuncio(null);
     limparEdicao();
     try {
-      setAnuncio(await buscarAnuncio(lojaId, codigo));
+      setAnuncio(await buscarAnuncio(loja, anuncioBuscado));
+      setBusca((b) => b + 1);
     } catch (err) {
       setErro(err instanceof Error ? err.message : "Falha ao buscar o anúncio.");
     } finally {
       setOcupado(false);
     }
   }
+
+  function buscar(e: FormEvent) {
+    e.preventDefault();
+    if (lojaId === "" || !codigo.trim()) return;
+    setPreencher(null);
+    void carregar(lojaId, codigo);
+  }
+
+  // "Usar o de antes": abre o anúncio na aba certa com o texto antigo já no
+  // editor. Não grava nada sozinho — a pessoa confere e grava pelo caminho normal.
+  function usarODeAntes(h: HistoricoDeTextos) {
+    setLojaId(h.lojaId);
+    setCodigo(h.itemId);
+    setPreencher(h);
+    abrirAba(h.campo);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    void carregar(h.lojaId, h.itemId);
+  }
+
+  const preenchimentoUsado = useCallback(() => setPreencher(null), []);
+
+  // Depois de gravar um texto: o histórico ganha linha nova e o título do
+  // cartão da aba SKU pode ter mudado.
+  const lojaAberta = anuncio?.lojaId;
+  const itemAberto = anuncio?.itemId;
+  const textoGravado = useCallback(() => {
+    recarregarHistoricoTextos();
+    if (lojaAberta === undefined || itemAberto === undefined) return;
+    buscarAnuncio(lojaAberta, itemAberto)
+      .then((novo) => setAnuncio((a) => (a && a.lojaId === novo.lojaId && a.itemId === novo.itemId ? novo : a)))
+      .catch(() => undefined);
+  }, [recarregarHistoricoTextos, lojaAberta, itemAberto]);
 
   function digitar(chave: number, valor: string) {
     setNovos((n) => ({ ...n, [chave]: valor }));
@@ -98,6 +176,20 @@ export function EditarAnuncio() {
     .map((l) => ({ ...l, novo: (novos[l.chave] ?? "").trim() }))
     .filter((l) => l.novo && l.novo !== l.sku);
 
+  // Uma gravação que foi em várias cores da família vira uma linha só. As
+  // linhas chegam da mais nova pra mais antiga; a primeira gravada do lote (a
+  // cor que estava aberta na tela) é a última do grupo.
+  const lotesDeTextos = useMemo(() => {
+    const porLote = new Map<string, HistoricoDeTextos[]>();
+    for (const h of historicoTextos) {
+      const chave = h.loteId ?? `sem-lote-${h.id}`;
+      const grupo = porLote.get(chave);
+      if (grupo) grupo.push(h);
+      else porLote.set(chave, [h]);
+    }
+    return Array.from(porLote.values()).map((grupo) => ({ principal: grupo[grupo.length - 1], quantos: grupo.length }));
+  }, [historicoTextos]);
+
   async function salvar() {
     if (!anuncio || mudancas.length === 0) return;
     setOcupado(true);
@@ -129,7 +221,10 @@ export function EditarAnuncio() {
         <div>
           <span className="rp-eyebrow">Mercado Livre</span>
           <h1>Editar anúncio</h1>
-          <p>Troque o SKU de um anúncio pela API oficial. Nada muda sem você confirmar, e preço, estoque e fotos não são tocados.</p>
+          <p>
+            Troque o SKU, o título, a descrição e a ficha técnica de um anúncio pela API oficial. Nada muda sem você confirmar, e preço,
+            estoque e fotos não são tocados.
+          </p>
         </div>
       </header>
 
@@ -160,15 +255,45 @@ export function EditarAnuncio() {
         </button>
       </form>
 
+      <nav className="rp-abas" role="tablist" aria-label="O que editar no anúncio">
+        {ABAS.map((a) => (
+          <button
+            key={a.chave}
+            type="button"
+            role="tab"
+            aria-selected={aba === a.chave}
+            className={aba === a.chave ? "rp-aba-ativa" : ""}
+            onClick={() => abrirAba(a.chave)}
+          >
+            {a.nome}
+          </button>
+        ))}
+      </nav>
+
       {erro && (
         <div className="rp-faixa rp-faixa-erro" role="alert">
           {erro}
         </div>
       )}
-      {aviso && <div className="rp-faixa rp-faixa-ok">{aviso}</div>}
+      {aviso && aba === "sku" && <div className="rp-faixa rp-faixa-ok">{aviso}</div>}
       {ocupado && <div className="rp-vazio">Aguarde…</div>}
+      {!anuncio && !ocupado && !erro && <div className="rp-vazio">Escolha a loja e busque um anúncio para começar.</div>}
 
-      {anuncio && (
+      {anuncio && textosAbertos && (
+        <div className="ea-textos" style={aba === "sku" ? { display: "none" } : undefined}>
+          <EditarAnuncioTextos
+            key={`${anuncio.lojaId}-${anuncio.itemId}-${busca}`}
+            lojaId={anuncio.lojaId}
+            itemId={anuncio.itemId}
+            aba={abaDeTexto}
+            preencher={preencher}
+            aoUsarPreenchimento={preenchimentoUsado}
+            aoGravar={textoGravado}
+          />
+        </div>
+      )}
+
+      {anuncio && aba === "sku" && (
         <div className="rp-cartao">
           <div className="ea-anuncio">
             {anuncio.foto && <img src={anuncio.foto} alt="" />}
@@ -236,9 +361,9 @@ export function EditarAnuncio() {
         </div>
       )}
 
-      {historico.length > 0 && (
+      {aba === "sku" && historico.length > 0 && (
         <div className="rp-cartao ea-rolagem">
-          <strong>Últimas trocas</strong>
+          <strong>Últimas trocas de SKU</strong>
           <table className="ea-historico">
             <thead>
               <tr>
@@ -261,6 +386,51 @@ export function EditarAnuncio() {
                   <td>{h.skuNovo}</td>
                 </tr>
               ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {aba !== "sku" && lotesDeTextos.length > 0 && (
+        <div className="rp-cartao ea-rolagem">
+          <strong>Últimas trocas de título, descrição e ficha</strong>
+          <table className="ea-historico">
+            <thead>
+              <tr>
+                <th>Quando</th>
+                <th>Quem</th>
+                <th>Loja</th>
+                <th>Anúncio</th>
+                <th>O quê</th>
+                <th>Antes</th>
+                <th>Depois</th>
+                <th aria-label="Ação" />
+              </tr>
+            </thead>
+            <tbody>
+              {lotesDeTextos.map(({ principal: h, quantos }) => {
+                const antes = resumoDoHistorico(h, "antes");
+                const depois = resumoDoHistorico(h, "depois");
+                return (
+                  <tr key={h.id}>
+                    <td>{new Date(h.criadoEm).toLocaleString("pt-BR")}</td>
+                    <td>{h.usuarioNome ?? "—"}</td>
+                    <td>{h.lojaNome}</td>
+                    <td>
+                      {h.itemId}
+                      {quantos > 1 && <small className="ea-selo">+{quantos - 1} da família</small>}
+                    </td>
+                    <td>{NOME_DO_CAMPO[h.campo]}</td>
+                    <td title={cortar(antes, 1200)}>{cortar(antes, 70)}</td>
+                    <td title={cortar(depois, 1200)}>{cortar(depois, 70)}</td>
+                    <td>
+                      <button type="button" className="rp-botao ea-botao-pequeno" onClick={() => usarODeAntes(h)} disabled={ocupado}>
+                        Usar o de antes
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
