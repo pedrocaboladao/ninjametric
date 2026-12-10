@@ -13,6 +13,7 @@ import {
   MlItemFull,
   atualizarFichaDoItem,
   trocarDescricaoDoItem,
+  trocarTituloDoItem,
   getItemDescriptionComToken,
 } from "./mercadoLivreItems";
 
@@ -236,6 +237,7 @@ export async function listarHistoricoSku(lojasPermitidas?: number[]): Promise<Hi
 export interface ConteudoDoAnuncio {
   itemId: string;
   titulo: string;
+  familia: string | null;
   descricao: string;
   ficha: Array<{ id: string; nome: string; valor: string | null }>;
 }
@@ -247,6 +249,7 @@ export async function lerConteudo(lojaId: number, entrada: string): Promise<Cont
   return {
     itemId,
     titulo: item.title,
+    familia: item.family_name ?? null,
     descricao,
     ficha: (item.attributes ?? []).map((a) => ({ id: a.id, nome: a.name ?? a.id, valor: a.value_name ?? null })),
   };
@@ -255,11 +258,15 @@ export async function lerConteudo(lojaId: number, entrada: string): Promise<Cont
 export async function alterarConteudo(
   lojaId: number,
   itemId: string,
-  pedido: { descricao?: string; atributos?: Array<{ id: string; value_name: string }> }
+  pedido: { titulo?: string; descricao?: string; atributos?: Array<{ id: string; value_name: string }> }
 ): Promise<ConteudoDoAnuncio> {
   await lojaDoMercadoLivre(lojaId);
   if (!/^MLB\d+$/.test(itemId)) throw new Error("Código de anúncio inválido.");
-  if (!pedido.descricao && !pedido.atributos?.length) throw new Error("Nada pra alterar.");
+  if (!pedido.titulo && !pedido.descricao && !pedido.atributos?.length) throw new Error("Nada pra alterar.");
+  if (pedido.titulo) {
+    const item = await lerItem(lojaId, itemId);
+    await trocarTituloDoItem(lojaId, itemId, pedido.titulo, Boolean(item.family_name));
+  }
   if (pedido.atributos?.length) {
     if (pedido.atributos.some((a) => a.id === "SELLER_SKU")) {
       throw new Error("O SKU muda pela tela de SKU, não por aqui.");
