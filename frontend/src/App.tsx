@@ -18,6 +18,7 @@ import { GeradorEan } from "./components/GeradorEan";
 import { Promocoes } from "./components/Promocoes";
 import { Repricing } from "./components/Repricing";
 import { CurvaAbc } from "./components/CurvaAbc";
+import { ExcluirAnuncios } from "./components/ExcluirAnuncios";
 import { EditarAnuncio } from "./components/EditarAnuncio";
 import { EditorFotos } from "./components/EditorFotos";
 import { CentralPromocoes } from "./components/CentralPromocoes";
@@ -45,7 +46,7 @@ import { usePerguntas } from "./hooks/usePerguntas";
 import { useMensagensNaoLidas } from "./hooks/useMensagensNaoLidas";
 import { useAgendaPendentes } from "./hooks/useAgendaPendentes";
 import { checarSessao, logout } from "./api/session";
-import { temPermissao, temLojaLiberada } from "./constants/modulos";
+import { temPermissao, temLojaLiberada, podeExcluirAnuncios } from "./constants/modulos";
 import type { Usuario } from "./types/usuarios";
 import "./App.css";
 
@@ -56,6 +57,7 @@ const VIEWS_VALIDAS: View[] = [
   "clonar",
   "editar_anuncio",
   "editor_fotos",
+  "excluir_anuncios",
   "produtos",
   "correcoes",
   "ean",
@@ -117,6 +119,7 @@ const VIEWS_ABERTAS: View[] = ["editor_fotos"];
 const VIEWS_DE_QUEM_TEM_LOJA: View[] = ["editar_anuncio", "central_promocoes"];
 
 function podeVer(usuario: Usuario, view: View): boolean {
+  if (view === "excluir_anuncios") return podeExcluirAnuncios(usuario);
   if (VIEWS_ABERTAS.includes(view)) return true;
   if (VIEWS_DE_QUEM_TEM_LOJA.includes(view)) return temLojaLiberada(usuario);
   return temPermissao(usuario, permissaoDaView(view));
@@ -287,6 +290,7 @@ function AppAutenticado({ usuario, onSair }: { usuario: Usuario; onSair: () => v
         {view === "promocoes" && temPermissao(usuario, "promocoes") && <Promocoes />}
         {view === "repricing" && temPermissao(usuario, "repricing") && <Repricing />}
         {view === "curva_abc" && temPermissao(usuario, "curva_abc") && <CurvaAbc />}
+        {view === "excluir_anuncios" && podeExcluirAnuncios(usuario) && <ExcluirAnuncios usuario={usuario} />}
         {view === "pesquisa" && temPermissao(usuario, "pesquisa") && <PesquisaMercado />}
         {view === "tarefas" && temPermissao(usuario, "tarefas") && <Tarefas />}
         {view === "funcionarios" && temPermissao(usuario, "funcionarios") && <Funcionarios />}

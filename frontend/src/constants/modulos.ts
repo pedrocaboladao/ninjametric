@@ -51,3 +51,14 @@ export function temPermissao(usuario: { admin: boolean; permissoes: string[] } |
 export function temLojaLiberada(usuario: { admin: boolean; todasLojas: boolean; lojas: number[] }): boolean {
   return usuario.admin || usuario.todasLojas || usuario.lojas.length > 0;
 }
+
+// "Excluir anúncios" não tem volta: cada um só nas lojas MARCADAS no cadastro
+// (ser admin ou "todas as lojas" não basta); só o dono pode em todas. Sem
+// caixinha na tela de Usuários. O servidor confere (routes/excluirAnuncios.ts).
+export function podeExcluirNaLoja(usuario: { username: string; lojas: number[] }, lojaId: number): boolean {
+  return usuario.username === "pedroca" || usuario.lojas.includes(lojaId);
+}
+
+export function podeExcluirAnuncios(usuario: { username: string; lojas: number[] }): boolean {
+  return usuario.username === "pedroca" || usuario.lojas.length > 0;
+}

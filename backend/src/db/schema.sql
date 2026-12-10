@@ -2509,3 +2509,22 @@ CREATE TABLE IF NOT EXISTS anuncio_conteudo_historico (
   usuario_nome TEXT,
   criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Anúncios excluídos pela tela "Excluir anúncios". Exclusão no Mercado Livre
+-- não tem volta: "retrato" guarda o anúncio inteiro e a descrição de antes.
+CREATE TABLE IF NOT EXISTS anuncio_exclusoes (
+  id SERIAL PRIMARY KEY,
+  loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,
+  titulo TEXT,
+  sku TEXT,
+  preco NUMERIC(12, 2),
+  situacao_antes TEXT,
+  vendidos INTEGER,
+  retrato JSONB NOT NULL,
+  resultado TEXT NOT NULL,
+  erro TEXT,
+  usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+  usuario_nome TEXT,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);

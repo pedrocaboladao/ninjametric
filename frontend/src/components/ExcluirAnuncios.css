@@ -1,0 +1,99 @@
+/* Tela "Excluir anúncios". Usa o tema claro .rp (Repricing.css); aqui só o que é dela. */
+.rp.ex {
+  min-height: 0;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ex-filtros {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.ex-entrada {
+  font: inherit;
+  font-size: 14px;
+  color: var(--rp-texto);
+  background: var(--rp-cartao);
+  border: 1px solid var(--rp-borda-forte);
+  border-radius: 8px;
+  padding: 8px 12px;
+  outline: none;
+  min-width: 0;
+}
+
+.ex-entrada:focus {
+  border-color: var(--rp-coral-forte);
+}
+
+.ex-codigos {
+  width: 100%;
+  min-height: 70px;
+  resize: vertical;
+}
+
+.ex-rolagem {
+  overflow-x: auto;
+}
+
+.ex-tabela {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.ex-tabela th,
+.ex-tabela td {
+  text-align: left;
+  padding: 7px 8px;
+  border-top: 1px solid var(--rp-borda);
+  vertical-align: middle;
+}
+
+.ex-tabela img {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #fff;
+  border: 1px solid var(--rp-borda);
+}
+
+.ex-titulo {
+  min-width: 220px;
+  overflow-wrap: anywhere;
+}
+
+.ex-vendeu {
+  color: var(--rp-ruim);
+  font-weight: 600;
+}
+
+.ex-barra {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ex-botao-excluir {
+  background: #c62828;
+  border-color: #c62828;
+  color: #fff;
+}
+
+.ex-botao-excluir:disabled {
+  opacity: 0.5;
+}
+
+.ex-erros {
+  max-height: 220px;
+  overflow-y: auto;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}

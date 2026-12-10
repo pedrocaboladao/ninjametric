@@ -3,6 +3,7 @@ import {
   IconChart,
   IconQuestion,
   IconCopy,
+  IconTrash,
   IconImage,
   IconStore,
   IconTasks,
@@ -31,7 +32,7 @@ import {
   IconRefresh,
 } from "./icons";
 import type { Usuario } from "../types/usuarios";
-import { temPermissao, temLojaLiberada } from "../constants/modulos";
+import { temPermissao, temLojaLiberada, podeExcluirAnuncios } from "../constants/modulos";
 
 export type View =
   | "dashboard"
@@ -39,6 +40,7 @@ export type View =
   | "clonar"
   | "editar_anuncio"
   | "editor_fotos"
+  | "excluir_anuncios"
   | "produtos"
   | "financeiro"
   | "financeiro_shopee"
@@ -552,6 +554,15 @@ export function Sidebar({ view, onChangeView, perguntasPendentes, mensagensNaoLi
                   <IconImage size={16} />
                   <span>Editor de Fotos</span>
                 </button>
+                {podeExcluirAnuncios(usuario) && (
+                  <button
+                    className={`sidebar-item ${view === "excluir_anuncios" ? "sidebar-item-ativo" : ""}`}
+                    onClick={() => trocarView("excluir_anuncios")}
+                  >
+                    <IconTrash size={16} />
+                    <span>Excluir Anúncios</span>
+                  </button>
+                )}
                 {podeProdutos && (
                   <button
                     className={`sidebar-item ${view === "produtos" ? "sidebar-item-ativo" : ""}`}

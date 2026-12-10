@@ -48,6 +48,7 @@ import { repricingRouter } from "./routes/repricing";
 import { curvaAbcRouter } from "./routes/curvaAbc";
 import { editarAnuncioRouter } from "./routes/editarAnuncio";
 import { editorFotosRouter } from "./routes/editorFotos";
+import { excluirAnunciosRouter } from "./routes/excluirAnuncios";
 import { centralPromocoesRouter } from "./routes/centralPromocoes";
 import { agentesRouter } from "./routes/agentes";
 import { whatsappRouter } from "./routes/whatsapp";
@@ -167,6 +168,7 @@ app.use("/api/editar-anuncio", requireAuth, editarAnuncioRouter);
 // Editor de fotos: aberto a todo usuário logado (pedido do dono), sem
 // permissão de módulo. A rota confere a loja de cada pedido.
 app.use("/api/editor-fotos", requireAuth, editorFotosRouter);
+app.use("/api/excluir-anuncios", requireAuth, excluirAnunciosRouter); // cada um só nas lojas marcadas (ver a rota)
 // Admin-only (mesmo padrão de /api/usuarios) — não é módulo comum, não
 // aparece como checkbox liberável pra equipe.
 app.use("/api/agentes", requireAuth, requireAdmin, agentesRouter);

@@ -112,6 +112,14 @@ A tela Editar anúncio (`EditarAnuncio.tsx`) tem quatro abas: SKU (a original) e
 - **Nunca foi gravado de verdade pela tela antes do deploy**: todos os testes de gravação foram com o Mercado Livre simulado. Em aberto: se o Mercado Livre aceita trocar `family_name` de anúncio que já vendeu, e se campo de vários valores entra por `PUT` no formato `values: [{ name }]` (é o formato que a criação aceita).
 - Pra testar localmente sem risco: interceptar o axios pra responder toda chamada que não seja GET. O interceptor precisa de `import axios from "axios"` **estático**; com `await import("axios")` o Node carrega outra cópia e a trava não pega nada (medido: 0 de 4 gravações seguradas).
 
+### Excluir anúncios
+
+`excluirAnunciosService.ts` + `routes/excluirAnuncios.ts` + `ExcluirAnuncios.tsx`. Exclusão no Mercado Livre é `PUT /items/{id}` com `status: "closed"` e depois `deleted: "true"` — **não tem volta**. Por isso:
+
+- Cada um só exclui nas lojas **marcadas** no cadastro (`usuario.lojas`) — admin ou "todas as lojas" não bastam, de propósito; o login `pedroca` pode em todas. Regra na rota e em `podeExcluirNaLoja`; não é módulo da tela de Usuários.
+- O anúncio inteiro e a descrição vão pra `anuncio_exclusoes.retrato` **antes** de qualquer mudança; se a cópia falhar, não exclui.
+- A tela pede a palavra EXCLUIR, avisa quantos marcados estão ativos ou já venderam e envia em lotes de 5.
+
 ### Financeiro vs Contas a pagar/receber
 
 These are deliberately separate and non-overlapping:
