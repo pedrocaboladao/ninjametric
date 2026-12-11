@@ -180,3 +180,27 @@
 .rp-tabela .rp-num .cp-recado {
   margin-left: auto;
 }
+
+/* Recortes da lista ("Mostrar: todos, prontos, com problema...") */
+.cp-barra.cp-visoes {
+  padding-top: 0;
+  gap: 6px;
+}
+
+/* Aviso de quem não foi gravado, juntado por motivo */
+.cp-falhas {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cp-falhas ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.cp-falhas small {
+  opacity: 0.8;
+  overflow-wrap: anywhere;
+}

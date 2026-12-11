@@ -233,7 +233,13 @@ function situacaoDe(status: string | undefined): Situacao {
   return "fora";
 }
 
-function montarLinha(itemId: string, info: MlItemBasicInfo | undefined, naCampanha: ItemNaCampanhaMl | null): LinhaDaCentral {
+function montarLinha(
+  itemId: string,
+  info: MlItemBasicInfo | undefined,
+  naCampanha: ItemNaCampanhaMl | null,
+  // a consulta da situação falhou: não é o mesmo que "o Mercado Livre não aceita"
+  leituraFalhou = false
+): LinhaDaCentral {
   const skus = info ? skusDoAnuncio(info) : [];
   const situacao = situacaoDe(naCampanha?.status);
   return {
@@ -250,7 +256,9 @@ function montarLinha(itemId: string, info: MlItemBasicInfo | undefined, naCampan
           ? "Anúncio não encontrado nessa loja."
           : info.status && info.status !== "active"
             ? "O anúncio não está ativo."
-            : "O Mercado Livre não aceita esse anúncio nessa campanha (reputação, condição ou exposição do anúncio).",
+            : leituraFalhou
+              ? "Não consegui ler a situação desse anúncio no Mercado Livre agora. Atualize a lista e tente de novo."
+              : "O Mercado Livre não aceita esse anúncio nessa campanha (reputação, condição ou exposição do anúncio).",
     precoCheio: naCampanha?.precoCheio ?? info?.original_price ?? info?.price ?? null,
     precoTabela: precoDeTabela(info, skus),
     precoPromocional: naCampanha?.precoPromocional ?? null,
@@ -330,12 +338,13 @@ async function linhasComSituacao(lojaId: number, promotionId: string, ids: strin
   const info = await infoDosAnuncios(lojaId, ids);
   return comLimite(ids, 6, async (itemId) => {
     let naCampanha: ItemNaCampanhaMl | null = null;
+    let leituraFalhou = false;
     try {
       naCampanha = await consultarItemNaCampanha(lojaId, promotionId, itemId);
     } catch {
-      naCampanha = null;
+      leituraFalhou = true;
     }
-    return montarLinha(itemId, info.get(itemId), naCampanha);
+    return montarLinha(itemId, info.get(itemId), naCampanha, leituraFalhou);
   });
 }
 
@@ -349,26 +358,42 @@ async function linhasComSituacao(lojaId: number, promotionId: string, ids: strin
 // vez), como em procurarAnuncios.
 //
 // A lista de códigos fica guardada alguns minutos por loja+campanha, pra as
-// páginas seguintes saírem da mesma ordem sem ler tudo de novo. Quem entra na
-// campanha no meio disso continua na lista guardada, mas a página traz a
-// situação de AGORA ("Na campanha"), então não entra duas vezes.
+// páginas seguintes saírem da mesma ordem sem ler tudo de novo (a tela tem
+// "Carregar todos", que pede página atrás de página). Quem entra na campanha no
+// meio disso NÃO é tirado da lista guardada, senão as páginas mudariam de lugar
+// e a tela pularia anúncios: fica anotado em "entraram", some das páginas e sai
+// da conta do total.
 export const PAGINA_DE_FORA = 50;
 const FORA_VALIDADE_MS = 10 * 60 * 1000;
 const DIAS_DE_VENDA_PRA_ORDENAR = 60;
-const listasDeFora = new Map<string, { ids: string[]; em: number }>();
+interface ListaDeFora {
+  ids: string[];
+  em: number;
+  entraram: Set<string>;
+}
+const listasDeFora = new Map<string, ListaDeFora>();
 
 export interface PaginaDeFora {
-  // Quantos anúncios ativos da loja estão fora da campanha.
+  // Quantos anúncios ativos da loja estão fora da campanha agora.
   total: number;
+  // Quantas páginas a lista guardada tem (pra tela saber quando parar de pedir).
+  paginas: number;
   pagina: number;
   porPagina: number;
   linhas: LinhaDaCentral[];
 }
 
-async function codigosDeFora(lojaId: number, mlUserId: number, promotionId: string, refazer: boolean): Promise<string[]> {
+// Chamado quando um anúncio entra na campanha por aqui: ele deixa de contar
+// como "fora" na lista guardada dessa loja+campanha.
+function anotarQueEntrou(lojaId: number, promotionId: string, itemId: string): void {
+  const lista = listasDeFora.get(`${lojaId}|${promotionId}`);
+  if (lista && lista.ids.includes(itemId)) lista.entraram.add(itemId);
+}
+
+async function codigosDeFora(lojaId: number, mlUserId: number, promotionId: string, refazer: boolean): Promise<ListaDeFora> {
   const chave = `${lojaId}|${promotionId}`;
   const guardada = listasDeFora.get(chave);
-  if (!refazer && guardada && Date.now() - guardada.em < FORA_VALIDADE_MS) return guardada.ids;
+  if (!refazer && guardada && Date.now() - guardada.em < FORA_VALIDADE_MS) return guardada;
 
   const [ativos, noAr, programados] = await Promise.all([
     listarItensAtivos(lojaId, mlUserId),
@@ -400,8 +425,9 @@ async function codigosDeFora(lojaId: number, mlUserId: number, promotionId: stri
   if (listasDeFora.size > 200) {
     for (const [k, v] of listasDeFora) if (Date.now() - v.em >= FORA_VALIDADE_MS) listasDeFora.delete(k);
   }
-  listasDeFora.set(chave, { ids: fora, em: Date.now() });
-  return fora;
+  const nova: ListaDeFora = { ids: fora, em: Date.now(), entraram: new Set() };
+  listasDeFora.set(chave, nova);
+  return nova;
 }
 
 export async function listarForaDaCampanha(
@@ -413,13 +439,24 @@ export async function listarForaDaCampanha(
   const loja = await lojaDoMl(lojaId);
   const promotionId = validarPromotionId(promotionIdBruto);
   const pagina = Number.isInteger(Number(paginaBruta)) && Number(paginaBruta) >= 0 ? Number(paginaBruta) : 0;
-  const fora = await codigosDeFora(lojaId, loja.ml_user_id as number, promotionId, refazer);
-  const ids = fora.slice(pagina * PAGINA_DE_FORA, (pagina + 1) * PAGINA_DE_FORA);
+  const lista = await codigosDeFora(lojaId, loja.ml_user_id as number, promotionId, refazer);
+  // Quem está lendo as páginas seguintes segura a mesma lista: se ela vencesse
+  // no meio de um "Carregar todos", a ordem mudaria e a tela pularia anúncios.
+  if (pagina > 0) lista.em = Date.now();
+  const ids = lista.ids
+    .slice(pagina * PAGINA_DE_FORA, (pagina + 1) * PAGINA_DE_FORA)
+    .filter((id) => !lista.entraram.has(id));
+  const linhas = ids.length > 0 ? await linhasComSituacao(lojaId, promotionId, ids) : [];
+  // Entrou na campanha por outro caminho (pelo Mercado Livre, por outra pessoa)
+  // desde que a lista foi montada: também deixa de ser "fora".
+  const dentro = (l: LinhaDaCentral) => l.situacao === "na_campanha" || l.situacao === "programado";
+  for (const l of linhas) if (dentro(l)) lista.entraram.add(l.itemId);
   return {
-    total: fora.length,
+    total: lista.ids.length - lista.entraram.size,
+    paginas: Math.ceil(lista.ids.length / PAGINA_DE_FORA),
     pagina,
     porPagina: PAGINA_DE_FORA,
-    linhas: ids.length > 0 ? await linhasComSituacao(lojaId, promotionId, ids) : [],
+    linhas: linhas.filter((l) => !dentro(l)),
   };
 }
 
@@ -670,13 +707,13 @@ export async function aplicarPrecos(
       const percentual = (1 - preco / precoCheio) * 100;
       if (preco >= precoCheio) return falha("O preço promocional precisa ser menor que o preço cheio.");
       if (percentual < PERCENTUAL_MINIMO - 0.05 || percentual > PERCENTUAL_MAXIMO + 0.05) {
-        return falha(`O desconto ficou em ${percentual.toFixed(1)}%. O Mercado Livre aceita de ${PERCENTUAL_MINIMO}% a ${PERCENTUAL_MAXIMO}%.`);
+        return falha(`O desconto ficou em ${percentual.toFixed(1).replace(".", ",")}%. O Mercado Livre aceita de ${PERCENTUAL_MINIMO}% a ${PERCENTUAL_MAXIMO}%.`);
       }
       if (agora.precoMinimo !== null && preco < agora.precoMinimo - 0.005) {
-        return falha(`Preço abaixo do mínimo que o Mercado Livre aceita nesse anúncio (R$ ${agora.precoMinimo.toFixed(2)}).`);
+        return falha(`Preço abaixo do mínimo que o Mercado Livre aceita nesse anúncio (R$ ${agora.precoMinimo.toFixed(2).replace(".", ",")}).`);
       }
       if (agora.precoMaximo !== null && preco > agora.precoMaximo + 0.005) {
-        return falha(`Preço acima do máximo que o Mercado Livre aceita nesse anúncio (R$ ${agora.precoMaximo.toFixed(2)}).`);
+        return falha(`Preço acima do máximo que o Mercado Livre aceita nesse anúncio (R$ ${agora.precoMaximo.toFixed(2).replace(".", ",")}).`);
       }
 
       const jaEsta = agora.status === "started" || agora.status === "pending";
@@ -699,6 +736,7 @@ export async function aplicarPrecos(
       if (acao !== "igual") {
         await registrar(usuario, lojaId, campanha, itemId, titulo, acao, precoCheio, agora.precoPromocional, gravado);
       }
+      anotarQueEntrou(lojaId, promotionId, itemId);
       return { itemId, ok: true, acao, erro: null, linha: montarLinha(itemId, item, { ...depois, precoPromocional: gravado }) };
     } catch (err) {
       return falha(mensagemDoMl(err));
@@ -732,6 +770,8 @@ export async function tirarDaCampanha(
         }
       }
       await esquecerItem(lojaId, promotionId, itemId);
+      // Saiu: se a lista guardada de "quem está fora" o dava como entrado, volta a contar.
+      listasDeFora.get(`${lojaId}|${promotionId}`)?.entraram.delete(itemId);
       const titulo = item?.title ?? itemId;
       if (estava) {
         await registrar(usuario, lojaId, campanha, itemId, titulo, "saiu", agora?.precoCheio ?? null, agora?.precoPromocional ?? null, null);

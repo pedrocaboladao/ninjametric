@@ -13,6 +13,7 @@ import {
   type LinhaDaCentral,
   type MargemDaCentral,
   type HistoricoDaCentral,
+  type PaginaDeFora,
 } from "../api/centralPromocoes";
 import "./Repricing.css";
 import "./CentralPromocoes.css";
@@ -21,6 +22,8 @@ const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL
 const POR_PAGINA = 25;
 // Anúncios por pedido de gravação (o servidor aceita até 25).
 const LEVA = 20;
+// Anúncios por pedido de margem (o servidor responde até 60).
+const LEVA_DE_MARGEM = 50;
 const DESCONTO_MINIMO = 5;
 const DESCONTO_MAXIMO = 70;
 
@@ -28,6 +31,8 @@ type Aba = "campanha" | "adicionar";
 // "fora" não é busca: é a lista dos anúncios ativos da loja que não estão na
 // campanha, pra colocar sem ter que colar código.
 type ModoBusca = "fora" | "codigos" | "sku" | "titulo";
+// Recortes da lista, pra achar os anúncios no meio de centenas.
+type Visao = "prontos" | "problema" | "sem_tabela" | "recusados";
 
 const NOME_DA_SITUACAO: Record<string, { texto: string; classe: string }> = {
   na_campanha: { texto: "Na campanha", classe: "rp-status-bom" },
@@ -73,6 +78,12 @@ function problemaDoPreco(linha: LinhaDaCentral, preco: number | null): string | 
   return null;
 }
 
+// O mesmo motivo de recusa vem com um valor diferente em cada anúncio ("máximo
+// R$ 777,05"); sem o número, dá pra juntar os iguais no aviso.
+function motivoSemNumeros(erro: string): string {
+  return erro.replace(/R\$\s?[\d.,]*\d/g, "R$ …").replace(/[\d.,]*\d%/g, "…%");
+}
+
 function dataCurta(iso: string | null): string {
   return iso ? new Date(iso).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }) : "—";
 }
@@ -91,7 +102,10 @@ export function CentralPromocoes() {
   const [modoBusca, setModoBusca] = useState<ModoBusca>("fora");
   const [textoBusca, setTextoBusca] = useState("");
   // Lista de "quem está fora": quantos são e qual a próxima página a pedir.
-  const [fora, setFora] = useState<{ total: number; proxima: number } | null>(null);
+  const [fora, setFora] = useState<{ total: number; proxima: number; paginas: number } | null>(null);
+  // Recorte da lista. Os códigos são fotografados na hora do clique: senão o
+  // anúncio sumiria da frente da pessoa enquanto ela corrige o preço dele.
+  const [visao, setVisao] = useState<{ tipo: Visao; ids: Set<string> } | null>(null);
 
   // Preço digitado em cada anúncio (texto, como a pessoa digitou).
   const [digitados, setDigitados] = useState<Record<string, string>>({});
@@ -103,7 +117,13 @@ export function CentralPromocoes() {
   const [descontoEmMassa, setDescontoEmMassa] = useState("");
 
   const [confirmando, setConfirmando] = useState<"gravar" | "tirar" | null>(null);
-  const [andamento, setAndamento] = useState<{ feitos: number; total: number } | null>(null);
+  const [andamento, setAndamento] = useState<{ tipo: "gravando" | "lendo" | "margem"; feitos: number; total: number } | null>(null);
+  // Quem o Mercado Livre recusou na última gravação (continuam na lista).
+  const [falhas, setFalhas] = useState<{ itemId: string; erro: string }[]>([]);
+  const [copiou, setCopiou] = useState(false);
+  // "Parar" de uma operação longa: ela para entre uma leva e outra.
+  const parar = useRef(false);
+  const [parando, setParando] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
@@ -135,6 +155,18 @@ export function CentralPromocoes() {
     setFiltro("");
     setPagina(0);
     setConfirmando(null);
+    setVisao(null);
+    setFalhas([]);
+  }
+
+  function comecarOperacaoLonga() {
+    parar.current = false;
+    setParando(false);
+  }
+
+  function pedirParada() {
+    parar.current = true;
+    setParando(true);
   }
 
   async function escolherLoja(valor: string) {
@@ -194,6 +226,8 @@ export function CentralPromocoes() {
       setAchados(resposta.linhas);
       setCortou(resposta.cortou);
       setPagina(0);
+      setVisao(null);
+      setFalhas([]);
       // Já vem marcado quem pode entrar: na maioria das vezes é o que se quer.
       setMarcados(new Set(resposta.linhas.filter((l) => l.situacao === "pode_entrar").map((l) => l.itemId)));
     } catch (err) {
@@ -203,8 +237,28 @@ export function CentralPromocoes() {
     }
   }
 
-  // Carrega uma página de "quem está fora". A primeira troca a lista da tela;
-  // as seguintes entram embaixo. Quem pode entrar já vem marcado, como na busca.
+  // Põe na tela uma página de "quem está fora". A primeira troca a lista; as
+  // seguintes entram embaixo. Quem pode entrar já vem marcado, como na busca.
+  function juntarFora(resposta: PaginaDeFora, paginaPedida: number) {
+    const podem = resposta.linhas.filter((l) => l.situacao === "pode_entrar").map((l) => l.itemId);
+    if (paginaPedida === 0) {
+      setAchados(resposta.linhas);
+      setMarcados(new Set(podem));
+      setPagina(0);
+      setFiltro("");
+      setVisao(null);
+      setFalhas([]);
+    } else {
+      setAchados((lista) => {
+        const ja = new Set((lista ?? []).map((l) => l.itemId));
+        return [...(lista ?? []), ...resposta.linhas.filter((l) => !ja.has(l.itemId))];
+      });
+      setMarcados((m) => new Set([...m, ...podem]));
+    }
+    setCortou(false);
+    setFora({ total: resposta.total, proxima: paginaPedida + 1, paginas: resposta.paginas });
+  }
+
   async function carregarFora(paginaPedida: number, refazer = false) {
     if (lojaId === "" || !promotionId) return;
     const pedido = pedidoAtual.current;
@@ -216,24 +270,44 @@ export function CentralPromocoes() {
       const resposta = await fetchForaDaCampanha(lojaId, promotionId, paginaPedida, refazer);
       // A pessoa trocou de loja ou de campanha enquanto lia: descarta.
       if (pedido !== pedidoAtual.current) return;
-      const podem = resposta.linhas.filter((l) => l.situacao === "pode_entrar").map((l) => l.itemId);
-      if (paginaPedida === 0) {
-        setAchados(resposta.linhas);
-        setMarcados(new Set(podem));
-        setPagina(0);
-        setFiltro("");
-      } else {
-        setAchados((lista) => {
-          const ja = new Set((lista ?? []).map((l) => l.itemId));
-          return [...(lista ?? []), ...resposta.linhas.filter((l) => !ja.has(l.itemId))];
-        });
-        setMarcados((m) => new Set([...m, ...podem]));
-      }
-      setCortou(false);
-      setFora({ total: resposta.total, proxima: paginaPedida + 1 });
+      juntarFora(resposta, paginaPedida);
     } catch (err) {
       if (pedido === pedidoAtual.current) setErro(err instanceof Error ? err.message : "Falha ao listar quem está fora da campanha.");
     } finally {
+      if (pedido === pedidoAtual.current) setOcupado(false);
+    }
+  }
+
+  // Traz o resto da lista de "quem está fora", página atrás de página, pra dar
+  // pra marcar todos. Dá pra parar no meio: o que já veio fica na tela e o
+  // botão continua de onde parou.
+  async function carregarTodos() {
+    if (lojaId === "" || !promotionId || !fora) return;
+    const pedido = pedidoAtual.current;
+    const { paginas, total } = fora;
+    let proxima = fora.proxima;
+    comecarOperacaoLonga();
+    setOcupado(true);
+    setErro(null);
+    setAviso(null);
+    setConfirmando(null);
+    try {
+      while (proxima < paginas && !parar.current) {
+        setAndamento({ tipo: "lendo", feitos: Math.min(proxima * 50, total), total });
+        const resposta = await fetchForaDaCampanha(lojaId, promotionId, proxima);
+        if (pedido !== pedidoAtual.current) return;
+        juntarFora(resposta, proxima);
+        proxima++;
+      }
+      if (proxima < paginas) setAviso("Parei de carregar. O que já veio está na lista, e “Carregar todos” continua de onde parou.");
+    } catch (err) {
+      if (pedido === pedidoAtual.current) {
+        setErro(
+          `${err instanceof Error ? err.message : "Falha ao listar quem está fora da campanha."} O que já veio está na lista; clique em “Carregar todos” pra continuar de onde parou.`
+        );
+      }
+    } finally {
+      setAndamento(null);
       if (pedido === pedidoAtual.current) setOcupado(false);
     }
   }
@@ -248,6 +322,8 @@ export function CentralPromocoes() {
     setPagina(0);
     setFiltro("");
     setConfirmando(null);
+    setVisao(null);
+    setFalhas([]);
     if (modo === "fora") void carregarFora(0);
   }
 
@@ -257,6 +333,8 @@ export function CentralPromocoes() {
     setPagina(0);
     setFiltro("");
     setConfirmando(null);
+    setVisao(null);
+    setFalhas([]);
     // "Adicionar" já abre mostrando quem está fora, sem a pessoa pedir.
     if (nova === "adicionar" && modoBusca === "fora" && fora === null) void carregarFora(0);
   }
@@ -284,11 +362,12 @@ export function CentralPromocoes() {
   const filtradas = useMemo(() => {
     const termo = filtro.trim().toLowerCase();
     if (!base) return [];
-    if (!termo) return base;
-    return base.filter(
+    const recorte = visao ? base.filter((l) => visao.ids.has(l.itemId)) : base;
+    if (!termo) return recorte;
+    return recorte.filter(
       (l) => l.titulo.toLowerCase().includes(termo) || l.itemId.toLowerCase().includes(termo) || (l.sku ?? "").toLowerCase().includes(termo)
     );
-  }, [base, filtro]);
+  }, [base, filtro, visao]);
 
   const totalPaginas = Math.max(1, Math.ceil(filtradas.length / POR_PAGINA));
   const paginaAtual = Math.min(pagina, totalPaginas - 1);
@@ -315,9 +394,25 @@ export function CentralPromocoes() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base, digitados, marcados, aba]);
 
-  const comPrecoInvalido = (base ?? []).filter(
-    (l) => l.itemId in digitados && digitados[l.itemId].trim() !== "" && problemaDoPreco(l, lerPreco(digitados[l.itemId])) !== null
-  ).length;
+  const precoInvalido = (l: LinhaDaCentral) =>
+    l.itemId in digitados && digitados[l.itemId].trim() !== "" && problemaDoPreco(l, lerPreco(digitados[l.itemId])) !== null;
+  const comPrecoInvalido = (base ?? []).filter(precoInvalido).length;
+  // Com problema: preço digitado fora da regra, ou recusado na última gravação.
+  const comProblema = (base ?? []).filter((l) => precoInvalido(l) || recados[l.itemId]?.ok === false);
+  const semTabela = (base ?? []).filter((l) => l.situacao !== "fora" && l.precoTabela === null);
+
+  function escolherVisao(tipo: Visao | null) {
+    setPagina(0);
+    if (tipo === null) {
+      setVisao(null);
+      return;
+    }
+    const ids =
+      tipo === "recusados"
+        ? falhas.map((f) => f.itemId)
+        : (tipo === "prontos" ? paraGravar.map((p) => p.linha) : tipo === "problema" ? comProblema : semTabela).map((l) => l.itemId);
+    setVisao({ tipo, ids: new Set(ids) });
+  }
   const paraTirar = (naCampanha ?? []).filter((l) => marcados.has(l.itemId));
 
   // Margem das linhas que estão na tela, no preço que vale pra cada uma.
@@ -397,10 +492,51 @@ export function CentralPromocoes() {
     setConfirmando(null);
   }
 
-  // Atualiza uma linha nas duas listas depois que o servidor respondeu.
-  function trocarLinha(nova: LinhaDaCentral) {
+  // Põe o preço da Tabela de Preços como preço promocional em todos os
+  // marcados. Só preenche os campos: nada é gravado aqui. Quem não tem preço na
+  // tabela fica sem preço, e quem tem a tabela fora da faixa que o Mercado Livre
+  // aceita fica com o campo em vermelho e não entra na gravação.
+  function usarTabelaNosMarcados() {
+    let postos = 0;
+    let foraDaRegra = 0;
+    let semPreco = 0;
+    const novo = { ...digitados };
+    const mexidos = new Set<string>();
+    for (const l of base ?? []) {
+      if (!marcados.has(l.itemId) || l.situacao === "fora") continue;
+      if (l.precoTabela === null) {
+        semPreco++;
+        continue;
+      }
+      novo[l.itemId] = emTexto(l.precoTabela);
+      mexidos.add(l.itemId);
+      postos++;
+      if (problemaDoPreco(l, l.precoTabela) !== null) foraDaRegra++;
+    }
+    setDigitados(novo);
+    setRecados((r) => Object.fromEntries(Object.entries(r).filter(([id]) => !mexidos.has(id))));
+    setConfirmando(null);
+    setErro(null);
+    const partes = [`Preço da tabela colocado em ${postos} ${postos === 1 ? "anúncio" : "anúncios"}.`];
+    if (foraDaRegra > 0) {
+      partes.push(
+        `Em ${foraDaRegra} a tabela fica fora do que o Mercado Livre aceita nesse anúncio: ${foraDaRegra === 1 ? "ele não entra" : "eles não entram"} na gravação (veja em “Com problema”).`
+      );
+    }
+    if (semPreco > 0) partes.push(`${semPreco} ${semPreco === 1 ? "não tem" : "não têm"} preço na tabela e ${semPreco === 1 ? "ficou" : "ficaram"} sem preço.`);
+    partes.push("Nada foi gravado ainda.");
+    setAviso(partes.join(" "));
+  }
+
+  // Atualiza uma linha nas duas listas depois que o servidor respondeu. Em
+  // "quem está fora", quem entrou na campanha sai da lista (deixou de estar fora).
+  function trocarLinha(nova: LinhaDaCentral, tirarDosAchados = false) {
     const dentro = nova.situacao === "na_campanha" || nova.situacao === "programado";
-    setAchados((lista) => lista?.map((l) => (l.itemId === nova.itemId ? nova : l)) ?? lista);
+    setAchados((lista) =>
+      tirarDosAchados && dentro
+        ? (lista?.filter((l) => l.itemId !== nova.itemId) ?? lista)
+        : (lista?.map((l) => (l.itemId === nova.itemId ? nova : l)) ?? lista)
+    );
     setNaCampanha((lista) => {
       if (!lista) return lista;
       const existe = lista.some((l) => l.itemId === nova.itemId);
@@ -409,27 +545,97 @@ export function CentralPromocoes() {
     });
   }
 
+  // Confere a margem de TODOS os que vão ser gravados antes de pedir a
+  // confirmação. A tela só calcula a margem da página aberta; sem isso, numa
+  // gravação de centenas a confirmação não saberia dizer quantos dão prejuízo.
+  async function pedirGravacao() {
+    if (lojaId === "" || paraGravar.length === 0) return;
+    const loja = lojaId;
+    const pedido = pedidoAtual.current;
+    const faltam = paraGravar
+      .filter((p) => !(chaveDaMargem(p.linha.itemId, p.preco) in margens))
+      .map((p) => ({ itemId: p.linha.itemId, preco: p.preco }));
+    if (faltam.length === 0) {
+      setConfirmando("gravar");
+      return;
+    }
+    comecarOperacaoLonga();
+    setOcupado(true);
+    setErro(null);
+    try {
+      for (let i = 0; i < faltam.length && !parar.current; i += LEVA_DE_MARGEM) {
+        setAndamento({ tipo: "margem", feitos: i, total: faltam.length });
+        const lista = await fetchMargens(loja, faltam.slice(i, i + LEVA_DE_MARGEM));
+        if (pedido !== pedidoAtual.current) return;
+        setMargens((atual) => {
+          const novo = { ...atual };
+          for (const m of lista) novo[chaveDaMargem(m.itemId, m.preco)] = m;
+          return novo;
+        });
+      }
+      // Parou no meio: não abre a confirmação.
+      if (!parar.current) setConfirmando("gravar");
+    } catch {
+      // Sem a margem de todos ainda dá pra gravar: a confirmação diz quantos ficaram sem conferir.
+      if (pedido === pedidoAtual.current) setConfirmando("gravar");
+    } finally {
+      setAndamento(null);
+      if (pedido === pedidoAtual.current) setOcupado(false);
+    }
+  }
+
+  // Tira da gravação os que ficariam com margem negativa (continuam na lista).
+  function deixarPrejuizoDeFora() {
+    const ids = new Set(paraGravar.filter(daPrejuizo).map((p) => p.linha.itemId));
+    if (aba === "adicionar") setMarcados((m) => new Set([...m].filter((id) => !ids.has(id))));
+    else setDigitados((d) => Object.fromEntries(Object.entries(d).filter(([id]) => !ids.has(id))));
+    if (ids.size >= paraGravar.length) setConfirmando(null);
+  }
+
+  // Uma leva que não teve resposta (rede, tempo do servidor) é pedida de novo
+  // uma vez. Repetir é seguro: o servidor relê cada anúncio antes de gravar, e
+  // quem já entrou com esse preço volta como "já estava".
+  async function enviarLeva(loja: number, promocao: string, leva: { itemId: string; preco: number }[]) {
+    try {
+      return await aplicarPrecos(loja, promocao, leva);
+    } catch {
+      await new Promise((r) => window.setTimeout(r, 3000));
+      return await aplicarPrecos(loja, promocao, leva);
+    }
+  }
+
   async function gravar() {
     if (lojaId === "" || !promotionId || paraGravar.length === 0) return;
     const fila = paraGravar.map((p) => ({ itemId: p.linha.itemId, preco: p.preco }));
+    const listaDeFora = aba === "adicionar" && modoBusca === "fora";
+    comecarOperacaoLonga();
     setOcupado(true);
     setErro(null);
     setAviso(null);
     setConfirmando(null);
-    setAndamento({ feitos: 0, total: fila.length });
+    setFalhas([]);
+    setCopiou(false);
+    setAndamento({ tipo: "gravando", feitos: 0, total: fila.length });
     let certos = 0;
     let recusados = 0;
+    let enviados = 0;
+    let sairamDaLista = 0;
+    const novasFalhas: { itemId: string; erro: string }[] = [];
     try {
-      for (let i = 0; i < fila.length; i += LEVA) {
+      for (let i = 0; i < fila.length && !parar.current; i += LEVA) {
         const leva = fila.slice(i, i + LEVA);
-        const resultados = await aplicarPrecos(lojaId, promotionId, leva);
+        const resultados = await enviarLeva(lojaId, promotionId, leva);
+        enviados += leva.length;
         const novosRecados: Record<string, { ok: boolean; texto: string }> = {};
         const gravados: string[] = [];
         for (const r of resultados) {
           if (r.ok) {
             certos++;
             gravados.push(r.itemId);
-            if (r.linha) trocarLinha(r.linha);
+            if (r.linha) {
+              trocarLinha(r.linha, listaDeFora);
+              if (listaDeFora && (r.linha.situacao === "na_campanha" || r.linha.situacao === "programado")) sairamDaLista++;
+            }
             novosRecados[r.itemId] = {
               ok: true,
               texto: r.acao === "entrou" ? "Entrou na campanha." : r.acao === "alterou" ? "Preço alterado." : "Já estava com esse preço.",
@@ -437,6 +643,7 @@ export function CentralPromocoes() {
           } else {
             recusados++;
             novosRecados[r.itemId] = { ok: false, texto: r.erro ?? "Recusado." };
+            novasFalhas.push({ itemId: r.itemId, erro: r.erro ?? "Recusado." });
           }
         }
         setRecados((atual) => ({ ...atual, ...novosRecados }));
@@ -450,18 +657,27 @@ export function CentralPromocoes() {
           for (const id of gravados) novo.delete(id);
           return novo;
         });
-        setAndamento({ feitos: Math.min(i + LEVA, fila.length), total: fila.length });
+        setAndamento({ tipo: "gravando", feitos: enviados, total: fila.length });
       }
-      setAviso(
+      const naoEnviados = fila.length - enviados;
+      const partes = [
         recusados === 0
           ? `${certos} ${certos === 1 ? "anúncio gravado" : "anúncios gravados"} no Mercado Livre.`
-          : `${certos} ${certos === 1 ? "gravado" : "gravados"} e ${recusados} ${recusados === 1 ? "recusado" : "recusados"}. O motivo aparece em cada anúncio recusado.`
-      );
+          : `${certos} ${certos === 1 ? "gravado" : "gravados"} e ${recusados} ${recusados === 1 ? "recusado" : "recusados"}.`,
+      ];
+      if (naoEnviados > 0) {
+        partes.push(
+          `Parei a seu pedido: ${naoEnviados} não ${naoEnviados === 1 ? "chegou a ser enviado e continua marcado" : "chegaram a ser enviados e continuam marcados"}.`
+        );
+      }
+      setAviso(partes.join(" "));
     } catch (err) {
       setErro(
-        `${err instanceof Error ? err.message : "Falha ao gravar."} ${certos > 0 ? `Antes da falha, ${certos} já tinham sido gravados.` : ""}`
+        `${err instanceof Error ? err.message : "Falha ao gravar."} ${certos > 0 ? `Antes da falha, ${certos} já tinham sido gravados.` : ""} Os que faltaram continuam marcados: é só gravar de novo.`
       );
     } finally {
+      setFalhas(novasFalhas);
+      if (sairamDaLista > 0) setFora((f) => (f ? { ...f, total: Math.max(0, f.total - sairamDaLista) } : f));
       setAndamento(null);
       setOcupado(false);
       recarregarHistorico();
@@ -475,11 +691,13 @@ export function CentralPromocoes() {
     setErro(null);
     setAviso(null);
     setConfirmando(null);
-    setAndamento({ feitos: 0, total: fila.length });
+    comecarOperacaoLonga();
+    setFalhas([]);
+    setAndamento({ tipo: "gravando", feitos: 0, total: fila.length });
     let certos = 0;
     let recusados = 0;
     try {
-      for (let i = 0; i < fila.length; i += LEVA) {
+      for (let i = 0; i < fila.length && !parar.current; i += LEVA) {
         const resultados = await tirarDaCampanha(lojaId, promotionId, fila.slice(i, i + LEVA));
         const novosRecados: Record<string, { ok: boolean; texto: string }> = {};
         for (const r of resultados) {
@@ -493,7 +711,7 @@ export function CentralPromocoes() {
           }
         }
         setRecados((atual) => ({ ...atual, ...novosRecados }));
-        setAndamento({ feitos: Math.min(i + LEVA, fila.length), total: fila.length });
+        setAndamento({ tipo: "gravando", feitos: Math.min(i + LEVA, fila.length), total: fila.length });
       }
       setMarcados(new Set());
       setAviso(
@@ -512,10 +730,24 @@ export function CentralPromocoes() {
 
   const entram = paraGravar.filter((p) => p.linha.situacao === "pode_entrar").length;
   const mudam = paraGravar.length - entram;
-  const comPrejuizo = paraGravar.filter((p) => {
+  function daPrejuizo(p: { linha: LinhaDaCentral; preco: number }): boolean {
     const m = margens[chaveDaMargem(p.linha.itemId, p.preco)];
     return m?.margem !== null && m?.margem !== undefined && m.margem < 0;
-  }).length;
+  }
+  const comPrejuizo = paraGravar.filter(daPrejuizo).length;
+  // Margem que não deu pra calcular: SKU sem custo na planilha, ou a conferência falhou.
+  const semCusto = paraGravar.filter((p) => margens[chaveDaMargem(p.linha.itemId, p.preco)]?.margem === null).length;
+  const semConferir = paraGravar.filter((p) => !(chaveDaMargem(p.linha.itemId, p.preco) in margens)).length;
+
+  // Recusados da última gravação, juntos por motivo.
+  const gruposDeFalha = useMemo(() => {
+    const grupos = new Map<string, string[]>();
+    for (const f of falhas) {
+      const motivo = motivoSemNumeros(f.erro);
+      grupos.set(motivo, [...(grupos.get(motivo) ?? []), f.itemId]);
+    }
+    return [...grupos].map(([motivo, ids]) => ({ motivo, ids })).sort((a, b) => b.ids.length - a.ids.length);
+  }, [falhas]);
 
   return (
     <div className="rp cp">
@@ -567,9 +799,59 @@ export function CentralPromocoes() {
         </div>
       )}
       {aviso && <div className="rp-faixa rp-faixa-ok">{aviso}</div>}
+      {falhas.length > 0 && (
+        <div className="rp-faixa rp-faixa-erro" role="alert">
+          <div className="cp-falhas">
+            <strong>
+              {falhas.length === 1
+                ? "1 anúncio não foi gravado. Ele continua na lista, marcado, com o motivo nele."
+                : `${falhas.length} anúncios não foram gravados. Eles continuam na lista, marcados, com o motivo em cada um.`}
+            </strong>
+            <ul>
+              {gruposDeFalha.slice(0, 6).map((g) => (
+                <li key={g.motivo}>
+                  <b>{g.ids.length}</b> · {g.motivo}{" "}
+                  <small>
+                    {g.ids.slice(0, 4).join(", ")}
+                    {g.ids.length > 4 ? ` e mais ${g.ids.length - 4}` : ""}
+                  </small>
+                </li>
+              ))}
+              {gruposDeFalha.length > 6 && <li>e mais {gruposDeFalha.length - 6} motivos diferentes</li>}
+            </ul>
+            <div className="cp-acoes">
+              <button type="button" className="rp-botao" onClick={() => escolherVisao("recusados")} disabled={ocupado}>
+                Ver só esses na lista
+              </button>
+              <button
+                type="button"
+                className="rp-botao"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(falhas.map((f) => f.itemId).join("\n"));
+                  setCopiou(true);
+                }}
+              >
+                {copiou ? "Códigos copiados" : "Copiar os códigos"}
+              </button>
+            </div>
+          </div>
+          <button type="button" className="rp-faixa-fechar" onClick={() => setFalhas([])} aria-label="Fechar o aviso">
+            ×
+          </button>
+        </div>
+      )}
       {andamento && (
         <div className="rp-faixa rp-faixa-aviso" role="status">
-          Gravando no Mercado Livre: {andamento.feitos} de {andamento.total}. Não feche esta tela.
+          <span>
+            {andamento.tipo === "gravando"
+              ? `Gravando no Mercado Livre: ${andamento.feitos} de ${andamento.total}. Não feche esta tela.`
+              : andamento.tipo === "lendo"
+                ? `Lendo os anúncios que estão fora: ${andamento.feitos.toLocaleString("pt-BR")} de ${andamento.total.toLocaleString("pt-BR")}. Pode levar alguns minutos; não feche esta tela.`
+                : `Conferindo a margem de cada um antes de gravar: ${andamento.feitos} de ${andamento.total}.`}
+          </span>
+          <button type="button" className="rp-botao" onClick={pedirParada} disabled={parando}>
+            {parando ? "Parando…" : "Parar"}
+          </button>
         </div>
       )}
       {ocupado && !andamento && <div className="rp-vazio">Aguarde… lendo o Mercado Livre.</div>}
@@ -624,6 +906,9 @@ export function CentralPromocoes() {
                     <span>
                       <b>{fora.total.toLocaleString("pt-BR")}</b> {fora.total === 1 ? "anúncio ativo da loja está" : "anúncios ativos da loja estão"} fora desta
                       campanha. Mostrando {(achados?.length ?? 0).toLocaleString("pt-BR")}, dos mais vendidos para os menos.
+                      {fora.proxima < fora.paginas && (
+                        <small className="cp-recado">Pra marcar todos de uma vez, clique em “Carregar todos” antes.</small>
+                      )}
                       {descontoDaCampanha !== null && (
                         <small className="cp-recado">
                           O desconto mais comum entre os que já estão nela é {descontoDaCampanha}%. Confira a margem de cada um antes de colocar.
@@ -633,10 +918,15 @@ export function CentralPromocoes() {
                   )}
                   {fora !== null && (
                     <span className="cp-acoes">
-                      {(achados?.length ?? 0) < fora.total && (
-                        <button type="button" className="rp-botao" onClick={() => void carregarFora(fora.proxima)} disabled={ocupado}>
-                          Carregar mais 50
-                        </button>
+                      {fora.proxima < fora.paginas && (
+                        <>
+                          <button type="button" className="rp-botao" onClick={() => void carregarFora(fora.proxima)} disabled={ocupado}>
+                            Carregar mais 50
+                          </button>
+                          <button type="button" className="rp-botao" onClick={() => void carregarTodos()} disabled={ocupado}>
+                            Carregar todos
+                          </button>
+                        </>
                       )}
                       <button type="button" className="rp-botao" onClick={() => void carregarFora(0, true)} disabled={ocupado}>
                         Atualizar a lista
@@ -705,6 +995,38 @@ export function CentralPromocoes() {
                 <button type="button" className="rp-botao" onClick={aplicarDescontoEmMassa} disabled={marcados.size === 0 || ocupado}>
                   Aplicar nos marcados
                 </button>
+                <button
+                  type="button"
+                  className="rp-botao"
+                  onClick={usarTabelaNosMarcados}
+                  disabled={marcados.size === 0 || ocupado}
+                  title="Coloca o preço da Tabela de Preços como preço promocional em todos os marcados. Não grava nada."
+                >
+                  Usar a tabela nos marcados
+                </button>
+              </div>
+
+              <div className="cp-barra cp-visoes">
+                <span className="rp-mudo">Mostrar:</span>
+                {(
+                  [
+                    [null, "Todos", base.length],
+                    ["prontos", "Prontos pra gravar", paraGravar.length],
+                    ["problema", "Com problema", comProblema.length],
+                    ["sem_tabela", "Sem preço de tabela", semTabela.length],
+                    ...(falhas.length > 0 ? [["recusados", "Recusados na gravação", falhas.length]] : []),
+                  ] as [Visao | null, string, number][]
+                ).map(([tipo, rotulo, quantos]) => (
+                  <button
+                    key={rotulo}
+                    type="button"
+                    className={`rp-chip ${(visao?.tipo ?? null) === tipo ? "rp-chip-ativo" : ""}`}
+                    onClick={() => escolherVisao(tipo)}
+                  >
+                    {rotulo}
+                    <span>{quantos.toLocaleString("pt-BR")}</span>
+                  </button>
+                ))}
               </div>
 
               {aba === "adicionar" && cortou && (
@@ -720,7 +1042,16 @@ export function CentralPromocoes() {
                           type="checkbox"
                           checked={todosMarcados}
                           onChange={(e) => {
-                            setMarcados(e.target.checked ? new Set(marcaveis.map((l) => l.itemId)) : new Set());
+                            // Mexe só nos que estão no filtro/recorte de agora; os outros ficam como estavam.
+                            const ligar = e.target.checked;
+                            setMarcados((m) => {
+                              const novo = new Set(m);
+                              for (const l of marcaveis) {
+                                if (ligar) novo.add(l.itemId);
+                                else novo.delete(l.itemId);
+                              }
+                              return novo;
+                            });
                             setConfirmando(null);
                           }}
                           aria-label="Marcar todos"
@@ -903,9 +1234,12 @@ export function CentralPromocoes() {
                       {mudam > 0 && `${mudam} ${mudam === 1 ? "muda" : "mudam"} de preço promocional. `}
                       {comPrejuizo > 0 && (
                         <b className="rp-texto-ruim">
-                          {comPrejuizo} {comPrejuizo === 1 ? "fica" : "ficam"} com margem estimada negativa.
+                          {comPrejuizo} {comPrejuizo === 1 ? "fica" : "ficam"} com margem estimada negativa.{" "}
                         </b>
                       )}
+                      {comPrejuizo === 0 && semCusto === 0 && semConferir === 0 && "Nenhum fica com margem estimada negativa. "}
+                      {semCusto > 0 && `${semCusto} sem custo na planilha (margem não calculada). `}
+                      {semConferir > 0 && `Não consegui conferir a margem de ${semConferir}. `}
                     </span>
                     <ul>
                       {paraGravar.slice(0, 6).map((p) => (
@@ -921,6 +1255,11 @@ export function CentralPromocoes() {
                       <button type="button" className="rp-botao rp-botao-primario" onClick={() => void gravar()} disabled={ocupado}>
                         Sim, gravar agora
                       </button>
+                      {comPrejuizo > 0 && (
+                        <button type="button" className="rp-botao" onClick={deixarPrejuizoDeFora} disabled={ocupado}>
+                          Deixar de fora {comPrejuizo === 1 ? "o que dá" : `os ${comPrejuizo} que dão`} prejuízo
+                        </button>
+                      )}
                       <button type="button" className="rp-botao" onClick={() => setConfirmando(null)} disabled={ocupado}>
                         Cancelar
                       </button>
@@ -946,7 +1285,7 @@ export function CentralPromocoes() {
                     <button
                       type="button"
                       className="rp-botao rp-botao-primario"
-                      onClick={() => setConfirmando("gravar")}
+                      onClick={() => void pedirGravacao()}
                       disabled={paraGravar.length === 0 || ocupado}
                     >
                       {aba === "adicionar" ? "Colocar na campanha" : "Gravar preços"}

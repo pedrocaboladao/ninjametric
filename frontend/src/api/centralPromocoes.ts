@@ -114,8 +114,10 @@ export function tirarDaCampanha(lojaId: number, promotionId: string, itemIds: st
 }
 
 export interface PaginaDeFora {
-  // Quantos anúncios ativos da loja estão fora da campanha.
+  // Quantos anúncios ativos da loja estão fora da campanha agora.
   total: number;
+  // Quantas páginas a lista tem no servidor (pra saber quando parar de pedir).
+  paginas: number;
   pagina: number;
   porPagina: number;
   linhas: LinhaDaCentral[];
