@@ -4,14 +4,15 @@ import {
   listarCampanhasDaLoja,
   abrirCampanha,
   procurarAnuncios,
+  listarForaDaCampanha,
   calcularMargens,
   aplicarPrecos,
   tirarDaCampanha,
   listarHistoricoDaCentral,
 } from "../services/centralPromocoesService";
 
-// Central de Promoções. Usa a mesma permissão do módulo Promoções (montada em
-// index.ts); aqui só se confere a loja de cada pedido.
+// Central de Promoções. Aberta a todo usuário logado (montada só com
+// requireAuth em index.ts); aqui se confere a loja de cada pedido.
 export const centralPromocoesRouter = Router();
 
 function lojaPermitida(req: Request, res: Response, valor: unknown): number | null {
@@ -49,6 +50,18 @@ centralPromocoesRouter.get("/itens", async (req, res) => {
     res.json(await abrirCampanha(lojaId, req.query.promotionId));
   } catch (err) {
     falhou(res, err, "Falha ao ler os anúncios da campanha.");
+  }
+});
+
+// Anúncios ativos da loja que NÃO estão na campanha, uma página por vez (dos
+// mais vendidos pros menos). Só leitura. ?refazer=1 monta a lista de novo.
+centralPromocoesRouter.get("/fora", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.query.lojaId);
+  if (lojaId === null) return;
+  try {
+    res.json(await listarForaDaCampanha(lojaId, req.query.promotionId, req.query.pagina, req.query.refazer === "1"));
+  } catch (err) {
+    falhou(res, err, "Falha ao listar os anúncios que estão fora da campanha.");
   }
 });
 

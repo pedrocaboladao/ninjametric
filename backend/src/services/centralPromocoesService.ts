@@ -12,6 +12,7 @@ import {
   adicionarItemCampanha,
   removerItemCampanha,
   buscarAnunciosAtivosDaLoja,
+  listarItensAtivos,
   getTaxaMlParaPreco,
   getFreteEstimadoPreVenda,
   CampanhaPropriaMl,
@@ -55,6 +56,10 @@ export interface LinhaDaCentral {
   // por que não pode entrar (só em "fora")
   motivo: string | null;
   precoCheio: number | null;
+  // Preço da Tabela de Preços pro tipo do anúncio (clássico ou premium). Nulo
+  // quando o SKU não está na planilha, ou quando o anúncio tem as cores dentro
+  // e elas têm preços de tabela diferentes.
+  precoTabela: number | null;
   precoPromocional: number | null;
   precoMinimo: number | null;
   precoMaximo: number | null;
@@ -133,8 +138,43 @@ async function comLimite<T, R>(itens: T[], limite: number, fn: (item: T) => Prom
 // lote que falhar é relido anúncio por anúncio, que funciona.
 const CAMPOS_DO_ANUNCIO =
   "id,title,price,thumbnail,permalink,category_id,listing_type_id,seller_custom_field,status,original_price,shipping,attributes,variations";
+// As leituras vão com include_attributes=all: sem ele, anúncio com as cores
+// dentro vem SEM o SKU de cada cor (o SELLER_SKU mora nos atributos da
+// variação), e a tela ficava sem custo, sem margem e sem preço de tabela nesses
+// anúncios (medido na Hangar: 18 de 50 dos mais vendidos fora da campanha).
+
+// Preço de tabela por SKU, pra coluna "Tabela". Fica aqui, e não como parâmetro
+// de montarLinha, porque montarLinha é chamada de vários lugares; quem carrega é
+// infoDosAnuncios, que todo caminho chama antes de montar linha. listarProdutos
+// já guarda a planilha por 1h, então recarregar a cada vez não custa nada. Se a
+// planilha falhar, a coluna sai vazia e a Central segue funcionando.
+let precosDaTabela = new Map<string, { classico: number; premium: number }>();
+
+async function atualizarTabela(): Promise<void> {
+  try {
+    const produtos = await listarProdutos();
+    precosDaTabela = new Map(produtos.map((p) => [normalizarSku(p.sku), { classico: p.precoClassico, premium: p.precoPremium }]));
+  } catch (err) {
+    console.error("Central de Promoções: não consegui ler a Tabela de Preços:", err);
+  }
+}
+
+function precoDeTabela(item: MlItemBasicInfo | undefined, skus: string[]): number | null {
+  const tipo = item?.listing_type_id === "gold_pro" ? "premium" : item?.listing_type_id === "gold_special" ? "classico" : null;
+  if (!tipo || skus.length === 0) return null;
+  const precos = new Set<number>();
+  for (const sku of skus) {
+    const preco = precosDaTabela.get(normalizarSku(sku))?.[tipo];
+    // SKU fora da planilha no meio das cores: melhor não mostrar nada do que
+    // mostrar o preço de uma cor como se fosse o do anúncio inteiro.
+    if (!preco || preco <= 0) return null;
+    precos.add(preco);
+  }
+  return precos.size === 1 ? [...precos][0] : null;
+}
 
 async function infoDosAnuncios(lojaId: number, ids: string[]): Promise<Map<string, MlItemBasicInfo>> {
+  await atualizarTabela();
   const info = new Map<string, MlItemBasicInfo>();
   const unicos = Array.from(new Set(ids));
   if (unicos.length === 0) return info;
@@ -147,7 +187,7 @@ async function infoDosAnuncios(lojaId: number, ids: string[]): Promise<Map<strin
     try {
       const { data } = await axios.get<Array<{ code: number; body: MlItemBasicInfo }>>(`${ML_API}/items`, {
         headers,
-        params: { ids: lote.join(","), attributes: CAMPOS_DO_ANUNCIO },
+        params: { ids: lote.join(","), attributes: CAMPOS_DO_ANUNCIO, include_attributes: "all" },
       });
       for (const entrada of data) {
         if (entrada.code === 200) info.set(entrada.body.id, entrada.body);
@@ -164,7 +204,7 @@ async function infoDosAnuncios(lojaId: number, ids: string[]): Promise<Map<strin
       try {
         const { data } = await axios.get<MlItemBasicInfo>(`${ML_API}/items/${id}`, {
           headers,
-          params: { attributes: CAMPOS_DO_ANUNCIO },
+          params: { attributes: CAMPOS_DO_ANUNCIO, include_attributes: "all" },
         });
         info.set(id, data);
       } catch {
@@ -212,6 +252,7 @@ function montarLinha(itemId: string, info: MlItemBasicInfo | undefined, naCampan
             ? "O anúncio não está ativo."
             : "O Mercado Livre não aceita esse anúncio nessa campanha (reputação, condição ou exposição do anúncio).",
     precoCheio: naCampanha?.precoCheio ?? info?.original_price ?? info?.price ?? null,
+    precoTabela: precoDeTabela(info, skus),
     precoPromocional: naCampanha?.precoPromocional ?? null,
     precoMinimo: naCampanha?.precoMinimo ?? null,
     precoMaximo: naCampanha?.precoMaximo ?? null,
@@ -280,8 +321,14 @@ export async function procurarAnuncios(
     ? true
     : ids.length > MAX_ANUNCIOS_NA_BUSCA;
   ids = ids.slice(0, MAX_ANUNCIOS_NA_BUSCA);
+  return { linhas: await linhasComSituacao(lojaId, promotionId, ids), cortou };
+}
+
+// Cada anúncio com os dados dele e a situação NESSA campanha (pode entrar, com
+// a faixa de preço aceita; já está; ou não pode). Uma consulta por anúncio.
+async function linhasComSituacao(lojaId: number, promotionId: string, ids: string[]): Promise<LinhaDaCentral[]> {
   const info = await infoDosAnuncios(lojaId, ids);
-  const linhas = await comLimite(ids, 6, async (itemId) => {
+  return comLimite(ids, 6, async (itemId) => {
     let naCampanha: ItemNaCampanhaMl | null = null;
     try {
       naCampanha = await consultarItemNaCampanha(lojaId, promotionId, itemId);
@@ -290,7 +337,90 @@ export async function procurarAnuncios(
     }
     return montarLinha(itemId, info.get(itemId), naCampanha);
   });
-  return { linhas, cortou };
+}
+
+// --- Quem está fora da campanha ---------------------------------------------
+//
+// Os anúncios ativos da loja que NÃO estão na campanha, pra colocar sem ter que
+// colar código. O que deixa isso leve: a lista de fora é só a diferença entre
+// duas listas de CÓDIGOS (todos os ativos da loja menos os da campanha), sem
+// consulta por anúncio. Medido na Hangar: 2.468 códigos em 11s. Os dados e a
+// situação de cada anúncio são lidos só da página pedida (PAGINA_DE_FORA por
+// vez), como em procurarAnuncios.
+//
+// A lista de códigos fica guardada alguns minutos por loja+campanha, pra as
+// páginas seguintes saírem da mesma ordem sem ler tudo de novo. Quem entra na
+// campanha no meio disso continua na lista guardada, mas a página traz a
+// situação de AGORA ("Na campanha"), então não entra duas vezes.
+export const PAGINA_DE_FORA = 50;
+const FORA_VALIDADE_MS = 10 * 60 * 1000;
+const DIAS_DE_VENDA_PRA_ORDENAR = 60;
+const listasDeFora = new Map<string, { ids: string[]; em: number }>();
+
+export interface PaginaDeFora {
+  // Quantos anúncios ativos da loja estão fora da campanha.
+  total: number;
+  pagina: number;
+  porPagina: number;
+  linhas: LinhaDaCentral[];
+}
+
+async function codigosDeFora(lojaId: number, mlUserId: number, promotionId: string, refazer: boolean): Promise<string[]> {
+  const chave = `${lojaId}|${promotionId}`;
+  const guardada = listasDeFora.get(chave);
+  if (!refazer && guardada && Date.now() - guardada.em < FORA_VALIDADE_MS) return guardada.ids;
+
+  const [ativos, noAr, programados] = await Promise.all([
+    listarItensAtivos(lojaId, mlUserId),
+    listarItensDaCampanha(lojaId, promotionId, "started"),
+    listarItensDaCampanha(lojaId, promotionId, "pending"),
+  ]);
+  const dentro = new Set([...noAr, ...programados].map((i) => i.itemId));
+  const fora = ativos.filter((id) => !dentro.has(id));
+
+  // Os que mais venderam primeiro: é quem mais interessa pôr em promoção. As
+  // vendas saem do que a Curva ABC já guarda (nenhuma consulta ao Mercado
+  // Livre). Se essa leitura falhar, a lista sai na ordem em que veio.
+  const vendidos = new Map<string, number>();
+  try {
+    const { rows } = await pool.query<{ item_id: string; unidades: string }>(
+      `SELECT item_id, SUM(unidades) AS unidades
+       FROM curva_abc_vendas_dia
+       WHERE loja_id = $1 AND dia >= CURRENT_DATE - $2::int
+       GROUP BY item_id`,
+      [lojaId, DIAS_DE_VENDA_PRA_ORDENAR]
+    );
+    for (const r of rows) vendidos.set(r.item_id, Number(r.unidades));
+  } catch (err) {
+    console.error("Central de Promoções: não consegui ordenar quem está fora pelas vendas:", err);
+  }
+  // sort é estável: quem não vendeu fica na ordem em que veio.
+  fora.sort((a, b) => (vendidos.get(b) ?? 0) - (vendidos.get(a) ?? 0));
+
+  if (listasDeFora.size > 200) {
+    for (const [k, v] of listasDeFora) if (Date.now() - v.em >= FORA_VALIDADE_MS) listasDeFora.delete(k);
+  }
+  listasDeFora.set(chave, { ids: fora, em: Date.now() });
+  return fora;
+}
+
+export async function listarForaDaCampanha(
+  lojaId: number,
+  promotionIdBruto: unknown,
+  paginaBruta: unknown,
+  refazer: boolean
+): Promise<PaginaDeFora> {
+  const loja = await lojaDoMl(lojaId);
+  const promotionId = validarPromotionId(promotionIdBruto);
+  const pagina = Number.isInteger(Number(paginaBruta)) && Number(paginaBruta) >= 0 ? Number(paginaBruta) : 0;
+  const fora = await codigosDeFora(lojaId, loja.ml_user_id as number, promotionId, refazer);
+  const ids = fora.slice(pagina * PAGINA_DE_FORA, (pagina + 1) * PAGINA_DE_FORA);
+  return {
+    total: fora.length,
+    pagina,
+    porPagina: PAGINA_DE_FORA,
+    linhas: ids.length > 0 ? await linhasComSituacao(lojaId, promotionId, ids) : [],
+  };
 }
 
 // --- Margem ---------------------------------------------------------------

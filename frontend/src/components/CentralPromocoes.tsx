@@ -4,6 +4,7 @@ import {
   fetchCampanhas,
   fetchItensDaCampanha,
   procurarAnuncios,
+  fetchForaDaCampanha,
   fetchMargens,
   aplicarPrecos,
   tirarDaCampanha,
@@ -24,7 +25,9 @@ const DESCONTO_MINIMO = 5;
 const DESCONTO_MAXIMO = 70;
 
 type Aba = "campanha" | "adicionar";
-type ModoBusca = "codigos" | "sku" | "titulo";
+// "fora" não é busca: é a lista dos anúncios ativos da loja que não estão na
+// campanha, pra colocar sem ter que colar código.
+type ModoBusca = "fora" | "codigos" | "sku" | "titulo";
 
 const NOME_DA_SITUACAO: Record<string, { texto: string; classe: string }> = {
   na_campanha: { texto: "Na campanha", classe: "rp-status-bom" },
@@ -85,8 +88,10 @@ export function CentralPromocoes() {
   const [naCampanha, setNaCampanha] = useState<LinhaDaCentral[] | null>(null);
   const [achados, setAchados] = useState<LinhaDaCentral[] | null>(null);
   const [cortou, setCortou] = useState(false);
-  const [modoBusca, setModoBusca] = useState<ModoBusca>("codigos");
+  const [modoBusca, setModoBusca] = useState<ModoBusca>("fora");
   const [textoBusca, setTextoBusca] = useState("");
+  // Lista de "quem está fora": quantos são e qual a próxima página a pedir.
+  const [fora, setFora] = useState<{ total: number; proxima: number } | null>(null);
 
   // Preço digitado em cada anúncio (texto, como a pessoa digitou).
   const [digitados, setDigitados] = useState<Record<string, string>>({});
@@ -122,6 +127,7 @@ export function CentralPromocoes() {
   function limparTrabalho() {
     setNaCampanha(null);
     setAchados(null);
+    setFora(null);
     setCortou(false);
     setDigitados({});
     setMarcados(new Set());
@@ -197,16 +203,83 @@ export function CentralPromocoes() {
     }
   }
 
+  // Carrega uma página de "quem está fora". A primeira troca a lista da tela;
+  // as seguintes entram embaixo. Quem pode entrar já vem marcado, como na busca.
+  async function carregarFora(paginaPedida: number, refazer = false) {
+    if (lojaId === "" || !promotionId) return;
+    const pedido = pedidoAtual.current;
+    setOcupado(true);
+    setErro(null);
+    setAviso(null);
+    setConfirmando(null);
+    try {
+      const resposta = await fetchForaDaCampanha(lojaId, promotionId, paginaPedida, refazer);
+      // A pessoa trocou de loja ou de campanha enquanto lia: descarta.
+      if (pedido !== pedidoAtual.current) return;
+      const podem = resposta.linhas.filter((l) => l.situacao === "pode_entrar").map((l) => l.itemId);
+      if (paginaPedida === 0) {
+        setAchados(resposta.linhas);
+        setMarcados(new Set(podem));
+        setPagina(0);
+        setFiltro("");
+      } else {
+        setAchados((lista) => {
+          const ja = new Set((lista ?? []).map((l) => l.itemId));
+          return [...(lista ?? []), ...resposta.linhas.filter((l) => !ja.has(l.itemId))];
+        });
+        setMarcados((m) => new Set([...m, ...podem]));
+      }
+      setCortou(false);
+      setFora({ total: resposta.total, proxima: paginaPedida + 1 });
+    } catch (err) {
+      if (pedido === pedidoAtual.current) setErro(err instanceof Error ? err.message : "Falha ao listar quem está fora da campanha.");
+    } finally {
+      if (pedido === pedidoAtual.current) setOcupado(false);
+    }
+  }
+
+  function escolherModo(modo: ModoBusca) {
+    setModoBusca(modo);
+    setTextoBusca("");
+    setAchados(null);
+    setFora(null);
+    setCortou(false);
+    setMarcados(new Set());
+    setPagina(0);
+    setFiltro("");
+    setConfirmando(null);
+    if (modo === "fora") void carregarFora(0);
+  }
+
   function trocarAba(nova: Aba) {
     setAba(nova);
     setMarcados(new Set());
     setPagina(0);
     setFiltro("");
     setConfirmando(null);
+    // "Adicionar" já abre mostrando quem está fora, sem a pessoa pedir.
+    if (nova === "adicionar" && modoBusca === "fora" && fora === null) void carregarFora(0);
   }
 
   const campanha = campanhas?.find((c) => c.promotionId === promotionId) ?? null;
   const base = aba === "campanha" ? naCampanha : achados;
+
+  // Desconto mais comum entre os anúncios que já estão na campanha (inteiro).
+  // Aparece só como dica em "quem está fora". Não preenche o campo sozinho de
+  // propósito: em loja que trabalha com preço cheio alto, o mais comum passa de
+  // 30%, e aplicar isso num anúncio com preço cheio normal dá prejuízo.
+  const descontoDaCampanha = useMemo(() => {
+    const contagem = new Map<number, number>();
+    for (const l of naCampanha ?? []) {
+      const d = descontoDe(l.precoCheio, l.precoPromocional);
+      if (d === null || d < DESCONTO_MINIMO || d > DESCONTO_MAXIMO) continue;
+      const inteiro = Math.round(d);
+      contagem.set(inteiro, (contagem.get(inteiro) ?? 0) + 1);
+    }
+    let melhor: number | null = null;
+    for (const [d, n] of contagem) if (melhor === null || n > (contagem.get(melhor) ?? 0)) melhor = d;
+    return melhor;
+  }, [naCampanha]);
 
   const filtradas = useMemo(() => {
     const termo = filtro.trim().toLowerCase();
@@ -524,6 +597,7 @@ export function CentralPromocoes() {
               <div className="cp-modos">
                 {(
                   [
+                    ["fora", "Quem está fora"],
                     ["codigos", "Códigos MLB ou links"],
                     ["sku", "SKU"],
                     ["titulo", "Título"],
@@ -533,16 +607,44 @@ export function CentralPromocoes() {
                     key={modo}
                     type="button"
                     className={`rp-chip ${modoBusca === modo ? "rp-chip-ativo" : ""}`}
-                    onClick={() => {
-                      setModoBusca(modo);
-                      setTextoBusca("");
-                    }}
+                    onClick={() => escolherModo(modo)}
+                    disabled={ocupado}
                   >
                     {rotulo}
                   </button>
                 ))}
               </div>
-              {modoBusca === "codigos" ? (
+              {modoBusca === "fora" ? (
+                <div className="cp-fora">
+                  {fora === null ? (
+                    <span className="rp-mudo">Montando a lista dos anúncios ativos da loja que não estão nesta campanha…</span>
+                  ) : fora.total === 0 ? (
+                    <span className="rp-mudo">Todos os anúncios ativos da loja já estão nesta campanha.</span>
+                  ) : (
+                    <span>
+                      <b>{fora.total.toLocaleString("pt-BR")}</b> {fora.total === 1 ? "anúncio ativo da loja está" : "anúncios ativos da loja estão"} fora desta
+                      campanha. Mostrando {(achados?.length ?? 0).toLocaleString("pt-BR")}, dos mais vendidos para os menos.
+                      {descontoDaCampanha !== null && (
+                        <small className="cp-recado">
+                          O desconto mais comum entre os que já estão nela é {descontoDaCampanha}%. Confira a margem de cada um antes de colocar.
+                        </small>
+                      )}
+                    </span>
+                  )}
+                  {fora !== null && (
+                    <span className="cp-acoes">
+                      {(achados?.length ?? 0) < fora.total && (
+                        <button type="button" className="rp-botao" onClick={() => void carregarFora(fora.proxima)} disabled={ocupado}>
+                          Carregar mais 50
+                        </button>
+                      )}
+                      <button type="button" className="rp-botao" onClick={() => void carregarFora(0, true)} disabled={ocupado}>
+                        Atualizar a lista
+                      </button>
+                    </span>
+                  )}
+                </div>
+              ) : modoBusca === "codigos" ? (
                 <textarea
                   className="cp-entrada cp-texto"
                   rows={3}
@@ -561,9 +663,11 @@ export function CentralPromocoes() {
                   aria-label={modoBusca === "sku" ? "SKU" : "Título"}
                 />
               )}
-              <button type="submit" className="rp-botao rp-botao-primario" disabled={ocupado || !textoBusca.trim()}>
-                Procurar
-              </button>
+              {modoBusca !== "fora" && (
+                <button type="submit" className="rp-botao rp-botao-primario" disabled={ocupado || !textoBusca.trim()}>
+                  Procurar
+                </button>
+              )}
             </form>
           )}
 
@@ -624,6 +728,7 @@ export function CentralPromocoes() {
                       </th>
                       <th>Anúncio</th>
                       <th className="rp-num">Preço cheio</th>
+                      <th className="rp-num">Tabela</th>
                       <th>Preço promocional</th>
                       <th>Desconto</th>
                       <th className="rp-num">Margem estimada</th>
@@ -633,7 +738,7 @@ export function CentralPromocoes() {
                   <tbody>
                     {visiveis.length === 0 && (
                       <tr>
-                        <td colSpan={7} className="rp-mudo">
+                        <td colSpan={8} className="rp-mudo">
                           {aba === "campanha" ? "Nenhum anúncio nessa campanha com esse filtro." : "Nenhum anúncio encontrado."}
                         </td>
                       </tr>
@@ -677,6 +782,31 @@ export function CentralPromocoes() {
                             </div>
                           </td>
                           <td className="rp-num">{l.precoCheio !== null ? moeda.format(l.precoCheio) : "—"}</td>
+                          <td className="rp-num">
+                            {l.precoTabela === null ? (
+                              <span className="rp-mudo" title="SKU sem preço na Tabela de Preços (ou cores com preços diferentes)">
+                                —
+                              </span>
+                            ) : (
+                              <>
+                                {/* Clicar no valor só copia pro campo ao lado: nada é gravado. */}
+                                <button
+                                  type="button"
+                                  className="cp-tabela"
+                                  disabled={travado}
+                                  title="Usar o preço da tabela como preço promocional"
+                                  onClick={() => digitar(l.itemId, emTexto(l.precoTabela as number))}
+                                >
+                                  {moeda.format(l.precoTabela)}
+                                </button>
+                                {preco !== null && Math.abs(preco - l.precoTabela) >= 0.005 && (
+                                  <small className={`cp-recado ${preco < l.precoTabela ? "rp-texto-ruim" : ""}`}>
+                                    {moeda.format(Math.abs(preco - l.precoTabela))} {preco < l.precoTabela ? "abaixo" : "acima"}
+                                  </small>
+                                )}
+                              </>
+                            )}
+                          </td>
                           <td>
                             <span className={`rp-campo ${problema ? "cp-campo-erro" : ""}`}>
                               <span className="rp-campo-afixo">R$</span>

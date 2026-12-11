@@ -133,3 +133,50 @@
   display: block;
   max-width: 260px;
 }
+
+/* "Quem está fora": no lugar da caixa de busca, o recado com o total e os
+   botões de carregar mais e atualizar. */
+.cp-fora {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.cp-fora .cp-acoes {
+  padding-top: 0;
+}
+
+.cp-fora .cp-recado {
+  max-width: none;
+}
+
+/* Coluna "Tabela": o valor é um botão discreto que copia o preço da tabela
+   pro campo do preço promocional. */
+.cp-tabela {
+  font: inherit;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--rp-texto);
+  background: none;
+  border: none;
+  border-bottom: 1px dashed var(--rp-borda-forte);
+  padding: 0 0 1px;
+  cursor: pointer;
+}
+
+.cp-tabela:hover:not(:disabled) {
+  color: var(--rp-coral-forte);
+  border-bottom-color: var(--rp-coral-forte);
+}
+
+.cp-tabela:disabled {
+  cursor: default;
+  border-bottom-color: transparent;
+}
+
+.rp-tabela .rp-num .cp-recado {
+  margin-left: auto;
+}

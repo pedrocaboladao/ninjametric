@@ -22,6 +22,8 @@ export interface LinhaDaCentral {
   situacao: Situacao;
   motivo: string | null;
   precoCheio: number | null;
+  // Preço da Tabela de Preços pro tipo do anúncio; nulo se o SKU não está nela.
+  precoTabela: number | null;
   precoPromocional: number | null;
   precoMinimo: number | null;
   precoMaximo: number | null;
@@ -109,6 +111,22 @@ export function aplicarPrecos(
 
 export function tirarDaCampanha(lojaId: number, promotionId: string, itemIds: string[]): Promise<ResultadoDaCentral[]> {
   return enviar("/tirar", { lojaId, promotionId, itens: itemIds.map((itemId) => ({ itemId })) });
+}
+
+export interface PaginaDeFora {
+  // Quantos anúncios ativos da loja estão fora da campanha.
+  total: number;
+  pagina: number;
+  porPagina: number;
+  linhas: LinhaDaCentral[];
+}
+
+// Anúncios ativos da loja que não estão na campanha, uma página por vez (dos
+// mais vendidos pros menos). "refazer" monta a lista de novo no servidor.
+export async function fetchForaDaCampanha(lojaId: number, promotionId: string, pagina: number, refazer = false): Promise<PaginaDeFora> {
+  const params = new URLSearchParams({ lojaId: String(lojaId), promotionId, pagina: String(pagina) });
+  if (refazer) params.set("refazer", "1");
+  return tratar(await fetch(`${API_BASE}/api/central-promocoes/fora?${params}`, { credentials: "include" }));
 }
 
 export async function fetchHistoricoDaCentral(): Promise<HistoricoDaCentral[]> {
