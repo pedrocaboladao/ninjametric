@@ -6,6 +6,7 @@ import {
   Situacao,
   listarCodigos,
   detalharAnuncios,
+  vendasDaLoja,
   excluirAnuncios,
   listarHistoricoExclusoes,
 } from "../services/excluirAnunciosService";
@@ -75,6 +76,18 @@ excluirAnunciosRouter.post("/detalhes", async (req, res) => {
     res.json(await detalharAnuncios(lojaId, ids));
   } catch (err) {
     falhou(res, err, "Falha ao ler os anúncios.");
+  }
+});
+
+// Última venda de cada anúncio da loja no histórico que o painel guarda, pra o
+// filtro "sem venda há X meses". Só leitura do banco.
+excluirAnunciosRouter.get("/vendas", async (req, res) => {
+  const lojaId = lerLoja(req, res, req.query.lojaId);
+  if (lojaId === null) return;
+  try {
+    res.json(await vendasDaLoja(lojaId));
+  } catch (err) {
+    falhou(res, err, "Falha ao ler as vendas da loja.");
   }
 });
 

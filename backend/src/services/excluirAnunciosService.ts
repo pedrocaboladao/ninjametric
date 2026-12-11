@@ -3,6 +3,9 @@ import { pool } from "../db/pool";
 import { getValidAccessToken } from "./tokenStore";
 import { lojaDoMercadoLivre } from "./editarAnuncioService";
 import { getItemFullComToken, getItemDescriptionComToken, extrairSkuDoItem, MlAttribute } from "./mercadoLivreItems";
+import { listarProdutos } from "./produtosService";
+import { normalizarSku } from "./financeiroService";
+import { dataISOBR } from "./dateUtils";
 
 // Exclusão de anúncios pela API oficial do Mercado Livre. NÃO TEM VOLTA: o ML
 // encerra o anúncio e depois marca como excluído. Por isso, antes de mexer, o
@@ -28,6 +31,26 @@ export interface LinhaExclusao {
   estoque: number;
   foto: string | null;
   link: string | null;
+  // "mercado_envios", "a_combinar" (o Mercado Livre chama de not_specified:
+  // envio combinado com o comprador) ou "outro" (frete próprio do vendedor).
+  envio: "mercado_envios" | "a_combinar" | "outro";
+  // Por que está pausado: "falta_estoque", "pelo_vendedor" ou null (o Mercado
+  // Livre não diz, ou o anúncio não está pausado).
+  motivoPausa: "falta_estoque" | "pelo_vendedor" | null;
+  // Dia em que o anúncio foi criado (AAAA-MM-DD), ou null se não veio.
+  criadoEm: string | null;
+  // O SKU está na Tabela de Preços? null = anúncio sem SKU, ou a planilha não pôde ser lida.
+  naTabela: boolean | null;
+}
+
+// Vendas de cada anúncio no período que o painel tem guardado (o mesmo
+// histórico da Curva ABC), pra filtrar "sem venda há X meses".
+export interface VendasDaLoja {
+  hoje: string;
+  // Desde que dia o histórico dessa loja está completo, sem buraco, até hoje.
+  // null = não dá pra afirmar nada sobre venda recente nessa loja.
+  coberturaDesde: string | null;
+  porAnuncio: Record<string, { ultima: string; unidades: number }>;
 }
 
 export interface ResultadoExclusao {
@@ -113,10 +136,42 @@ interface ItemResumido {
   seller_custom_field?: string | null;
   seller_id?: number;
   attributes?: MlAttribute[];
+  date_created?: string;
+  shipping?: { mode?: string };
+  variations?: Array<{ seller_custom_field?: string | null; attributes?: MlAttribute[] }>;
 }
 
 const CAMPOS =
-  "id,title,price,thumbnail,permalink,status,sub_status,sold_quantity,available_quantity,seller_custom_field,seller_id,attributes";
+  "id,title,price,thumbnail,permalink,status,sub_status,sold_quantity,available_quantity,seller_custom_field,seller_id,attributes,date_created,shipping,variations";
+
+// SKUs do anúncio: o do anúncio ou, quando as cores ficam dentro dele, o de
+// cada cor (por isso as leituras vão com include_attributes=all: sem ele o SKU
+// das cores não vem).
+function skusDoAnuncio(item: ItemResumido): string[] {
+  const doItem = extrairSkuDoItem(item);
+  if (doItem) return [doItem];
+  return [...new Set((item.variations ?? []).map((v) => extrairSkuDoItem(v)).filter((s): s is string => Boolean(s)))];
+}
+
+// SKUs da Tabela de Preços (normalizados). null se a planilha não pôde ser
+// lida: aí a tela não afirma que o SKU está fora dela.
+async function skusDaTabela(): Promise<Set<string> | null> {
+  try {
+    return new Set((await listarProdutos()).map((p) => normalizarSku(p.sku)));
+  } catch (err) {
+    console.error("Excluir anúncios: não consegui ler a Tabela de Preços:", err);
+    return null;
+  }
+}
+
+// O anúncio é dessa loja? O id da conta vem do banco como TEXTO (a coluna é
+// BIGINT) e do Mercado Livre como número: comparar direto nunca batia, a lista
+// vinha sempre vazia e toda exclusão era recusada como "não é dessa loja"
+// (a tela ficou assim da estreia até 11/12/2026). Sem seller_id na resposta,
+// segue como antes: não barra.
+function ehDaLoja(sellerId: number | undefined, mlUserId: number | string | null): boolean {
+  return sellerId === undefined || Number(sellerId) === Number(mlUserId);
+}
 
 // Lê em lotes de 20; o lote que falhar (acontece, ver CLAUDE.md) é relido um a um.
 export async function detalharAnuncios(lojaId: number, ids: string[]): Promise<LinhaExclusao[]> {
@@ -130,7 +185,7 @@ export async function detalharAnuncios(lojaId: number, ids: string[]): Promise<L
     try {
       const { data } = await axios.get<Array<{ code: number; body: ItemResumido }>>(`${ML_API}/items`, {
         headers,
-        params: { ids: lote.join(","), attributes: CAMPOS },
+        params: { ids: lote.join(","), attributes: CAMPOS, include_attributes: "all" },
       });
       data.forEach((e) => {
         if (e.code === 200) lidos.set(e.body.id, e.body);
@@ -143,7 +198,10 @@ export async function detalharAnuncios(lojaId: number, ids: string[]): Promise<L
   await Promise.all(
     sobras.map(async (id) => {
       try {
-        const { data } = await axios.get<ItemResumido>(`${ML_API}/items/${id}`, { headers, params: { attributes: CAMPOS } });
+        const { data } = await axios.get<ItemResumido>(`${ML_API}/items/${id}`, {
+          headers,
+          params: { attributes: CAMPOS, include_attributes: "all" },
+        });
         lidos.set(id, data);
       } catch {
         // não existe ou não é dessa loja: fica de fora da lista
@@ -151,14 +209,18 @@ export async function detalharAnuncios(lojaId: number, ids: string[]): Promise<L
     })
   );
 
+  const tabela = await skusDaTabela();
   return ids.flatMap((id) => {
     const item = lidos.get(id);
-    if (!item || (item.seller_id !== undefined && item.seller_id !== loja.ml_user_id)) return [];
+    if (!item || !ehDaLoja(item.seller_id, loja.ml_user_id)) return [];
+    const skus = skusDoAnuncio(item);
+    const modo = item.shipping?.mode;
+    const sub = item.sub_status ?? [];
     return [
       {
         itemId: item.id,
         titulo: item.title,
-        sku: extrairSkuDoItem(item) ?? null,
+        sku: skus.length === 0 ? null : skus.length === 1 ? skus[0] : `${skus[0]} (+${skus.length - 1})`,
         preco: item.price,
         situacao: item.status,
         excluido: item.sub_status?.includes("deleted") ?? false,
@@ -166,9 +228,64 @@ export async function detalharAnuncios(lojaId: number, ids: string[]): Promise<L
         estoque: item.available_quantity ?? 0,
         foto: item.thumbnail ? item.thumbnail.replace(/^http:/, "https:") : null,
         link: item.permalink ?? null,
+        envio: modo === "me2" || modo === "me1" ? "mercado_envios" : modo === "not_specified" ? "a_combinar" : "outro",
+        // Falta de estoque primeiro: esse anúncio volta sozinho quando o estoque entra.
+        motivoPausa: sub.includes("out_of_stock") ? "falta_estoque" : sub.includes("paused_by_seller") ? "pelo_vendedor" : null,
+        criadoEm: item.date_created ? dataISOBR(new Date(item.date_created)) : null,
+        // Fora da tabela = nenhum SKU do anúncio está nela.
+        naTabela: skus.length === 0 || tabela === null ? null : skus.some((s) => tabela.has(normalizarSku(s))),
       },
     ];
   });
+}
+
+function somarDias(dia: string, n: number): string {
+  const d = new Date(`${dia}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+// Última venda e unidades de cada anúncio da loja, tiradas do que a Curva ABC
+// já guarda (nenhuma consulta ao Mercado Livre). O que importa aqui é a
+// COBERTURA: dia que ainda não foi lido não é "dia sem venda". Por isso a
+// resposta diz desde quando o histórico está sem buraco; a tela só oferece
+// "sem venda há X meses" dentro desse período.
+export async function vendasDaLoja(lojaId: number): Promise<VendasDaLoja> {
+  await lojaDoMercadoLivre(lojaId);
+  const hoje = dataISOBR(new Date());
+  const { rows: dias } = await pool.query<{ dia: string }>(
+    "SELECT dia::text AS dia FROM curva_abc_dias_lidos WHERE loja_id = $1 AND dia >= $2::date - 400",
+    [lojaId, hoje]
+  );
+  const lidos = new Set(dias.map((d) => d.dia));
+  // O dia de hoje e o de ontem podem ainda não ter sido gravados: a corrente
+  // começa no dia mais recente lido entre hoje e anteontem.
+  let cursor: string | null = null;
+  for (const recuo of [0, -1, -2]) {
+    const dia = somarDias(hoje, recuo);
+    if (lidos.has(dia)) {
+      cursor = dia;
+      break;
+    }
+  }
+  let coberturaDesde: string | null = null;
+  while (cursor !== null && lidos.has(cursor)) {
+    coberturaDesde = cursor;
+    cursor = somarDias(cursor, -1);
+  }
+
+  const porAnuncio: VendasDaLoja["porAnuncio"] = {};
+  if (coberturaDesde !== null) {
+    const { rows } = await pool.query<{ item_id: string; ultima: string; unidades: string }>(
+      `SELECT item_id, max(dia)::text AS ultima, sum(unidades) AS unidades
+       FROM curva_abc_vendas_dia
+       WHERE loja_id = $1 AND dia >= $2::date
+       GROUP BY item_id`,
+      [lojaId, coberturaDesde]
+    );
+    for (const r of rows) porAnuncio[r.item_id] = { ultima: r.ultima, unidades: Number(r.unidades) };
+  }
+  return { hoje, coberturaDesde, porAnuncio };
 }
 
 function textoDoErro(err: unknown): string {
@@ -192,7 +309,7 @@ async function excluirUm(
       sub_status?: string[];
       sold_quantity?: number;
     };
-    if (item.seller_id !== undefined && item.seller_id !== loja.ml_user_id) {
+    if (!ehDaLoja(item.seller_id, loja.ml_user_id)) {
       return { itemId, ok: false, erro: "Esse anúncio não é dessa loja." };
     }
     if (item.sub_status?.includes("deleted")) return { itemId, ok: true, erro: null };

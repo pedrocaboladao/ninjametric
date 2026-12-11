@@ -97,3 +97,36 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+
+/* Filtros pra achar o que excluir */
+.ex-achar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ex-filtro {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--rp-secundario);
+}
+
+.ex-filtro .ex-entrada {
+  font-weight: 400;
+  max-width: 260px;
+}
+
+.ex-caixa {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.ex-nota {
+  margin: 0;
+  font-size: 12.5px;
+}

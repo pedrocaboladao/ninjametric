@@ -14,6 +14,19 @@ export interface LinhaExclusao {
   estoque: number;
   foto: string | null;
   link: string | null;
+  envio: "mercado_envios" | "a_combinar" | "outro";
+  motivoPausa: "falta_estoque" | "pelo_vendedor" | null;
+  // AAAA-MM-DD
+  criadoEm: string | null;
+  // null = sem SKU, ou a planilha não pôde ser lida
+  naTabela: boolean | null;
+}
+
+export interface VendasDaLoja {
+  hoje: string;
+  // Desde que dia o histórico de vendas dessa loja está completo; null = não dá pra usar.
+  coberturaDesde: string | null;
+  porAnuncio: Record<string, { ultima: string; unidades: number }>;
 }
 
 export interface ResultadoExclusao {
@@ -60,6 +73,10 @@ export async function fetchCodigos(lojaId: number, situacao: Situacao, sku: stri
 
 export async function fetchDetalhes(lojaId: number, ids: string[]): Promise<LinhaExclusao[]> {
   return tratar(await fetch(`${BASE}/detalhes`, postar({ lojaId, ids })));
+}
+
+export async function fetchVendasDaLoja(lojaId: number): Promise<VendasDaLoja> {
+  return tratar(await fetch(`${BASE}/vendas?lojaId=${lojaId}`, { credentials: "include" }));
 }
 
 export async function excluirLote(lojaId: number, ids: string[]): Promise<ResultadoExclusao[]> {
