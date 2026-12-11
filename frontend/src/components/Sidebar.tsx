@@ -38,6 +38,7 @@ export type View =
   | "perguntas"
   | "clonar"
   | "editar_anuncio"
+  | "revisar_anuncios"
   | "excluir_anuncios"
   | "produtos"
   | "financeiro"
@@ -543,6 +544,15 @@ export function Sidebar({ view, onChangeView, perguntasPendentes, mensagensNaoLi
                   >
                     <IconCopy size={16} />
                     <span>Editar Anúncio</span>
+                  </button>
+                )}
+                {podeEditar && (
+                  <button
+                    className={`sidebar-item ${view === "revisar_anuncios" ? "sidebar-item-ativo" : ""}`}
+                    onClick={() => trocarView("revisar_anuncios")}
+                  >
+                    <IconTasks size={16} />
+                    <span>Revisar Anúncios</span>
                   </button>
                 )}
                 {podeExcluirAnuncios(usuario) && (

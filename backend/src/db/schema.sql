@@ -2547,3 +2547,20 @@ CREATE TABLE IF NOT EXISTS anuncio_preco_historico (
   usuario_nome TEXT,
   criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Revisar anúncios: o que foi resolvido pela tela (reativou depois de conferir o
+-- preço, ou repôs o estoque). resultado 'parcial' = o estoque foi reposto mas o
+-- anúncio continuou pausado por outro motivo.
+CREATE TABLE IF NOT EXISTS anuncio_revisao_historico (
+  id SERIAL PRIMARY KEY,
+  loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,
+  titulo TEXT,
+  acao TEXT NOT NULL,
+  detalhe TEXT,
+  resultado TEXT NOT NULL,
+  usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+  usuario_nome TEXT,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_anuncio_revisao_historico_loja ON anuncio_revisao_historico (loja_id, id DESC);

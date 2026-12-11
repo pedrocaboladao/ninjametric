@@ -1,0 +1,15 @@
+/* Tela "Revisar anúncios". Usa o tema claro .rp (Repricing.css) e as classes
+   .ex-* do Excluir anúncios; aqui só o que é dela. */
+.rv-nota {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+}
+
+.rv-recortes {
+  padding: 10px 0 2px;
+  gap: 6px;
+}
+
+.ex-entrada.rv-quantidade {
+  width: 92px;
+}

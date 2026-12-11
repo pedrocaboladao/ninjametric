@@ -21,6 +21,7 @@ import { CurvaAbc } from "./components/CurvaAbc";
 import { ExcluirAnuncios } from "./components/ExcluirAnuncios";
 import { EditarAnuncio } from "./components/EditarAnuncio";
 import { CentralPromocoes } from "./components/CentralPromocoes";
+import { RevisarAnuncios } from "./components/RevisarAnuncios";
 import { PesquisaMercado } from "./components/PesquisaMercado";
 import { Financeiro } from "./components/Financeiro";
 import { FinanceiroShopee } from "./components/FinanceiroShopee";
@@ -55,6 +56,7 @@ const VIEWS_VALIDAS: View[] = [
   "perguntas",
   "clonar",
   "editar_anuncio",
+  "revisar_anuncios",
   "excluir_anuncios",
   "produtos",
   "correcoes",
@@ -114,7 +116,7 @@ const VIEWS_ABERTAS: View[] = [];
 
 // Views de quem tem pelo menos uma loja marcada no cadastro, sem permissão de
 // módulo (pedido do dono). O servidor confere a loja em cada pedido.
-const VIEWS_DE_QUEM_TEM_LOJA: View[] = ["editar_anuncio", "central_promocoes"];
+const VIEWS_DE_QUEM_TEM_LOJA: View[] = ["editar_anuncio", "central_promocoes", "revisar_anuncios"];
 
 function podeVer(usuario: Usuario, view: View): boolean {
   if (view === "excluir_anuncios") return podeExcluirAnuncios(usuario);
@@ -266,6 +268,7 @@ function AppAutenticado({ usuario, onSair }: { usuario: Usuario; onSair: () => v
         )}
         {view === "clonar" && temPermissao(usuario, "clonar") && <ClonarAnuncio />}
         {view === "editar_anuncio" && temLojaLiberada(usuario) && <EditarAnuncio />}
+        {view === "revisar_anuncios" && temLojaLiberada(usuario) && <RevisarAnuncios />}
         {view === "central_promocoes" && temLojaLiberada(usuario) && <CentralPromocoes />}
         {view === "produtos" && temPermissao(usuario, "produtos") && <Produtos />}
         {view === "correcoes" && temPermissao(usuario, "correcoes") && <Correcoes />}

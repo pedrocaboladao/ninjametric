@@ -49,6 +49,7 @@ import { curvaAbcRouter } from "./routes/curvaAbc";
 import { editarAnuncioRouter } from "./routes/editarAnuncio";
 import { editorFotosRouter } from "./routes/editorFotos";
 import { excluirAnunciosRouter } from "./routes/excluirAnuncios";
+import { revisarAnunciosRouter } from "./routes/revisarAnuncios";
 import { centralPromocoesRouter } from "./routes/centralPromocoes";
 import { agentesRouter } from "./routes/agentes";
 import { whatsappRouter } from "./routes/whatsapp";
@@ -169,6 +170,7 @@ app.use("/api/editar-anuncio", requireAuth, editarAnuncioRouter);
 // permissão de módulo. A rota confere a loja de cada pedido.
 app.use("/api/editor-fotos", requireAuth, editorFotosRouter);
 app.use("/api/excluir-anuncios", requireAuth, excluirAnunciosRouter); // cada um só nas lojas marcadas (ver a rota)
+app.use("/api/revisar-anuncios", requireAuth, revisarAnunciosRouter); // quem tem loja; a rota confere a loja de cada pedido
 // Admin-only (mesmo padrão de /api/usuarios) — não é módulo comum, não
 // aparece como checkbox liberável pra equipe.
 app.use("/api/agentes", requireAuth, requireAdmin, agentesRouter);
