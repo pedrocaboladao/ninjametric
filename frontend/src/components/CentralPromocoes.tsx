@@ -124,6 +124,23 @@ export function CentralPromocoes() {
   // "Parar" de uma operação longa: ela para entre uma leva e outra.
   const parar = useRef(false);
   const [parando, setParando] = useState(false);
+  // A barra de gravar fica no fim da lista. Quando ela está fora da tela, um
+  // botão flutuante faz o mesmo papel: sem ele a pessoa punha o preço e não
+  // achava onde gravar.
+  const [barraDeGravar, setBarraDeGravar] = useState<HTMLDivElement | null>(null);
+  const [barraNaTela, setBarraNaTela] = useState(true);
+
+  useEffect(() => {
+    if (!barraDeGravar) return;
+    const observador = new IntersectionObserver(([entrada]) => setBarraNaTela(entrada.isIntersecting));
+    observador.observe(barraDeGravar);
+    return () => observador.disconnect();
+  }, [barraDeGravar]);
+
+  // A confirmação abre dentro da barra: leva a pessoa até ela.
+  useEffect(() => {
+    if (confirmando) barraDeGravar?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [confirmando, barraDeGravar]);
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
@@ -443,6 +460,8 @@ export function CentralPromocoes() {
 
   function digitar(itemId: string, texto: string) {
     setDigitados((d) => ({ ...d, [itemId]: texto }));
+    // Em "Adicionar", pôr preço num anúncio já marca ele: só entra na gravação quem está marcado.
+    if (aba === "adicionar" && texto.trim() !== "") setMarcados((m) => (m.has(itemId) ? m : new Set([...m, itemId])));
     setRecados((r) => {
       if (!(itemId in r)) return r;
       const copia = { ...r };
@@ -477,7 +496,7 @@ export function CentralPromocoes() {
   function aplicarDescontoEmMassa() {
     const pct = Number(descontoEmMassa.replace(",", "."));
     if (!Number.isFinite(pct) || pct < DESCONTO_MINIMO || pct > DESCONTO_MAXIMO) {
-      setErro(`Digite um desconto entre ${DESCONTO_MINIMO}% e ${DESCONTO_MAXIMO}%.`);
+      setErro(`Digite o desconto na caixinha ao lado do botão (entre ${DESCONTO_MINIMO}% e ${DESCONTO_MAXIMO}%). Esse botão não grava: ele só calcula o preço promocional dos marcados.`);
       return;
     }
     setErro(null);
@@ -981,6 +1000,7 @@ export function CentralPromocoes() {
                   {marcados.size > 0 ? ` · ${marcados.size} marcados` : ""}
                 </span>
                 <span className="cp-espaco" />
+                <span className="rp-mudo">Preço dos marcados:</span>
                 <span className="rp-campo">
                   <input
                     type="text"
@@ -992,8 +1012,14 @@ export function CentralPromocoes() {
                   />
                   <span className="rp-campo-afixo">%</span>
                 </span>
-                <button type="button" className="rp-botao" onClick={aplicarDescontoEmMassa} disabled={marcados.size === 0 || ocupado}>
-                  Aplicar nos marcados
+                <button
+                  type="button"
+                  className="rp-botao"
+                  onClick={aplicarDescontoEmMassa}
+                  disabled={marcados.size === 0 || ocupado || !descontoEmMassa.trim()}
+                  title="Calcula o preço promocional dos marcados com o desconto digitado na caixinha. Não grava nada."
+                >
+                  Dar esse desconto
                 </button>
                 <button
                   type="button"
@@ -1002,7 +1028,7 @@ export function CentralPromocoes() {
                   disabled={marcados.size === 0 || ocupado}
                   title="Coloca o preço da Tabela de Preços como preço promocional em todos os marcados. Não grava nada."
                 >
-                  Usar a tabela nos marcados
+                  Usar o preço da tabela
                 </button>
               </div>
 
@@ -1223,7 +1249,7 @@ export function CentralPromocoes() {
                 </div>
               )}
 
-              <div className="cp-barra rp-barra-massa">
+              <div className="cp-barra rp-barra-massa" ref={setBarraDeGravar}>
                 {confirmando === "gravar" ? (
                   <div className="cp-confirma">
                     <strong>
@@ -1308,7 +1334,10 @@ export function CentralPromocoes() {
                       </small>
                     )}
                     {aba === "adicionar" && paraGravar.length === 0 && achados !== null && achados.length > 0 && comPrecoInvalido === 0 && (
-                      <small className="rp-mudo">Marque os anúncios e digite o preço (ou aplique um desconto nos marcados).</small>
+                      <small className="rp-mudo">
+                        Ponha o preço promocional nos anúncios (clicando no valor da coluna Tabela, digitando, ou pelos botões lá de cima) e
+                        depois clique aqui pra gravar.
+                      </small>
                     )}
                   </>
                 )}
@@ -1316,6 +1345,35 @@ export function CentralPromocoes() {
             </div>
           )}
         </>
+      )}
+
+      {base !== null && !barraNaTela && !confirmando && (andamento !== null || paraGravar.length > 0 || paraTirar.length > 0) && (
+        <div className="cp-flutuante" role="status">
+          {andamento ? (
+            <span>
+              {andamento.tipo === "gravando" ? "Gravando" : andamento.tipo === "lendo" ? "Lendo os anúncios" : "Conferindo a margem"}:{" "}
+              {andamento.feitos.toLocaleString("pt-BR")} de {andamento.total.toLocaleString("pt-BR")}
+            </span>
+          ) : (
+            <>
+              {paraGravar.length > 0 && (
+                <>
+                  <span>
+                    {paraGravar.length} {paraGravar.length === 1 ? "pronto" : "prontos"} pra gravar
+                  </span>
+                  <button type="button" className="rp-botao rp-botao-primario" onClick={() => void pedirGravacao()} disabled={ocupado}>
+                    {aba === "adicionar" ? "Colocar na campanha" : "Gravar preços"}
+                  </button>
+                </>
+              )}
+              {aba === "campanha" && paraTirar.length > 0 && (
+                <button type="button" className="rp-botao" onClick={() => setConfirmando("tirar")} disabled={ocupado}>
+                  Tirar da campanha ({paraTirar.length})
+                </button>
+              )}
+            </>
+          )}
+        </div>
       )}
 
       {historico.length > 0 && (

@@ -204,3 +204,33 @@
   opacity: 0.8;
   overflow-wrap: anywhere;
 }
+
+/* Botão de gravar flutuante: aparece quando a barra de gravar (no fim da
+   lista) está fora da tela. Fixo na janela, porque o .app-main tem rolagem
+   própria na horizontal e isso desliga o "sticky". */
+.cp-flutuante {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--rp-texto);
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 8px 8px 8px 18px;
+  box-shadow: 0 10px 28px rgba(20, 22, 34, 0.28);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cp-flutuante > span {
+  padding-right: 10px;
+}
+
+.cp-flutuante .rp-botao {
+  border-radius: 999px;
+}
