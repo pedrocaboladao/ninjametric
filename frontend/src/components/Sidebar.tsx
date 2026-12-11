@@ -4,7 +4,6 @@ import {
   IconQuestion,
   IconCopy,
   IconTrash,
-  IconImage,
   IconStore,
   IconTasks,
   IconBox,
@@ -39,7 +38,6 @@ export type View =
   | "perguntas"
   | "clonar"
   | "editar_anuncio"
-  | "editor_fotos"
   | "excluir_anuncios"
   | "produtos"
   | "financeiro"
@@ -547,13 +545,6 @@ export function Sidebar({ view, onChangeView, perguntasPendentes, mensagensNaoLi
                     <span>Editar Anúncio</span>
                   </button>
                 )}
-                <button
-                  className={`sidebar-item ${view === "editor_fotos" ? "sidebar-item-ativo" : ""}`}
-                  onClick={() => trocarView("editor_fotos")}
-                >
-                  <IconImage size={16} />
-                  <span>Editor de Fotos</span>
-                </button>
                 {podeExcluirAnuncios(usuario) && (
                   <button
                     className={`sidebar-item ${view === "excluir_anuncios" ? "sidebar-item-ativo" : ""}`}

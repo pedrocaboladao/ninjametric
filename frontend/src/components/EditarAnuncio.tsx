@@ -10,25 +10,41 @@ import {
 } from "../api/editarAnuncio";
 import { fetchHistoricoDeTextos, type CampoEditado, type HistoricoDeTextos } from "../api/editarAnuncioTextos";
 import { fetchHistoricoDePrecos, type HistoricoDePreco } from "../api/editarAnuncioPreco";
+import { fetchHistoricoFotos, type EstadoDasFotos, type HistoricoFotos } from "../api/editorFotos";
 import { EditarAnuncioTextos } from "./EditarAnuncioTextos";
 import { EditarAnuncioPreco } from "./EditarAnuncioPreco";
+import { EditarAnuncioFotos } from "./EditarAnuncioFotos";
 import "./Repricing.css";
 import "./EditarAnuncio.css";
+import "./EditorFotos.css";
 
 const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
 // Chave usada pro SKU de anúncio sem variações nos campos de edição.
 const SEM_VARIACAO = 0;
 
-type Aba = "sku" | CampoEditado | "preco";
+type Aba = "sku" | CampoEditado | "fotos" | "preco";
 
 const ABAS: { chave: Aba; nome: string }[] = [
   { chave: "sku", nome: "SKU" },
   { chave: "titulo", nome: "Título" },
   { chave: "descricao", nome: "Descrição" },
   { chave: "ficha", nome: "Ficha técnica" },
+  { chave: "fotos", nome: "Fotos" },
   { chave: "preco", nome: "Preço" },
 ];
+
+function Miniaturas({ estado }: { estado: EstadoDasFotos }) {
+  const mostradas = estado.fotos.slice(0, 6);
+  return (
+    <div className="ef-miniaturas">
+      {mostradas.map((f) => (
+        <img key={f.id} src={f.url} alt="" loading="lazy" />
+      ))}
+      {estado.fotos.length > mostradas.length && <small>+{estado.fotos.length - mostradas.length}</small>}
+    </div>
+  );
+}
 
 const moedaDoHistorico = (valor: number | null) => (valor === null ? "—" : moeda.format(valor));
 
@@ -76,6 +92,10 @@ export function EditarAnuncio() {
   const [historicoPrecos, setHistoricoPrecos] = useState<HistoricoDePreco[]>([]);
   const [preencherPreco, setPreencherPreco] = useState<HistoricoDePreco | null>(null);
   const [colarNoLote, setColarNoLote] = useState<{ chave: string; lojaId: number; texto: string } | null>(null);
+  // Aba Fotos: mesma ideia (fica montada depois de aberta, pra não perder a arrumação).
+  const [fotosAbertas, setFotosAbertas] = useState(false);
+  const [historicoFotos, setHistoricoFotos] = useState<HistoricoFotos[]>([]);
+  const [preencherFotos, setPreencherFotos] = useState<HistoricoFotos | null>(null);
 
   function recarregarHistorico() {
     fetchHistoricoSku().then(setHistorico).catch(() => undefined);
@@ -89,6 +109,10 @@ export function EditarAnuncio() {
     fetchHistoricoDePrecos().then(setHistoricoPrecos).catch(() => undefined);
   }, []);
 
+  const recarregarHistoricoFotos = useCallback(() => {
+    fetchHistoricoFotos().then(setHistoricoFotos).catch(() => undefined);
+  }, []);
+
   useEffect(() => {
     fetchLojas()
       .then(setLojas)
@@ -96,7 +120,8 @@ export function EditarAnuncio() {
     recarregarHistorico();
     recarregarHistoricoTextos();
     recarregarHistoricoPrecos();
-  }, [recarregarHistoricoTextos, recarregarHistoricoPrecos]);
+    recarregarHistoricoFotos();
+  }, [recarregarHistoricoTextos, recarregarHistoricoPrecos, recarregarHistoricoFotos]);
 
   function limparEdicao() {
     setNovos({});
@@ -108,6 +133,8 @@ export function EditarAnuncio() {
     setAba(nova);
     if (nova === "preco") {
       setPrecoAberto(true);
+    } else if (nova === "fotos") {
+      setFotosAbertas(true);
     } else if (nova !== "sku") {
       setAbaDeTexto(nova);
       setTextosAbertos(true);
@@ -135,8 +162,22 @@ export function EditarAnuncio() {
     if (lojaId === "" || !codigo.trim()) return;
     setPreencher(null);
     setPreencherPreco(null);
+    setPreencherFotos(null);
     void carregar(lojaId, codigo);
   }
+
+  // "Usar as fotos de antes": abre o anúncio na aba Fotos com as fotos antigas
+  // já na tela. Não grava nada sozinho.
+  function usarFotosDeAntes(h: HistoricoFotos) {
+    setLojaId(h.lojaId);
+    setCodigo(h.itemId);
+    setPreencherFotos(h);
+    abrirAba("fotos");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    void carregar(h.lojaId, h.itemId);
+  }
+
+  const preenchimentoDeFotosUsado = useCallback(() => setPreencherFotos(null), []);
 
   // "Voltar ao preço de antes": abre o anúncio na aba Preço com o preço antigo
   // já no campo. Não grava nada sozinho.
@@ -281,8 +322,8 @@ export function EditarAnuncio() {
           <span className="rp-eyebrow">Mercado Livre</span>
           <h1>Editar anúncio</h1>
           <p>
-            Troque o SKU, o título, a descrição, a ficha técnica e o preço de um anúncio pela API oficial. Nada muda sem você confirmar, e
-            estoque e fotos não são tocados.
+            Troque o SKU, o título, a descrição, a ficha técnica, as fotos e o preço de um anúncio pela API oficial. Nada muda sem você
+            confirmar, e o estoque não é tocado.
           </p>
         </div>
       </header>
@@ -353,8 +394,21 @@ export function EditarAnuncio() {
         </div>
       )}
 
+      {anuncio && fotosAbertas && (
+        <div className="ea-textos" style={aba === "fotos" ? undefined : { display: "none" }}>
+          <EditarAnuncioFotos
+            key={`${anuncio.lojaId}-${anuncio.itemId}-${busca}`}
+            lojaId={anuncio.lojaId}
+            itemId={anuncio.itemId}
+            preencher={preencherFotos}
+            aoUsarPreenchimento={preenchimentoDeFotosUsado}
+            aoGravar={recarregarHistoricoFotos}
+          />
+        </div>
+      )}
+
       {anuncio && textosAbertos && (
-        <div className="ea-textos" style={aba === "sku" || aba === "preco" ? { display: "none" } : undefined}>
+        <div className="ea-textos" style={aba === "sku" || aba === "preco" || aba === "fotos" ? { display: "none" } : undefined}>
           <EditarAnuncioTextos
             key={`${anuncio.lojaId}-${anuncio.itemId}-${busca}`}
             lojaId={anuncio.lojaId}
@@ -519,7 +573,50 @@ export function EditarAnuncio() {
         </div>
       )}
 
-      {aba !== "sku" && aba !== "preco" && lotesDeTextos.length > 0 && (
+      {aba === "fotos" && historicoFotos.length > 0 && (
+        <div className="rp-cartao ea-rolagem">
+          <strong>Últimas trocas de fotos</strong>
+          <table className="ea-historico">
+            <thead>
+              <tr>
+                <th>Quando</th>
+                <th>Quem</th>
+                <th>Loja</th>
+                <th>Anúncio</th>
+                <th>Antes</th>
+                <th>Depois</th>
+                <th aria-label="Ação" />
+              </tr>
+            </thead>
+            <tbody>
+              {historicoFotos.map((h) => (
+                <tr key={h.id}>
+                  <td>{new Date(h.criadoEm).toLocaleString("pt-BR")}</td>
+                  <td>{h.usuarioNome ?? "—"}</td>
+                  <td>{h.lojaNome}</td>
+                  <td>
+                    {h.itemId}
+                    {h.titulo && <small className="ef-titulo">{h.titulo}</small>}
+                  </td>
+                  <td>
+                    <Miniaturas estado={h.antes} />
+                  </td>
+                  <td>
+                    <Miniaturas estado={h.depois} />
+                  </td>
+                  <td>
+                    <button type="button" className="rp-botao ea-botao-pequeno" onClick={() => usarFotosDeAntes(h)} disabled={ocupado}>
+                      Usar as fotos de antes
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {aba !== "sku" && aba !== "preco" && aba !== "fotos" && lotesDeTextos.length > 0 && (
         <div className="rp-cartao ea-rolagem">
           <strong>Últimas trocas de título, descrição e ficha</strong>
           <table className="ea-historico">

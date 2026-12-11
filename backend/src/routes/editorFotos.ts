@@ -1,7 +1,13 @@
 import { Router, Request, Response } from "express";
 import multer from "multer";
 import { temAcessoLoja, lojasEfetivas } from "../services/usuariosService";
-import { buscarFotos, alterarFotos, enviarFotoDoEditor, listarHistoricoFotos } from "../services/editorFotosService";
+import {
+  buscarFotos,
+  buscarFamiliaDeFotos,
+  alterarFotos,
+  enviarFotoDoEditor,
+  listarHistoricoFotos,
+} from "../services/editorFotosService";
 
 // Editor de fotos: aberto a todo usuário logado (pedido do dono), então não há
 // permissão de módulo aqui. O que vale é a loja: cada pedido confere se a
@@ -40,6 +46,22 @@ editorFotosRouter.get("/", async (req, res) => {
   }
   try {
     res.json(await buscarFotos(lojaId, anuncio));
+  } catch (err) {
+    falhou(res, err, "Falha ao buscar o anúncio.");
+  }
+});
+
+// O anúncio e, se ele é uma cor de família, as outras cores junto. Só leitura.
+editorFotosRouter.get("/familia", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.query.lojaId);
+  if (lojaId === null) return;
+  const anuncio = typeof req.query.anuncio === "string" ? req.query.anuncio : "";
+  if (!anuncio.trim()) {
+    res.status(400).json({ error: "Informe o código ou o link do anúncio." });
+    return;
+  }
+  try {
+    res.json(await buscarFamiliaDeFotos(lojaId, anuncio));
   } catch (err) {
     falhou(res, err, "Falha ao buscar o anúncio.");
   }

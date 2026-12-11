@@ -20,7 +20,6 @@ import { Repricing } from "./components/Repricing";
 import { CurvaAbc } from "./components/CurvaAbc";
 import { ExcluirAnuncios } from "./components/ExcluirAnuncios";
 import { EditarAnuncio } from "./components/EditarAnuncio";
-import { EditorFotos } from "./components/EditorFotos";
 import { CentralPromocoes } from "./components/CentralPromocoes";
 import { PesquisaMercado } from "./components/PesquisaMercado";
 import { Financeiro } from "./components/Financeiro";
@@ -56,7 +55,6 @@ const VIEWS_VALIDAS: View[] = [
   "perguntas",
   "clonar",
   "editar_anuncio",
-  "editor_fotos",
   "excluir_anuncios",
   "produtos",
   "correcoes",
@@ -112,7 +110,7 @@ function permissaoDaView(view: View): string {
 
 // Views abertas a todo usuário logado, sem permissão de módulo (pedido do
 // dono). O servidor monta a rota delas só com requireAuth.
-const VIEWS_ABERTAS: View[] = ["editor_fotos"];
+const VIEWS_ABERTAS: View[] = [];
 
 // Views de quem tem pelo menos uma loja marcada no cadastro, sem permissão de
 // módulo (pedido do dono). O servidor confere a loja em cada pedido.
@@ -173,8 +171,9 @@ function primeiraViewPermitida(usuario: Usuario): View {
   if (temPermissao(usuario, "agenda")) return "agenda";
   if (temPermissao(usuario, "pauta")) return "pauta";
   if (usuario.admin) return "usuarios";
-  // Quem não tem nenhum módulo liberado ainda tem o Editor de fotos.
-  return "editor_fotos";
+  // Quem não tem nenhum módulo liberado cai no Editar anúncio (aberto a quem tem
+  // loja marcada). Sem loja também, a tela mostra "Nenhum acesso liberado".
+  return "editar_anuncio";
 }
 
 // Cada view agora tem sua própria URL ("/financeiro", "/agentes", etc.) —
@@ -211,7 +210,8 @@ function AppAutenticado({ usuario, onSair }: { usuario: Usuario; onSair: () => v
   // Se o link não é uma view conhecida (digitada errada, ou salva de uma
   // versão antiga do sistema), cai na view inicial em vez de tela em branco.
   const viewValidaNaUrl = VIEWS_VALIDAS.includes(viewNaUrl as View);
-  const view: View = viewValidaNaUrl ? (viewNaUrl as View) : viewInicial(usuario);
+  // "/editor_fotos" era um módulo próprio; virou a aba Fotos do Editar anúncio.
+  const view: View = viewValidaNaUrl ? (viewNaUrl as View) : viewNaUrl === "editor_fotos" ? "editar_anuncio" : viewInicial(usuario);
 
   useEffect(() => {
     if (!viewValidaNaUrl) {
@@ -266,7 +266,6 @@ function AppAutenticado({ usuario, onSair }: { usuario: Usuario; onSair: () => v
         )}
         {view === "clonar" && temPermissao(usuario, "clonar") && <ClonarAnuncio />}
         {view === "editar_anuncio" && temLojaLiberada(usuario) && <EditarAnuncio />}
-        {view === "editor_fotos" && <EditorFotos />}
         {view === "central_promocoes" && temLojaLiberada(usuario) && <CentralPromocoes />}
         {view === "produtos" && temPermissao(usuario, "produtos") && <Produtos />}
         {view === "correcoes" && temPermissao(usuario, "correcoes") && <Correcoes />}

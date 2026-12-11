@@ -1,6 +1,7 @@
 import { pool } from "../db/pool";
 import { lojaDoMercadoLivre, descobrirItemId, lerItem, nomeDaVariacao } from "./editarAnuncioService";
-import { substituirFotosDoItem, enviarFoto, MlItemFull } from "./mercadoLivreItems";
+import { substituirFotosDoItem, enviarFoto, getAtributosDaCategoria, MlItemFull, MlCategoryAttribute } from "./mercadoLivreItems";
+import { anunciosDasOutrasCores, nomeDaCor } from "./editarTextosService";
 
 // Editor de fotos: troca, tira, junta e reordena as fotos de um anúncio que já
 // está no ar, pela API oficial. Regras que o módulo segue: só grava quando uma
@@ -41,6 +42,8 @@ export interface AnuncioComFotos extends EstadoDasFotos {
   catalogo: boolean;
   // cada cor é um anúncio separado (modelo de família)
   familia: boolean;
+  // nome desta cor dentro da família ("Branco", "Cinza · Fosco"); null fora de família
+  cor: string | null;
   // retrato das fotos na hora da leitura; volta no pedido de alteração pra
   // recusar a gravação se o anúncio mudou nesse meio tempo
   assinatura: string;
@@ -84,6 +87,7 @@ function montar(lojaId: number, lojaNome: string, item: MlItemFull): AnuncioComF
     link: item.permalink,
     catalogo: Boolean(item.catalog_listing),
     familia: Boolean(item.family_id),
+    cor: null,
     fotos,
     variacoes,
     assinatura: assinaturaDe(
@@ -97,6 +101,65 @@ export async function buscarFotos(lojaId: number, entrada: string): Promise<Anun
   const loja = await lojaDoMercadoLivre(lojaId);
   const itemId = await descobrirItemId(lojaId, loja.ml_user_id as number, entrada);
   return montar(lojaId, loja.nome, await lerItem(lojaId, itemId));
+}
+
+// O anúncio buscado e, quando ele é uma cor de família, TODAS as outras cores
+// junto (cada cor é um anúncio, com as próprias fotos). O buscado vem primeiro.
+// A tela grava cor por cor pelo mesmo alterarFotos, então as travas de cada
+// anúncio (assinatura, conferência, histórico) continuam valendo uma a uma.
+//
+// Família que não dá pra listar não derruba a tela: abre só a cor buscada, com
+// um aviso — trocar foto de uma cor não desmonta a família (foto não entra na
+// conta que junta as cores).
+export async function buscarFamiliaDeFotos(
+  lojaId: number,
+  entrada: string
+): Promise<{ anuncios: AnuncioComFotos[]; aviso: string | null }> {
+  const loja = await lojaDoMercadoLivre(lojaId);
+  const itemId = await descobrirItemId(lojaId, loja.ml_user_id as number, entrada);
+  const item = await lerItem(lojaId, itemId);
+  const principal = montar(lojaId, loja.nome, item);
+  if (!item.family_name) return { anuncios: [principal], aviso: null };
+
+  let definicoes: MlCategoryAttribute[] = [];
+  try {
+    definicoes = await getAtributosDaCategoria(item.category_id);
+  } catch {
+    // sem as definições, a cor aparece pelo código do anúncio
+  }
+  const corDe = (i: MlItemFull) => nomeDaCor(i.attributes ?? [], definicoes, i.id);
+  principal.cor = corDe(item);
+
+  let outros: string[];
+  try {
+    outros = await anunciosDasOutrasCores(lojaId, loja.ml_user_id as number, item);
+  } catch (err) {
+    console.error(`Editor de fotos: não consegui listar a família de ${itemId}:`, err);
+    return {
+      anuncios: [principal],
+      aviso: "Não consegui listar as outras cores dessa família agora. Abri só a cor buscada; busque de novo pra tentar trazer todas.",
+    };
+  }
+
+  const cores: AnuncioComFotos[] = [];
+  let falhas = 0;
+  for (let i = 0; i < outros.length; i += 5) {
+    await Promise.all(
+      outros.slice(i, i + 5).map(async (id) => {
+        try {
+          const lido = await lerItem(lojaId, id);
+          cores.push({ ...montar(lojaId, loja.nome, lido), cor: corDe(lido) });
+        } catch {
+          falhas++;
+        }
+      })
+    );
+  }
+  cores.sort((a, b) => (a.cor ?? a.itemId).localeCompare(b.cor ?? b.itemId, "pt-BR"));
+  return {
+    anuncios: [principal, ...cores],
+    aviso: falhas > 0 ? `${falhas} ${falhas === 1 ? "cor da família não pôde ser lida e ficou" : "cores da família não puderam ser lidas e ficaram"} de fora da tela.` : null,
+  };
 }
 
 // Foto do computador: vai pro Mercado Livre na conta da loja, sem ligar a

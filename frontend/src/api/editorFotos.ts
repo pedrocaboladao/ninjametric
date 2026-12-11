@@ -27,6 +27,8 @@ export interface AnuncioComFotos extends EstadoDasFotos {
   link: string;
   catalogo: boolean;
   familia: boolean;
+  // nome desta cor dentro da família; null fora de família
+  cor: string | null;
   assinatura: string;
 }
 
@@ -53,6 +55,12 @@ async function tratar<T>(res: Response): Promise<T> {
 export async function buscarFotos(lojaId: number, anuncio: string): Promise<AnuncioComFotos> {
   const params = new URLSearchParams({ lojaId: String(lojaId), anuncio });
   return tratar(await fetch(`${API_BASE}/api/editor-fotos?${params}`, { credentials: "include" }));
+}
+
+// O anúncio buscado (primeiro da lista) e, se ele é uma cor de família, as outras cores.
+export async function buscarFamiliaDeFotos(lojaId: number, anuncio: string): Promise<{ anuncios: AnuncioComFotos[]; aviso: string | null }> {
+  const params = new URLSearchParams({ lojaId: String(lojaId), anuncio });
+  return tratar(await fetch(`${API_BASE}/api/editor-fotos/familia?${params}`, { credentials: "include" }));
 }
 
 export async function enviarFotoDoAnuncio(lojaId: number, arquivo: File): Promise<FotoDoAnuncio> {
