@@ -1,0 +1,393 @@
+/* Raio-x das lojas: só o que é próprio dele. O tema claro e os componentes
+   (cartão, tile, botão, tabela, faixa) vêm de Repricing.css (.rp). */
+
+.rx h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--rp-texto);
+}
+
+/* Lista de lojas */
+.rx-lojas {
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+}
+
+.rx-loja {
+  display: grid;
+  grid-template-columns: minmax(150px, 220px) minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  font: inherit;
+  text-align: left;
+  color: var(--rp-texto);
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--rp-borda);
+  padding: 14px;
+  cursor: pointer;
+  border-radius: 10px;
+}
+
+.rx-loja:last-child {
+  border-bottom: none;
+}
+
+.rx-loja:hover:not(:disabled) {
+  background: #faf9f6;
+}
+
+.rx-loja:disabled {
+  cursor: default;
+}
+
+.rx-loja-aberta,
+.rx-loja-aberta:hover:not(:disabled) {
+  background: #f1f0ec;
+  box-shadow: inset 3px 0 0 var(--rp-coral);
+}
+
+.rx-loja-nome {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.rx-loja-etiquetas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rx-loja-quando {
+  font-size: 12.5px;
+  color: var(--rp-mudo);
+  white-space: nowrap;
+}
+
+.rx-etiqueta {
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rx-etiqueta-ruim {
+  background: var(--rp-ruim-suave);
+  color: #8f241c;
+}
+
+.rx-etiqueta-alerta {
+  background: var(--rp-alerta-suave);
+  color: #6f4705;
+}
+
+.rx-etiqueta-neutra {
+  background: #efeee9;
+  color: var(--rp-secundario);
+}
+
+/* Cor da reputação (as cores do termômetro do Mercado Livre) */
+.rx-bolinha {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  flex: none;
+  display: inline-block;
+}
+
+.rx-cor-verde {
+  background: #17a05d;
+}
+
+.rx-cor-verde-clara {
+  background: #9bcf3a;
+}
+
+.rx-cor-amarela {
+  background: #f2c318;
+}
+
+.rx-cor-laranja {
+  background: #ee8a1f;
+}
+
+.rx-cor-vermelha {
+  background: #d93a2e;
+}
+
+.rx-cor-sem {
+  background: var(--rp-borda-forte);
+}
+
+/* Detalhe da loja */
+.rx-detalhe {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.rx-detalhe-topo {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.rx-detalhe-topo h2 {
+  font-size: 22px;
+  margin-bottom: 2px;
+}
+
+.rx-tiles {
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  align-items: stretch;
+}
+
+.rx-tiles .rp-tile {
+  background: #fbfbf9;
+  gap: 4px;
+}
+
+.rx .rx-tile-valor {
+  font-size: 24px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.rx-medidas {
+  margin: 8px 0 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-top: 1px solid var(--rp-borda);
+  padding-top: 9px;
+}
+
+.rx-medidas div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.rx-medidas dt {
+  color: var(--rp-secundario);
+}
+
+.rx-medidas dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rx-bom {
+  color: var(--rp-bom);
+  font-weight: 600;
+}
+
+.rx-ruim,
+.rx-medidas dd.rx-ruim {
+  color: var(--rp-ruim);
+  font-weight: 600;
+}
+
+.rx small.rx-alerta {
+  color: var(--rp-alerta);
+}
+
+/* Preço contra a tabela */
+.rx-preco {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rx-preco h3 {
+  margin-bottom: 2px;
+}
+
+.rx-barra {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.rx-barra span {
+  flex-basis: 0;
+  min-width: 4px;
+}
+
+.rx-seg-bom {
+  background: #17a05d;
+}
+
+.rx-seg-acima {
+  background: #4a7fd6;
+}
+
+.rx-seg-ruim {
+  background: #d93a2e;
+}
+
+.rx-seg-sem {
+  background: #b9b8b0;
+}
+
+.rx-legenda {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rx-legenda li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rx-quadrado {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+/* O que fazer primeiro */
+.rx-acoes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.rx-acao {
+  border-top: 1px solid var(--rp-borda);
+  padding: 14px 0;
+}
+
+.rx-acao:last-child {
+  padding-bottom: 0;
+}
+
+.rx-acao-topo {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.rx-acao-texto {
+  flex: 1 1 380px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rx .rx-acao-titulo {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.rx-acao-quantos {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.rx .rx-acao-valor {
+  color: var(--rp-secundario);
+}
+
+.rx-acao-valor strong {
+  color: var(--rp-texto);
+  font-variant-numeric: tabular-nums;
+}
+
+.rx-variacao {
+  margin-left: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.rx-variacao-boa {
+  background: var(--rp-bom-suave);
+  color: #07553a;
+}
+
+.rx-variacao-ruim {
+  background: var(--rp-ruim-suave);
+  color: #8f241c;
+}
+
+.rx-acao-botoes {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.rx-sem-solucao {
+  font-size: 13px;
+  color: var(--rp-mudo);
+  padding: 8px 0;
+}
+
+.rx-link {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--rp-coral-forte);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.rx-exemplos {
+  margin-top: 12px;
+  border: 1px solid var(--rp-borda);
+  border-radius: 12px;
+}
+
+.rx .rx-tabela {
+  min-width: 720px;
+}
+
+.rx-codigo {
+  font-size: 12px;
+  color: var(--rp-coral-forte);
+}
+
+@media (max-width: 720px) {
+  .rx-loja {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .rx-acao-botoes {
+    align-items: flex-start;
+  }
+}

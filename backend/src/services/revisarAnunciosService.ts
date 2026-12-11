@@ -134,7 +134,7 @@ async function emGrupos<T, R>(itens: T[], limite: number, fn: (item: T) => Promi
 
 // Códigos dos anúncios da loja que batem com o filtro. A busca "scan" passa do
 // teto de 1000 mas não devolve anúncio de catálogo: por isso a segunda busca.
-async function buscarCodigos(lojaId: number, mlUserId: number | string, filtro: Record<string, string>): Promise<string[]> {
+export async function buscarCodigos(lojaId: number, mlUserId: number | string, filtro: Record<string, string>): Promise<string[]> {
   const headers = await autorizacao(lojaId);
   const url = `${ML_API}/users/${mlUserId}/items/search`;
   const ids = new Set<string>();

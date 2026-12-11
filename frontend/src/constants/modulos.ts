@@ -62,3 +62,9 @@ export function podeExcluirNaLoja(usuario: { username: string; lojas: number[] }
 export function podeExcluirAnuncios(usuario: { username: string; lojas: number[] }): boolean {
   return usuario.username === "pedroca" || usuario.lojas.length > 0;
 }
+
+// Raio-x das lojas: por enquanto só o dono vê (pedido dele, 11/12/2026). Sem
+// caixinha na tela de Usuários. O servidor confere (routes/raioX.ts).
+export function podeVerRaioX(usuario: { username: string }): boolean {
+  return usuario.username === "pedroca";
+}

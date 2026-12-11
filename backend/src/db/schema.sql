@@ -2564,3 +2564,15 @@ CREATE TABLE IF NOT EXISTS anuncio_revisao_historico (
   criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_anuncio_revisao_historico_loja ON anuncio_revisao_historico (loja_id, id DESC);
+
+-- Raio-x das lojas: um retrato por loja e por dia (reputação, vendas, preço
+-- contra a tabela, anúncios parados, Ads e a lista do que atacar primeiro).
+-- Montado em segundo plano e só lido pela tela; guardar por dia é o que deixa
+-- ver se a loja melhorou ou piorou.
+CREATE TABLE IF NOT EXISTS raio_x_retratos (
+  loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,
+  dia DATE NOT NULL,
+  dados JSONB NOT NULL,
+  gerado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (loja_id, dia)
+);

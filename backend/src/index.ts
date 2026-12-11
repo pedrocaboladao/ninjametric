@@ -50,6 +50,8 @@ import { editarAnuncioRouter } from "./routes/editarAnuncio";
 import { editorFotosRouter } from "./routes/editorFotos";
 import { excluirAnunciosRouter } from "./routes/excluirAnuncios";
 import { revisarAnunciosRouter } from "./routes/revisarAnuncios";
+import { raioXRouter } from "./routes/raioX";
+import { iniciarRaioX } from "./services/raioXService";
 import { centralPromocoesRouter } from "./routes/centralPromocoes";
 import { agentesRouter } from "./routes/agentes";
 import { whatsappRouter } from "./routes/whatsapp";
@@ -171,6 +173,7 @@ app.use("/api/editar-anuncio", requireAuth, editarAnuncioRouter);
 app.use("/api/editor-fotos", requireAuth, editorFotosRouter);
 app.use("/api/excluir-anuncios", requireAuth, excluirAnunciosRouter); // cada um só nas lojas marcadas (ver a rota)
 app.use("/api/revisar-anuncios", requireAuth, revisarAnunciosRouter); // quem tem loja; a rota confere a loja de cada pedido
+app.use("/api/raio-x", requireAuth, raioXRouter); // só leitura; por enquanto só o login do dono (conferido na rota)
 // Admin-only (mesmo padrão de /api/usuarios) — não é módulo comum, não
 // aparece como checkbox liberável pra equipe.
 app.use("/api/agentes", requireAuth, requireAdmin, agentesRouter);
@@ -228,5 +231,6 @@ iniciarSnapshotAnunciosNegativos();
 iniciarSnapshotExperienciaCompra();
 iniciarRepricing();
 iniciarCurvaAbc();
+iniciarRaioX();
 iniciarWhatsApp();
 iniciarAutoRespostaChatShopee();
