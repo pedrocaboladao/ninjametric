@@ -4,6 +4,7 @@ import {
   listarCampanhasDaLoja,
   abrirCampanha,
   procurarAnuncios,
+  aquecerSkusDaLoja,
   listarForaDaCampanha,
   calcularMargens,
   aplicarPrecos,
@@ -62,6 +63,18 @@ centralPromocoesRouter.get("/fora", async (req, res) => {
     res.json(await listarForaDaCampanha(lojaId, req.query.promotionId, req.query.pagina, req.query.refazer === "1"));
   } catch (err) {
     falhou(res, err, "Falha ao listar os anúncios que estão fora da campanha.");
+  }
+});
+
+// Começa a ler o SKU dos anúncios ativos da loja (pra busca pelo começo do
+// SKU), sem esperar terminar. Só leitura.
+centralPromocoesRouter.get("/skus/aquecer", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.query.lojaId);
+  if (lojaId === null) return;
+  try {
+    res.json(await aquecerSkusDaLoja(lojaId));
+  } catch (err) {
+    falhou(res, err, "Falha ao ler os SKUs da loja.");
   }
 });
 

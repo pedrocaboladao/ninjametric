@@ -93,8 +93,14 @@ export function procurarAnuncios(
   lojaId: number,
   promotionId: string,
   busca: { codigos?: string; sku?: string; texto?: string }
-): Promise<{ linhas: LinhaDaCentral[]; cortou: boolean }> {
+): Promise<{ linhas: LinhaDaCentral[]; cortou: boolean; limite: number; total: number }> {
   return enviar("/procurar", { lojaId, promotionId, ...busca });
+}
+
+// Põe o servidor pra ler o SKU dos anúncios da loja enquanto a pessoa digita.
+// Se falhar não tem problema: a busca faz a mesma leitura.
+export function aquecerSkus(lojaId: number): void {
+  void fetch(`${API_BASE}/api/central-promocoes/skus/aquecer?lojaId=${lojaId}`, { credentials: "include" }).catch(() => undefined);
 }
 
 export function fetchMargens(lojaId: number, itens: { itemId: string; preco: number }[]): Promise<MargemDaCentral[]> {

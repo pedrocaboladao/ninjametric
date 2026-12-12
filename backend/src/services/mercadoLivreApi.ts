@@ -512,15 +512,21 @@ export async function listarItensAtivos(lojaId: number, mlUserId: number): Promi
   // deveria). search_type=scan + scroll_id é o mecanismo do próprio ML pra
   // ir além de 1000 (documentação oficial: "release the offset", usa o
   // scroll_id devolvido a cada resposta pra pedir a próxima leva). Trava de
-  // segurança de 50 páginas (até ~50 mil itens) pra nunca ficar em loop
+  // segurança de 500 páginas de 100 (até 50 mil itens) pra nunca ficar em loop
   // infinito se o scroll_id parar de vir por algum motivo.
-  const MAX_PAGINAS = 50;
+  //
+  // Até 12/12/2026 o pedido ia sem "limit" e a trava era de 50 páginas: como o
+  // Mercado Livre devolve 50 por página quando ninguém pede outro tamanho, a
+  // lista parava em 2.500 anúncios, calada. Medido nesse dia: a Catedral tinha
+  // 3.464 ativos (a lista trazia 2.519), a Inga 4.482 (2.500) e a Perpétua
+  // 4.357 (2.507). Tudo que parte desta lista enxergava só um pedaço da loja.
+  const MAX_PAGINAS = 500;
   for (let pagina = 0; pagina < MAX_PAGINAS; pagina++) {
     const { data } = await axios.get<{ results: string[]; scroll_id?: string }>(
       `${ML_API_BASE}/users/${mlUserId}/items/search`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
-        params: { status: "active", search_type: "scan", ...(scrollId ? { scroll_id: scrollId } : {}) },
+        params: { status: "active", search_type: "scan", limit: 100, ...(scrollId ? { scroll_id: scrollId } : {}) },
       }
     );
     itemIds.push(...data.results);

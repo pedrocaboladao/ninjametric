@@ -16,6 +16,11 @@
   flex-wrap: wrap;
 }
 
+/* Recado embaixo da busca por SKU: ocupa a linha inteira do formulário. */
+.cp-nota-do-sku {
+  flex-basis: 100%;
+}
+
 .cp-entrada {
   font: inherit;
   font-size: 15px;

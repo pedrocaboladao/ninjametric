@@ -4,6 +4,7 @@ import {
   fetchCampanhas,
   fetchItensDaCampanha,
   procurarAnuncios,
+  aquecerSkus,
   fetchForaDaCampanha,
   fetchMargens,
   aplicarPrecos,
@@ -99,6 +100,7 @@ export function CentralPromocoes() {
   const [naCampanha, setNaCampanha] = useState<LinhaDaCentral[] | null>(null);
   const [achados, setAchados] = useState<LinhaDaCentral[] | null>(null);
   const [cortou, setCortou] = useState(false);
+  const [corte, setCorte] = useState<{ limite: number; total: number } | null>(null);
   const [modoBusca, setModoBusca] = useState<ModoBusca>("fora");
   const [textoBusca, setTextoBusca] = useState("");
   // Lista de "quem está fora": quantos são e qual a próxima página a pedir.
@@ -242,6 +244,7 @@ export function CentralPromocoes() {
       );
       setAchados(resposta.linhas);
       setCortou(resposta.cortou);
+      setCorte({ limite: resposta.limite, total: resposta.total });
       setPagina(0);
       setVisao(null);
       setFalhas([]);
@@ -342,6 +345,8 @@ export function CentralPromocoes() {
     setVisao(null);
     setFalhas([]);
     if (modo === "fora") void carregarFora(0);
+    // A busca por SKU lê o SKU de todos os anúncios da loja: começa já.
+    if (modo === "sku" && lojaId !== "") aquecerSkus(lojaId);
   }
 
   function trocarAba(nova: Aba) {
@@ -966,7 +971,11 @@ export function CentralPromocoes() {
                 <input
                   type="text"
                   className="cp-entrada cp-texto"
-                  placeholder={modoBusca === "sku" ? "SKU exato, ex.: RESIFLEX-18KG-BRANCO" : "Parte do título, ex.: manta líquida resiflex"}
+                  placeholder={
+                    modoBusca === "sku"
+                      ? "SKU inteiro ou só o começo: RESIFLEX-18KG- traz todas as cores"
+                      : "Parte do título, ex.: manta líquida resiflex"
+                  }
                   value={textoBusca}
                   onChange={(e) => setTextoBusca(e.target.value)}
                   aria-label={modoBusca === "sku" ? "SKU" : "Título"}
@@ -974,8 +983,14 @@ export function CentralPromocoes() {
               )}
               {modoBusca !== "fora" && (
                 <button type="submit" className="rp-botao rp-botao-primario" disabled={ocupado || !textoBusca.trim()}>
-                  Procurar
+                  {ocupado && modoBusca === "sku" ? "Procurando…" : "Procurar"}
                 </button>
+              )}
+              {modoBusca === "sku" && (
+                <small className="rp-mudo cp-nota-do-sku">
+                  Digite o SKU até antes da cor pra trazer todas as cores. A primeira busca da loja leva de 1 a 2 minutos (o painel lê o SKU de todos os
+                  anúncios); as seguintes, uns 20 segundos.
+                </small>
               )}
             </form>
           )}
@@ -1056,7 +1071,11 @@ export function CentralPromocoes() {
               </div>
 
               {aba === "adicionar" && cortou && (
-                <p className="rp-mudo cp-nota">A busca achou mais de 100 anúncios e mostra os 100 primeiros. Refine a busca pra ver os outros.</p>
+                <p className="rp-mudo cp-nota">
+                  {corte && corte.total > corte.limite
+                    ? `A busca achou ${corte.total} anúncios e mostra os ${corte.limite} primeiros. Escreva um pouco mais pra ver os outros.`
+                    : `A busca achou mais de ${corte?.limite ?? 100} anúncios e mostra os ${corte?.limite ?? 100} primeiros. Refine a busca pra ver os outros.`}
+                </p>
               )}
 
               <div className="rp-tabela-rolagem">

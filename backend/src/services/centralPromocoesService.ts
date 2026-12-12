@@ -37,6 +37,9 @@ const PERCENTUAL_MAXIMO = 70;
 // passar do tempo de espera do proxy e pra mostrar o andamento.
 export const MAX_ITENS_POR_PEDIDO = 25;
 const MAX_ANUNCIOS_NA_BUSCA = 100;
+// A busca por SKU traz todas as cores de um produto, e cada cor costuma ter
+// vários anúncios: o teto dela é maior.
+const MAX_ANUNCIOS_NA_BUSCA_POR_SKU = 600;
 const EM_PARALELO = 4;
 
 export interface CampanhaDaCentral extends CampanhaPropriaMl {
@@ -297,18 +300,146 @@ export async function abrirCampanha(lojaId: number, promotionIdBruto: unknown): 
     .sort((a, b) => a.titulo.localeCompare(b.titulo, "pt-BR"));
 }
 
+// --- SKU de todos os anúncios ativos da loja ---------------------------------
+//
+// A busca do Mercado Livre por SKU (seller_sku) só acha o SKU EXATO, com as
+// mesmas maiúsculas: "RESIFLEX-18KG-" não devolve nada (medido em 12/12/2026;
+// q= também não procura no SKU). O dono procura pelo começo do SKU pra trazer
+// todas as cores de um produto, como faz no painel do Mercado Livre. Pra isso
+// o painel lê o SKU de todos os ativos da loja e guarda por meia hora: a
+// primeira busca da loja espera essa leitura (medido na Catedral, 3.464 ativos:
+// cerca de 1 minuto, porque o lote /items?ids= é recusado em mais da metade das
+// vezes e cai na leitura um a um); as seguintes só leem a situação de cada
+// achado na campanha (320 anúncios em 20s). Anúncio criado nessa meia hora só
+// aparece pelo SKU exato.
+const INDICE_VALIDADE_MS = 30 * 60 * 1000;
+interface IndiceDeSkus {
+  // anúncio -> SKUs dele já normalizados (do anúncio e de cada cor de dentro)
+  porAnuncio: Map<string, string[]>;
+  em: number;
+}
+const indicesDeSkus = new Map<number, IndiceDeSkus>();
+const indicesEmMontagem = new Map<number, Promise<IndiceDeSkus>>();
+
+type ComSku = { seller_custom_field?: string | null; attributes?: Array<{ id: string; value_name?: string | null }> };
+interface AnuncioSoComSku extends ComSku {
+  id: string;
+  variations?: ComSku[];
+}
+
+// Todos os SKUs que aparecem no anúncio: no campo novo, no antigo e em cada cor.
+function todosOsSkus(item: AnuncioSoComSku): string[] {
+  const achados = new Set<string>();
+  for (const alvo of [item, ...(item.variations ?? [])]) {
+    const doCampo = alvo.attributes?.find((a) => a.id === "SELLER_SKU")?.value_name;
+    for (const sku of [doCampo, alvo.seller_custom_field]) {
+      const normal = sku ? normalizarSku(sku) : "";
+      if (normal) achados.add(normal);
+    }
+  }
+  return [...achados];
+}
+
+async function montarIndiceDeSkus(lojaId: number, mlUserId: number): Promise<IndiceDeSkus> {
+  const ids = await listarItensAtivos(lojaId, mlUserId);
+  const headers = { Authorization: `Bearer ${await getValidAccessToken(lojaId)}` };
+  const params = { attributes: "id,seller_custom_field,attributes,variations", include_attributes: "all" };
+  const porAnuncio = new Map<string, string[]>();
+  const lotes: string[][] = [];
+  for (let i = 0; i < ids.length; i += 20) lotes.push(ids.slice(i, i + 20));
+  const umPorUm: string[] = [];
+  await comLimite(lotes, 6, async (lote) => {
+    try {
+      const { data } = await axios.get<Array<{ code: number; body: AnuncioSoComSku }>>(`${ML_API}/items`, {
+        headers,
+        params: { ids: lote.join(","), ...params },
+      });
+      for (const entrada of data) if (entrada.code === 200) porAnuncio.set(entrada.body.id, todosOsSkus(entrada.body));
+    } catch {
+      // cai na leitura um a um
+    }
+    umPorUm.push(...lote.filter((id) => !porAnuncio.has(id)));
+  });
+  await comLimite(umPorUm, 10, async (id) => {
+    for (let tentativa = 0; tentativa < 2; tentativa++) {
+      try {
+        const { data } = await axios.get<AnuncioSoComSku>(`${ML_API}/items/${id}`, { headers, params });
+        porAnuncio.set(id, todosOsSkus(data));
+        return;
+      } catch {
+        // tenta mais uma vez; se não der, o anúncio fica fora da busca por SKU
+      }
+    }
+  });
+  if (ids.length > 0 && porAnuncio.size < ids.length * 0.9) {
+    throw new Error("Não consegui ler o SKU de boa parte dos anúncios da loja no Mercado Livre agora. Tente de novo em instantes.");
+  }
+  return { porAnuncio, em: Date.now() };
+}
+
+async function indiceDeSkus(lojaId: number, mlUserId: number): Promise<IndiceDeSkus> {
+  const guardado = indicesDeSkus.get(lojaId);
+  if (guardado && Date.now() - guardado.em < INDICE_VALIDADE_MS) return guardado;
+  let montando = indicesEmMontagem.get(lojaId);
+  if (!montando) {
+    montando = montarIndiceDeSkus(lojaId, mlUserId)
+      .then((indice) => {
+        indicesDeSkus.set(lojaId, indice);
+        return indice;
+      })
+      .finally(() => indicesEmMontagem.delete(lojaId));
+    indicesEmMontagem.set(lojaId, montando);
+  }
+  return montando;
+}
+
+// Começa a ler os SKUs da loja sem esperar (a tela chama quando a pessoa
+// escolhe procurar por SKU, pra leitura andar enquanto ela digita).
+export async function aquecerSkusDaLoja(lojaId: number): Promise<{ pronto: boolean }> {
+  const loja = await lojaDoMl(lojaId);
+  const guardado = indicesDeSkus.get(lojaId);
+  if (guardado && Date.now() - guardado.em < INDICE_VALIDADE_MS) return { pronto: true };
+  indiceDeSkus(lojaId, loja.ml_user_id as number).catch((err) => {
+    console.error(`Central de Promoções: não consegui ler os SKUs da loja ${lojaId}:`, err instanceof Error ? err.message : err);
+  });
+  return { pronto: false };
+}
+
+// Anúncios ativos da loja cujo SKU (do anúncio ou de alguma cor de dentro)
+// começa com o que foi digitado. Hífen, espaço, barra e maiúsculas não contam.
+async function anunciosPeloComecoDoSku(lojaId: number, mlUserId: number, digitado: string): Promise<string[]> {
+  const comeco = normalizarSku(digitado);
+  if (comeco.length < 3) throw new Error("Digite pelo menos 3 letras ou números do SKU.");
+  const indice = await indiceDeSkus(lojaId, mlUserId);
+  const achados: Array<{ id: string; sku: string }> = [];
+  for (const [id, skus] of indice.porAnuncio) {
+    const bate = skus.filter((s) => s.startsWith(comeco)).sort()[0];
+    if (bate) achados.push({ id, sku: bate });
+  }
+  achados.sort((a, b) => a.sku.localeCompare(b.sku) || a.id.localeCompare(b.id));
+  const ids = achados.map((a) => a.id);
+  // Anúncio criado depois da leitura guardada: o Mercado Livre acha pelo SKU exato.
+  try {
+    for (const id of await buscarAnunciosAtivosDaLoja(lojaId, mlUserId, { sku: digitado })) if (!ids.includes(id)) ids.push(id);
+  } catch {
+    // é só um complemento
+  }
+  return ids;
+}
+
 // Procura anúncios da loja pra colocar na campanha: por código (MLB ou link,
-// vários de uma vez), por SKU ou por texto do título. Cada um volta com a
-// situação dele NESSA campanha.
+// vários de uma vez), por SKU (inteiro ou só o começo) ou por texto do título.
+// Cada um volta com a situação dele NESSA campanha.
 export async function procurarAnuncios(
   lojaId: number,
   promotionIdBruto: unknown,
   busca: { codigos?: unknown; sku?: unknown; texto?: unknown }
-): Promise<{ linhas: LinhaDaCentral[]; cortou: boolean }> {
+): Promise<{ linhas: LinhaDaCentral[]; cortou: boolean; limite: number; total: number }> {
   const loja = await lojaDoMl(lojaId);
   const promotionId = validarPromotionId(promotionIdBruto);
 
   let ids: string[] = [];
+  let limite = MAX_ANUNCIOS_NA_BUSCA;
   if (typeof busca.codigos === "string" && busca.codigos.trim()) {
     ids = Array.from(new Set((busca.codigos.toUpperCase().match(/MLB-?\d{6,}/g) ?? []).map((c) => c.replace("-", ""))));
     // número solto, sem "MLB" na frente (um por linha)
@@ -317,19 +448,21 @@ export async function procurarAnuncios(
     }
     if (ids.length === 0) throw new Error("Não achei nenhum código MLB no que foi colado.");
   } else if (typeof busca.sku === "string" && busca.sku.trim()) {
-    ids = await buscarAnunciosAtivosDaLoja(lojaId, loja.ml_user_id as number, { sku: busca.sku.trim() });
+    ids = await anunciosPeloComecoDoSku(lojaId, loja.ml_user_id as number, busca.sku.trim());
+    limite = MAX_ANUNCIOS_NA_BUSCA_POR_SKU;
   } else if (typeof busca.texto === "string" && busca.texto.trim().length >= 3) {
     ids = await buscarAnunciosAtivosDaLoja(lojaId, loja.ml_user_id as number, { texto: busca.texto.trim() });
   } else {
     throw new Error("Cole os códigos MLB, ou digite um SKU, ou pelo menos 3 letras do título.");
   }
 
-  // A busca por SKU ou título já para em 100: chegar no teto quer dizer que tem mais.
-  const cortou = ids.length >= MAX_ANUNCIOS_NA_BUSCA && !(typeof busca.codigos === "string" && busca.codigos.trim())
-    ? true
-    : ids.length > MAX_ANUNCIOS_NA_BUSCA;
-  ids = ids.slice(0, MAX_ANUNCIOS_NA_BUSCA);
-  return { linhas: await linhasComSituacao(lojaId, promotionId, ids), cortou };
+  // A busca por título já para em 100 no Mercado Livre: chegar no teto quer
+  // dizer que tem mais. Nas outras o total é conhecido.
+  const porTitulo = limite === MAX_ANUNCIOS_NA_BUSCA && !(typeof busca.codigos === "string" && busca.codigos.trim());
+  const total = ids.length;
+  const cortou = porTitulo ? total >= limite : total > limite;
+  ids = ids.slice(0, limite);
+  return { linhas: await linhasComSituacao(lojaId, promotionId, ids), cortou, limite, total };
 }
 
 // Cada anúncio com os dados dele e a situação NESSA campanha (pode entrar, com
