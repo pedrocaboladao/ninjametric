@@ -104,7 +104,7 @@ export function CentralPromocoes() {
   const [modoBusca, setModoBusca] = useState<ModoBusca>("fora");
   const [textoBusca, setTextoBusca] = useState("");
   // Lista de "quem está fora": quantos são e qual a próxima página a pedir.
-  const [fora, setFora] = useState<{ total: number; proxima: number; paginas: number } | null>(null);
+  const [fora, setFora] = useState<{ total: number; proxima: number; paginas: number; emOutraCampanha: number } | null>(null);
   // Recorte da lista. Os códigos são fotografados na hora do clique: senão o
   // anúncio sumiria da frente da pessoa enquanto ela corrige o preço dele.
   const [visao, setVisao] = useState<{ tipo: Visao; ids: Set<string> } | null>(null);
@@ -276,7 +276,7 @@ export function CentralPromocoes() {
       setMarcados((m) => new Set([...m, ...podem]));
     }
     setCortou(false);
-    setFora({ total: resposta.total, proxima: paginaPedida + 1, paginas: resposta.paginas });
+    setFora({ total: resposta.total, proxima: paginaPedida + 1, paginas: resposta.paginas, emOutraCampanha: resposta.emOutraCampanha ?? 0 });
   }
 
   async function carregarFora(paginaPedida: number, refazer = false) {
@@ -930,6 +930,11 @@ export function CentralPromocoes() {
                     <span>
                       <b>{fora.total.toLocaleString("pt-BR")}</b> {fora.total === 1 ? "anúncio ativo da loja está" : "anúncios ativos da loja estão"} fora desta
                       campanha. Mostrando {(achados?.length ?? 0).toLocaleString("pt-BR")}, dos mais vendidos para os menos.
+                      {fora.emOutraCampanha > 0 && (
+                        <small className="cp-recado">
+                          Outros {fora.emOutraCampanha.toLocaleString("pt-BR")} já estão em outra campanha da loja e não aparecem nesta lista.
+                        </small>
+                      )}
                       {fora.proxima < fora.paginas && (
                         <small className="cp-recado">Pra marcar todos de uma vez, clique em “Carregar todos” antes.</small>
                       )}

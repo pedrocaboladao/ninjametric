@@ -503,12 +503,17 @@ interface ListaDeFora {
   ids: string[];
   em: number;
   entraram: Set<string>;
+  // Ativos que ficaram de fora da lista por já estarem em OUTRA campanha
+  // própria da loja.
+  emOutraCampanha: number;
 }
 const listasDeFora = new Map<string, ListaDeFora>();
 
 export interface PaginaDeFora {
   // Quantos anúncios ativos da loja estão fora da campanha agora.
   total: number;
+  // Quantos ativos não aparecem aqui por já estarem em outra campanha própria.
+  emOutraCampanha: number;
   // Quantas páginas a lista guardada tem (pra tela saber quando parar de pedir).
   paginas: number;
   pagina: number;
@@ -528,13 +533,27 @@ async function codigosDeFora(lojaId: number, mlUserId: number, promotionId: stri
   const guardada = listasDeFora.get(chave);
   if (!refazer && guardada && Date.now() - guardada.em < FORA_VALIDADE_MS) return guardada;
 
-  const [ativos, noAr, programados] = await Promise.all([
+  const [ativos, noAr, programados, campanhas] = await Promise.all([
     listarItensAtivos(lojaId, mlUserId),
     listarItensDaCampanha(lojaId, promotionId, "started"),
     listarItensDaCampanha(lojaId, promotionId, "pending"),
+    listarCampanhasProprias(lojaId, mlUserId),
   ]);
   const dentro = new Set([...noAr, ...programados].map((i) => i.itemId));
-  const fora = ativos.filter((id) => !dentro.has(id));
+  // Loja com mais de uma campanha própria (Inga e Perpétua, 12/12/2026): o
+  // Mercado Livre devolve "pode entrar" nesta campanha pra anúncio que já está
+  // na outra, e aceita o mesmo anúncio nas duas (medido: 325 anúncios da Inga
+  // estavam nas duas). Quem já está em outra campanha própria não entra na
+  // lista de "quem está fora": senão "marcar todos" poria o anúncio em duas
+  // campanhas, com dois preços. Se a leitura de alguma outra campanha falhar,
+  // a lista inteira falha: melhor do que listar como "fora" quem está dentro.
+  const outras = campanhas.filter((c) => c.promotionId !== promotionId);
+  const listasDasOutras = await Promise.all(
+    outras.flatMap((c) => [listarItensDaCampanha(lojaId, c.promotionId, "started"), listarItensDaCampanha(lojaId, c.promotionId, "pending")])
+  );
+  const emOutra = new Set(listasDasOutras.flat().map((i) => i.itemId));
+  const fora = ativos.filter((id) => !dentro.has(id) && !emOutra.has(id));
+  const emOutraCampanha = ativos.filter((id) => !dentro.has(id) && emOutra.has(id)).length;
 
   // Os que mais venderam primeiro: é quem mais interessa pôr em promoção. As
   // vendas saem do que a Curva ABC já guarda (nenhuma consulta ao Mercado
@@ -558,7 +577,7 @@ async function codigosDeFora(lojaId: number, mlUserId: number, promotionId: stri
   if (listasDeFora.size > 200) {
     for (const [k, v] of listasDeFora) if (Date.now() - v.em >= FORA_VALIDADE_MS) listasDeFora.delete(k);
   }
-  const nova: ListaDeFora = { ids: fora, em: Date.now(), entraram: new Set() };
+  const nova: ListaDeFora = { ids: fora, em: Date.now(), entraram: new Set(), emOutraCampanha };
   listasDeFora.set(chave, nova);
   return nova;
 }
@@ -586,6 +605,7 @@ export async function listarForaDaCampanha(
   for (const l of linhas) if (dentro(l)) lista.entraram.add(l.itemId);
   return {
     total: lista.ids.length - lista.entraram.size,
+    emOutraCampanha: lista.emOutraCampanha,
     paginas: Math.ceil(lista.ids.length / PAGINA_DE_FORA),
     pagina,
     porPagina: PAGINA_DE_FORA,
