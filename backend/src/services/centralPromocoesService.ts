@@ -668,6 +668,11 @@ function mensagemDoMl(err: unknown): string {
       .filter(Boolean)
       .join(" | ");
     if (!err.response) return "Sem resposta do Mercado Livre (falha de conexão). Tente de novo.";
+    // Medido na Catedral em 12/12/2026: os 64 recusados com essa mensagem tinham
+    // todos desconto individual ativo (a consulta ainda dizia "pode entrar").
+    if (detalhes.includes("No candidates found")) {
+      return "O Mercado Livre recusou. Costuma ser desconto individual ativo no anúncio: tire o desconto na aba Preço do Editar anúncio e coloque de novo.";
+    }
     return `O Mercado Livre recusou${detalhes ? `: ${detalhes}` : ` (HTTP ${err.response.status}).`}`;
   }
   return err instanceof Error ? err.message : "Erro desconhecido.";
@@ -870,7 +875,19 @@ export async function aplicarPrecos(
         await registrar(usuario, lojaId, campanha, itemId, titulo, acao, precoCheio, agora.precoPromocional, gravado);
       }
       anotarQueEntrou(lojaId, promotionId, itemId);
-      return { itemId, ok: true, acao, erro: null, linha: montarLinha(itemId, item, { ...depois, precoPromocional: gravado }) };
+      // Logo depois de entrar, a releitura do Mercado Livre ainda devolve
+      // "pode entrar" por alguns instantes. O pedido foi aceito: a linha volta
+      // como dentro da campanha, senão a tela deixa o anúncio na lista de quem
+      // está fora (aconteceu na Catedral em 12/12/2026: 582 entraram e a tela
+      // continuou mostrando os 2.320 de fora e 1.147 na campanha).
+      const situacaoAgora = depois.status === "candidate" ? (campanha.status === "pending" ? "pending" : "started") : depois.status;
+      return {
+        itemId,
+        ok: true,
+        acao,
+        erro: null,
+        linha: montarLinha(itemId, item, { ...depois, status: situacaoAgora, precoPromocional: gravado }),
+      };
     } catch (err) {
       return falha(mensagemDoMl(err));
     }

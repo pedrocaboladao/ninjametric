@@ -139,7 +139,8 @@ export async function buscarCodigos(lojaId: number, mlUserId: number | string, f
   const url = `${ML_API}/users/${mlUserId}/items/search`;
   const ids = new Set<string>();
   let scrollId: string | undefined;
-  for (let pagina = 0; pagina < 100; pagina++) {
+  // 600 páginas de 100: a Palazzo Collors tinha 27.472 ativos em 12/12/2026.
+  for (let pagina = 0; pagina < 600; pagina++) {
     const { data } = await axios.get<{ results: string[]; scroll_id?: string }>(url, {
       headers,
       params: { ...filtro, search_type: "scan", limit: 100, ...(scrollId ? { scroll_id: scrollId } : {}) },

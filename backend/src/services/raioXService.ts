@@ -333,7 +333,7 @@ async function lerPromocoes(lojaId: number, mlUserId: number | string): Promise<
   await emGrupos(noAr, 3, async (promo) => {
     try {
       let searchAfter: string | undefined;
-      for (let pagina = 0; pagina < 300; pagina++) {
+      for (let pagina = 0; pagina < 1000; pagina++) {
         const data = await lerComRepeticao<{ results?: Array<{ id: string; price?: number }>; paging?: { searchAfter?: string } }>(
           `${ML_API}/seller-promotions/promotions/${promo.id}/items`,
           headers,

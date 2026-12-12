@@ -462,7 +462,8 @@ async function idsAtivosPorTipo(lojaId: number, mlUserId: number, tipo: string):
   const ids: string[] = [];
   let scrollId: string | undefined;
   let totalMl = 0;
-  for (let pagina = 0; pagina < 100; pagina++) {
+  // 600 páginas de 100: a Palazzo Collors tinha 27.472 ativos em 12/12/2026.
+  for (let pagina = 0; pagina < 600; pagina++) {
     const { data } = await axios.get<{ results: string[]; scroll_id?: string; paging?: { total?: number } }>(
       `https://api.mercadolibre.com/users/${mlUserId}/items/search`,
       {

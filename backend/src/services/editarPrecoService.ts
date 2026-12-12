@@ -661,7 +661,7 @@ async function anunciosEmPromocaoNoAr(lojaId: number, mlUserId: number): Promise
   await emGrupos(noAr, 3, async (promo) => {
     try {
       let searchAfter: string | undefined;
-      for (let pagina = 0; pagina < 300; pagina++) {
+      for (let pagina = 0; pagina < 1000; pagina++) {
         const data = await lerComRepeticao<{ results?: Array<{ id: string }>; paging?: { searchAfter?: string } }>(
           `${ML_API_BASE}/seller-promotions/promotions/${promo.id}/items`,
           headers,

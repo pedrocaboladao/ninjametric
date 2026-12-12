@@ -341,7 +341,8 @@ export async function listarItensDaCampanha(
 ): Promise<ItemNaCampanhaMl[]> {
   const vistos = new Map<string, ItemNaCampanhaMl>();
   let searchAfter: string | undefined;
-  for (let pagina = 0; pagina < 200; pagina++) {
+  // 1.000 páginas de 50: a Palazzo Collors tinha 11.965 anúncios em promoção em 12/12/2026.
+  for (let pagina = 0; pagina < 1000; pagina++) {
     const data = await paginaDeItensDaCampanha(lojaId, promotionId, {
       status,
       ...(searchAfter ? { search_after: searchAfter } : {}),
