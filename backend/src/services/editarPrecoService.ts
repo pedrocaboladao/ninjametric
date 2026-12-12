@@ -2,7 +2,7 @@ import axios from "axios";
 import { randomUUID } from "crypto";
 import { pool } from "../db/pool";
 import { getValidAccessToken } from "./tokenStore";
-import { consultarPromocoesDoItem } from "./mercadoLivreApi";
+import { consultarPromocoesDoItem, listarItensAtivos } from "./mercadoLivreApi";
 import {
   getAtributosDaCategoria,
   atualizarPrecoItem,
@@ -580,6 +580,194 @@ export async function tirarDescontoIndividual(
       ? "O Mercado Livre aceitou, mas o desconto ainda aparece. Costuma sumir em alguns instantes: busque o anúncio de novo pra conferir."
       : null;
   return { aviso, anuncio };
+}
+
+// ---------------------------------------------------------------------------
+// "Abrir espaço pra promoção" (terceiro modo da aba, pedido do dono em
+// 12/12/2026)
+//
+// Anúncio com o preço cheio igual ou abaixo da tabela não entra na campanha
+// própria pelo preço da tabela: a campanha exige pelo menos 5% de desconto
+// sobre o preço cheio. Medido na Catedral nesse dia: de 1.199 anúncios fora da
+// campanha que o Mercado Livre aceitava nela, 516 estavam assim (209 abaixo da
+// tabela, 184 iguais, 123 com menos de 5% de folga). Este modo lista esses
+// anúncios pra tela subir o preço cheio pra "tabela + X%" de uma vez. As duas
+// funções daqui SÓ LEEM; a gravação é o trocarPrecos de sempre, com as mesmas
+// travas e o mesmo histórico.
+//
+// A lista sai em dois passos pra não depender de um pedido longo: primeiro só
+// os códigos (ativos menos quem está em alguma promoção no ar), depois a tela
+// pede os dados em levas de MAXIMO_NO_ESPACO.
+// ---------------------------------------------------------------------------
+
+export const MAXIMO_NO_ESPACO = 50;
+// Desconto mínimo que a campanha própria aceita (max_discounted_price vem
+// sempre em 95% do preço do anúncio).
+const DESCONTO_MINIMO_DA_CAMPANHA = 0.05;
+const DIAS_DE_VENDA_DO_ESPACO = 60;
+
+export interface ForaDePromocao {
+  // Ativos que não estão em nenhuma promoção no ar, dos que mais venderam pros
+  // que menos venderam.
+  ids: string[];
+  // Unidades vendidas em 60 dias (só de quem vendeu).
+  vendidos: Record<string, number>;
+  ativos: number;
+  emPromocao: number;
+  // Promoções no ar cuja lista não deu pra ler: anúncio delas pode aparecer aqui.
+  promocoesSemLeitura: string[];
+}
+
+export type SituacaoDoEspaco = "subir" | "tem_espaco" | "sem_tabela" | "cores_dentro" | "outro_desconto" | "nao_lido";
+
+export interface LinhaDoEspaco {
+  itemId: string;
+  titulo: string;
+  sku: string | null;
+  tipo: TipoDeAnuncio;
+  precoCheio: number | null;
+  precoTabela: number | null;
+  situacao: SituacaoDoEspaco;
+  // Por que ficou de fora (null quando a situação é "subir" ou "tem_espaco").
+  motivo: string | null;
+}
+
+async function lerComRepeticao<T>(url: string, headers: Record<string, string>, params: Record<string, unknown>): Promise<T> {
+  for (let tentativa = 0; ; tentativa++) {
+    try {
+      return (await axios.get<T>(url, { headers, params })).data;
+    } catch (err) {
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+      const passageiro = status === 409 || status === 429 || (status !== undefined && status >= 500) || (axios.isAxiosError(err) && !err.response);
+      if (!passageiro || tentativa >= 3) throw err;
+      await new Promise((r) => setTimeout(r, 1500 * (tentativa + 1)));
+    }
+  }
+}
+
+// Quem está em alguma promoção no ar, de qualquer tipo (campanha própria,
+// DEAL, SMART...). Desconto individual não aparece nessas listas: por isso
+// conferirEspaco ainda lê as promoções de cada anúncio que vai pra lista.
+async function anunciosEmPromocaoNoAr(lojaId: number, mlUserId: number): Promise<{ ids: Set<string>; semLeitura: string[] }> {
+  const headers = { Authorization: `Bearer ${await getValidAccessToken(lojaId)}` };
+  const lista = await lerComRepeticao<{ results?: Array<{ id?: string; type: string; status: string; name?: string }> }>(
+    `${ML_API_BASE}/seller-promotions/users/${mlUserId}`,
+    headers,
+    { app_version: "v2" }
+  );
+  const noAr = (lista.results ?? []).filter((p) => p.status === "started" && p.id);
+  const ids = new Set<string>();
+  const semLeitura: string[] = [];
+  await emGrupos(noAr, 3, async (promo) => {
+    try {
+      let searchAfter: string | undefined;
+      for (let pagina = 0; pagina < 300; pagina++) {
+        const data = await lerComRepeticao<{ results?: Array<{ id: string }>; paging?: { searchAfter?: string } }>(
+          `${ML_API_BASE}/seller-promotions/promotions/${promo.id}/items`,
+          headers,
+          { promotion_type: promo.type, status: "started", app_version: "v2", limit: 50, ...(searchAfter ? { search_after: searchAfter } : {}) }
+        );
+        const resultados = data.results ?? [];
+        for (const r of resultados) ids.add(r.id);
+        searchAfter = data.paging?.searchAfter;
+        if (!searchAfter || resultados.length === 0) break;
+      }
+    } catch {
+      semLeitura.push(promo.name ?? promo.type);
+    }
+  });
+  return { ids, semLeitura };
+}
+
+export async function listarForaDePromocao(lojaId: number): Promise<ForaDePromocao> {
+  const loja = await lojaDoMercadoLivre(lojaId);
+  const mlUserId = loja.ml_user_id as number;
+  const [ativos, emPromocao] = await Promise.all([listarItensAtivos(lojaId, mlUserId), anunciosEmPromocaoNoAr(lojaId, mlUserId)]);
+  const fora = [...new Set(ativos)].filter((id) => !emPromocao.ids.has(id));
+
+  // Ordem: quem mais vendeu primeiro (histórico da Curva ABC, nenhuma consulta
+  // ao Mercado Livre). Se essa leitura falhar, a lista sai na ordem em que veio.
+  const vendidos: Record<string, number> = {};
+  try {
+    const { rows } = await pool.query<{ item_id: string; unidades: string }>(
+      `SELECT item_id, SUM(unidades) AS unidades
+       FROM curva_abc_vendas_dia
+       WHERE loja_id = $1 AND dia >= CURRENT_DATE - $2::int
+       GROUP BY item_id`,
+      [lojaId, DIAS_DE_VENDA_DO_ESPACO]
+    );
+    const deFora = new Set(fora);
+    for (const r of rows) {
+      const unidades = Number(r.unidades);
+      if (unidades > 0 && deFora.has(r.item_id)) vendidos[r.item_id] = unidades;
+    }
+    fora.sort((a, b) => (vendidos[b] ?? 0) - (vendidos[a] ?? 0));
+  } catch (err) {
+    console.error("Editar anúncio (preço): não consegui ordenar pelas vendas:", mensagem(err));
+  }
+
+  return {
+    ids: fora,
+    vendidos,
+    ativos: ativos.length,
+    emPromocao: ativos.length - fora.length,
+    promocoesSemLeitura: emPromocao.semLeitura,
+  };
+}
+
+// O preço da tabela cabe como preço promocional desse preço cheio?
+function temEspacoPraTabela(precoCheio: number, precoTabela: number): boolean {
+  return precoTabela <= centavos(precoCheio * (1 - DESCONTO_MINIMO_DA_CAMPANHA)) + 0.005;
+}
+
+// Diz, de cada anúncio pedido, se o preço cheio precisa subir pra ele entrar
+// na campanha pelo preço da tabela. Não grava nada.
+export async function conferirEspaco(lojaId: number, ids: string[]): Promise<LinhaDoEspaco[]> {
+  await lojaDoMercadoLivre(lojaId);
+  if (ids.length === 0) return [];
+  if (ids.length > MAXIMO_NO_ESPACO) throw new Error(`Confira no máximo ${MAXIMO_NO_ESPACO} anúncios por vez.`);
+
+  const tabela = await lerTabela();
+  return emGrupos(ids, 8, async (itemId): Promise<LinhaDoEspaco> => {
+    const linha: LinhaDoEspaco = { itemId, titulo: "", sku: null, tipo: "outro", precoCheio: null, precoTabela: null, situacao: "nao_lido", motivo: null };
+    let item: AnuncioLeve | null;
+    try {
+      item = await lerLeve(lojaId, itemId);
+    } catch (err) {
+      return { ...linha, motivo: mensagem(err) };
+    }
+    if (!item) return { ...linha, motivo: "Anúncio não encontrado nessa loja." };
+    linha.titulo = item.title;
+    linha.tipo = tipoDe(item.listing_type_id);
+    linha.precoCheio = precoCheioDe(item);
+    if (item.status !== "active") return { ...linha, motivo: "O anúncio não está mais ativo." };
+    if ((item.variations ?? []).length > 0) {
+      return { ...linha, situacao: "cores_dentro", motivo: "Tem as cores dentro do anúncio (variações): a troca de preço por aqui não cobre esse tipo." };
+    }
+    linha.sku = extrairSkuDoItem(item) ?? null;
+    linha.precoTabela = tabela.precoDe(linha.sku, linha.tipo);
+    if (linha.precoTabela === null) {
+      const motivo = !linha.sku
+        ? "O anúncio está sem SKU."
+        : linha.tipo === "outro"
+          ? "O anúncio não é Clássico nem Premium: não tem preço de tabela."
+          : "O SKU não está na Tabela de Preços.";
+      return { ...linha, situacao: "sem_tabela", motivo };
+    }
+    if (emPromocao(item)) return { ...linha, situacao: "outro_desconto", motivo: "Já está com desconto no ar." };
+    if (temEspacoPraTabela(linha.precoCheio, linha.precoTabela)) return { ...linha, situacao: "tem_espaco" };
+
+    // Vai pra lista: confere as promoções DESTE anúncio, porque desconto
+    // individual não aparece nas listas das campanhas. Leitura que falha fica
+    // de fora, nunca vira "sem promoção".
+    try {
+      const bloqueio = bloqueioDe(item, await promocoesAtivas(lojaId, itemId));
+      if (bloqueio) return { ...linha, situacao: "outro_desconto", motivo: bloqueio };
+    } catch (err) {
+      return { ...linha, motivo: mensagem(err) };
+    }
+    return { ...linha, situacao: "subir" };
+  });
 }
 
 export async function margensNoPreco(lojaId: number, pedidos: Array<{ itemId: string; preco: number }>): Promise<MargemDaCentral[]> {

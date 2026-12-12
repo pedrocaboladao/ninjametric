@@ -292,6 +292,37 @@
   margin: 0 18px 16px;
 }
 
+/* Modo "Abrir espaço pra promoção" */
+.ea-percentual {
+  width: 72px;
+  font-size: 18px;
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ea-opcao-colada {
+  padding-top: 0;
+  margin-left: 10px;
+}
+
+.ea-espaco-rolagem {
+  max-height: 560px;
+  overflow-y: auto;
+}
+
+.ea-espaco-rolagem input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--rp-coral-forte);
+}
+
+.ea-espaco-rolagem thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
 @media (max-width: 640px) {
   .ea-linha {
     grid-template-columns: 1fr;

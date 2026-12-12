@@ -3,7 +3,10 @@ import { temAcessoLoja, lojasEfetivas } from "../services/usuariosService";
 import {
   MAXIMO_NA_CONFERENCIA,
   MAXIMO_POR_GRAVACAO,
+  MAXIMO_NO_ESPACO,
   lerPreco,
+  listarForaDePromocao,
+  conferirEspaco,
   conferirPrecos,
   trocarPrecos,
   tirarDescontoIndividual,
@@ -76,6 +79,35 @@ editarPrecoRouter.get("/historico", async (req, res) => {
     res.json(await listarHistoricoDePrecos(lojasEfetivas(req.usuario!)));
   } catch (err) {
     falhou(res, err, "Falha ao carregar o histórico.");
+  }
+});
+
+// "Abrir espaço pra promoção": os anúncios ativos da loja que não estão em
+// nenhuma promoção no ar (só os códigos). Só leitura.
+editarPrecoRouter.get("/espaco", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.query.lojaId);
+  if (lojaId === null) return;
+  try {
+    res.json(await listarForaDePromocao(lojaId));
+  } catch (err) {
+    falhou(res, err, "Falha ao listar os anúncios fora de promoção.");
+  }
+});
+
+// De cada anúncio pedido, se o preço cheio precisa subir pra caber o preço da
+// tabela como promocional. Só leitura.
+editarPrecoRouter.post("/espaco/conferir", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  const ids: unknown[] = Array.isArray(req.body?.ids) ? req.body.ids : [];
+  if (ids.length === 0 || ids.length > MAXIMO_NO_ESPACO || !ids.every((id) => typeof id === "string" && /^MLB\d+$/.test(id))) {
+    res.status(400).json({ error: `Envie de 1 a ${MAXIMO_NO_ESPACO} códigos de anúncio por vez.` });
+    return;
+  }
+  try {
+    res.json(await conferirEspaco(lojaId, ids as string[]));
+  } catch (err) {
+    falhou(res, err, "Falha ao conferir os anúncios.");
   }
 });
 

@@ -1,14 +1,21 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   LEVA_DA_CONFERENCIA,
   LEVA_DA_GRAVACAO,
+  LEVA_DO_ESPACO,
   lerPreco,
   margensNoPreco,
   conferirPrecos,
+  conferirEspaco,
+  fetchForaDePromocao,
   trocarPrecos,
   tirarDesconto,
+  type ForaDePromocao,
   type HistoricoDePreco,
   type LinhaConferida,
+  type LinhaDoEspaco,
+  type SituacaoDoEspaco,
   type Margem,
   type PedidoDePreco,
   type PrecoDoAnuncio,
@@ -16,8 +23,10 @@ import {
 } from "../api/editarAnuncioPreco";
 
 // Aba Preço da tela Editar anúncio: troca o preço cheio de um anúncio (modo
-// "Este anúncio") ou de vários de uma vez, colando código e preço (modo
-// "Vários de uma vez"). Nos dois, nada é gravado antes da caixa de confirmação.
+// "Este anúncio"), de vários de uma vez, colando código e preço (modo "Vários
+// de uma vez"), ou de todos os que estão sem espaço pra desconto, pela tabela
+// (modo "Abrir espaço pra promoção"). Em nenhum deles algo é gravado antes da
+// caixa de confirmação.
 
 const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const MAXIMO_NO_LOTE = 300;
@@ -81,12 +90,16 @@ function diferencaDaTabela(preco: number, tabela: number | null): string | null 
 async function gravarEmLevas(
   lojaId: number,
   pedidos: PedidoDePreco[],
-  aCadaLeva: (feitos: number) => void
+  aCadaLeva: (feitos: number) => void,
+  // Lote grande pode ser interrompido entre uma leva e outra: o que já foi
+  // gravado fica gravado, o resto nem é enviado.
+  devoParar?: () => boolean
 ): Promise<ResultadoDoPreco[]> {
   const resultados: ResultadoDoPreco[] = [];
   // Um código só pra operação inteira: é o que junta as levas no histórico.
   const loteId = `tela-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   for (let i = 0; i < pedidos.length; i += LEVA_DA_GRAVACAO) {
+    if (devoParar?.()) break;
     const leva = pedidos.slice(i, i + LEVA_DA_GRAVACAO);
     try {
       resultados.push(...(await trocarPrecos(lojaId, leva, loteId)));
@@ -791,6 +804,391 @@ function PrecoEmLote({ lojaId, lojaNome, colar, aoUsarColagem, aoGravar }: Props
 }
 
 // ---------------------------------------------------------------------------
+// Modo "Abrir espaço pra promoção"
+// ---------------------------------------------------------------------------
+//
+// Anúncio com o preço cheio igual ou abaixo da tabela não entra na campanha
+// própria pelo preço da tabela (a campanha pede pelo menos 5% de desconto).
+// Aqui a tela acha esses anúncios na loja, calcula o preço cheio novo
+// (tabela + X%) e grava em lote pelo mesmo caminho dos outros modos.
+
+const PERCENTUAL_PADRAO = "20";
+// Abaixo de 6% acima da tabela ainda não sobram os 5% de desconto da campanha.
+const PERCENTUAL_MINIMO = 6;
+const PERCENTUAL_MAXIMO = 100;
+
+// 557,88 vira 557,90; 225,91 vira 226,90: sempre o próximo preço terminado em ,90.
+function terminarEmNoventa(valor: number): number {
+  return Math.round((Math.ceil(valor - 0.9 - 1e-9) + 0.9) * 100) / 100;
+}
+
+function precoCheioNovo(tabela: number, percentual: number, arredondar: boolean): number {
+  const bruto = Math.round(tabela * (1 + percentual / 100) * 100) / 100;
+  return arredondar ? terminarEmNoventa(bruto) : bruto;
+}
+
+const NOME_DO_QUE_FICOU_DE_FORA: Array<{ situacao: SituacaoDoEspaco; texto: (n: number) => string }> = [
+  { situacao: "tem_espaco", texto: (n) => `${n} já têm espaço (entram na campanha pelo preço da tabela)` },
+  { situacao: "sem_tabela", texto: (n) => `${n} sem preço de tabela (SKU fora da Tabela de Preços ou anúncio sem SKU)` },
+  { situacao: "cores_dentro", texto: (n) => `${n} com as cores dentro do anúncio` },
+  { situacao: "outro_desconto", texto: (n) => `${n} com outro desconto no ar (desconto individual, por exemplo)` },
+  { situacao: "nao_lido", texto: (n) => `${n} que não consegui ler` },
+];
+
+function PrecoPorEspaco({ lojaId, lojaNome, aoGravar }: { lojaId: number; lojaNome: string; aoGravar: () => void }) {
+  const navegar = useNavigate();
+  const [textoDoPercentual, setTextoDoPercentual] = useState(PERCENTUAL_PADRAO);
+  const [arredondar, setArredondar] = useState(true);
+  const [fora, setFora] = useState<ForaDePromocao | null>(null);
+  const [linhas, setLinhas] = useState<LinhaDoEspaco[] | null>(null);
+  const [marcados, setMarcados] = useState<Set<string>>(new Set());
+  const [andamento, setAndamento] = useState<string | null>(null);
+  const [incluirDobro, setIncluirDobro] = useState(false);
+  const [confirmando, setConfirmando] = useState(false);
+  const [resultados, setResultados] = useState<ResultadoDoPreco[]>([]);
+  const [erro, setErro] = useState<string | null>(null);
+  const [interrompido, setInterrompido] = useState<string | null>(null);
+  const parar = useRef(false);
+
+  const ocupado = andamento !== null;
+  const percentual = Number(textoDoPercentual.replace(",", "."));
+  const percentualValido = Number.isFinite(percentual) && percentual >= PERCENTUAL_MINIMO && percentual <= PERCENTUAL_MAXIMO;
+  const porItem = useMemo(() => new Map(resultados.map((r) => [r.itemId, r])), [resultados]);
+
+  // Só entram na tabela os que precisam subir; o resto vira uma linha de resumo.
+  const paraSubir = useMemo(() => (linhas ?? []).filter((l) => l.situacao === "subir" && l.precoCheio !== null && l.precoTabela !== null), [linhas]);
+  const contagem = useMemo(() => {
+    const c = new Map<SituacaoDoEspaco, number>();
+    for (const l of linhas ?? []) c.set(l.situacao, (c.get(l.situacao) ?? 0) + 1);
+    return c;
+  }, [linhas]);
+
+  const novoDe = (l: LinhaDoEspaco) => precoCheioNovo(l.precoTabela as number, percentual, arredondar);
+  const ehDobro = (l: LinhaDoEspaco) => novoDe(l) / (l.precoCheio as number) > 2;
+  // Já gravado (ou já no preço) não entra de novo.
+  const feito = (l: LinhaDoEspaco) => porItem.get(l.itemId)?.ok === true;
+  const escolhidos = percentualValido ? paraSubir.filter((l) => marcados.has(l.itemId) && !feito(l)) : [];
+  const dobros = escolhidos.filter(ehDobro);
+  const prontos = escolhidos.filter((l) => incluirDobro || !ehDobro(l));
+  const venderam = paraSubir.filter((l) => (fora?.vendidos[l.itemId] ?? 0) > 0);
+
+  async function buscar() {
+    setErro(null);
+    setInterrompido(null);
+    setResultados([]);
+    setConfirmando(false);
+    setIncluirDobro(false);
+    setLinhas(null);
+    setFora(null);
+    setMarcados(new Set());
+    parar.current = false;
+    setAndamento("Listando os anúncios ativos e quem já está em promoção…");
+    try {
+      const lista = await fetchForaDePromocao(lojaId);
+      setFora(lista);
+      const lidas: LinhaDoEspaco[] = [];
+      for (let i = 0; i < lista.ids.length; i += LEVA_DO_ESPACO) {
+        if (parar.current) {
+          setInterrompido(`Parei em ${lidas.length} de ${lista.ids.length} anúncios fora de promoção. A lista abaixo é só do que foi lido.`);
+          break;
+        }
+        setAndamento(`Lendo ${Math.min(i + LEVA_DO_ESPACO, lista.ids.length)} de ${lista.ids.length} anúncios fora de promoção…`);
+        lidas.push(...(await conferirEspaco(lojaId, lista.ids.slice(i, i + LEVA_DO_ESPACO))));
+        setLinhas([...lidas]);
+      }
+      setLinhas(lidas);
+      setMarcados(new Set(lidas.filter((l) => l.situacao === "subir").map((l) => l.itemId)));
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : "Falha ao buscar os anúncios.");
+    } finally {
+      setAndamento(null);
+    }
+  }
+
+  async function gravar() {
+    if (prontos.length === 0) return;
+    setErro(null);
+    setInterrompido(null);
+    setConfirmando(false);
+    parar.current = false;
+    const pedidos: PedidoDePreco[] = prontos.map((l) => ({
+      itemId: l.itemId,
+      precoHoje: l.precoCheio as number,
+      precoNovo: novoDe(l),
+      confirmouMudancaGrande: ehDobro(l) && incluirDobro,
+    }));
+    setAndamento(`Gravando 0 de ${pedidos.length}…`);
+    try {
+      const feitos = await gravarEmLevas(
+        lojaId,
+        pedidos,
+        (quantos) => setAndamento(`Gravando ${quantos} de ${pedidos.length}…`),
+        () => parar.current
+      );
+      setResultados((antes) => [...antes.filter((r) => !feitos.some((f) => f.itemId === r.itemId)), ...feitos]);
+      if (feitos.length < pedidos.length) setInterrompido(`Parei em ${feitos.length} de ${pedidos.length}. Os outros ficaram como estavam e continuam marcados.`);
+      aoGravar();
+    } finally {
+      setAndamento(null);
+    }
+  }
+
+  function marcar(itemId: string, sim: boolean) {
+    const novos = new Set(marcados);
+    if (sim) novos.add(itemId);
+    else novos.delete(itemId);
+    setMarcados(novos);
+    setConfirmando(false);
+  }
+
+  function situacao(l: LinhaDoEspaco) {
+    const r = porItem.get(l.itemId);
+    if (r) {
+      if (!r.ok) return <span className="rp-status rp-status-ruim"><i />{r.erro}</span>;
+      if (r.aviso) return <span className="rp-status rp-status-alerta"><i />{r.aviso}</span>;
+      return <span className="rp-status rp-status-bom"><i />{r.semMudanca ? "já estava nesse preço" : "preço cheio alterado"}</span>;
+    }
+    if (percentualValido && ehDobro(l)) {
+      return <span className="rp-status rp-status-alerta"><i />o preço novo é mais que o dobro do atual: confira o SKU{incluirDobro ? " (incluído)" : " (fora, até você incluir)"}</span>;
+    }
+    return <span className="rp-status rp-status-neutro"><i />{diferencaDaTabela(l.precoCheio as number, l.precoTabela) ?? "—"}</span>;
+  }
+
+  const alterados = resultados.filter((r) => r.ok && !r.semMudanca).length;
+  const todosMarcados = paraSubir.length > 0 && paraSubir.every((l) => marcados.has(l.itemId));
+
+  return (
+    <>
+      {erro && (
+        <div className="rp-faixa rp-faixa-erro" role="alert">
+          {erro}
+        </div>
+      )}
+      {interrompido && <div className="rp-faixa rp-faixa-aviso">{interrompido}</div>}
+      {resultados.length > 0 && !ocupado && <ResumoDaGravacao resultados={resultados} />}
+      {alterados > 0 && !ocupado && (
+        <div className="rp-faixa rp-faixa-ok">
+          <div>
+            <strong>Falta colocar na campanha.</strong>
+            <div>
+              O preço cheio subiu, e enquanto o anúncio não entra na campanha ele fica à venda nesse preço mais alto. Na Central de Promoções, abra a campanha, vá
+              em Adicionar, carregue quem está fora e use "Usar a tabela nos marcados".
+            </div>
+            <div className="ea-acoes">
+              <button type="button" className="rp-botao rp-botao-primario" onClick={() => navegar("/central_promocoes")}>
+                Ir para a Central de Promoções
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="rp-cartao">
+        <strong>Abrir espaço pra promoção na loja {lojaNome}</strong>
+        <p className="rp-mudo">
+          Acha os anúncios ativos, fora de promoção, com o preço cheio igual ou abaixo da tabela (ou menos de 5% acima). Esses não entram na campanha pelo preço da
+          tabela. Aqui você sobe o preço cheio de todos de uma vez e depois coloca na campanha.
+        </p>
+        <div className="ea-preco-linha">
+          <label className="ea-rotulo" htmlFor="ea-espaco-percentual">
+            Preço cheio novo = tabela +
+          </label>
+          <input
+            id="ea-espaco-percentual"
+            type="text"
+            inputMode="decimal"
+            className="ea-entrada ea-percentual"
+            value={textoDoPercentual}
+            onChange={(e) => {
+              setTextoDoPercentual(e.target.value);
+              setConfirmando(false);
+            }}
+            disabled={ocupado}
+          />
+          <span className="ea-rotulo">%</span>
+          <label className="ea-opcao ea-opcao-colada">
+            <input
+              type="checkbox"
+              checked={arredondar}
+              disabled={ocupado}
+              onChange={(e) => {
+                setArredondar(e.target.checked);
+                setConfirmando(false);
+              }}
+            />
+            Arredondar pra terminar em ,90
+          </label>
+        </div>
+        {!percentualValido && (
+          <small className="ea-passou">
+            Use de {PERCENTUAL_MINIMO} a {PERCENTUAL_MAXIMO}. Com menos de {PERCENTUAL_MINIMO}% não sobram os 5% de desconto que a campanha pede.
+          </small>
+        )}
+        <div className="ea-acoes">
+          <button type="button" className="rp-botao rp-botao-primario" onClick={buscar} disabled={ocupado}>
+            {linhas ? "Buscar de novo" : "Buscar os anúncios"}
+          </button>
+          {ocupado && (
+            <button type="button" className="rp-botao" onClick={() => (parar.current = true)}>
+              Parar
+            </button>
+          )}
+          {andamento && <span className="rp-mudo">{andamento}</span>}
+        </div>
+        <small>Buscar não muda nada no Mercado Livre. Numa loja com 2.500 anúncios leva uns 2 minutos.</small>
+
+        {fora && linhas && (
+          <div className="ea-bloco">
+            <span className="ea-rotulo">
+              {fora.ativos} ativos · {fora.emPromocao} em promoção · {fora.ids.length} fora de promoção
+            </span>
+            {NOME_DO_QUE_FICOU_DE_FORA.filter((n) => (contagem.get(n.situacao) ?? 0) > 0).map((n) => (
+              <div key={n.situacao} className="rp-mudo">
+                {n.texto(contagem.get(n.situacao) as number)}
+              </div>
+            ))}
+            {fora.promocoesSemLeitura.length > 0 && (
+              <div className="rp-mudo">
+                Não consegui ler a lista de {plural(fora.promocoesSemLeitura.length, "promoção", "promoções")} ({fora.promocoesSemLeitura.join(", ")}): anúncio
+                dela pode aparecer aqui, mas a gravação confere cada um e recusa quem estiver em promoção.
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {linhas && paraSubir.length === 0 && !ocupado && <div className="rp-vazio">Nenhum anúncio dessa loja precisa subir o preço cheio pra caber o preço da tabela.</div>}
+
+      {paraSubir.length > 0 && (
+        <div className="rp-cartao rp-tabela-cartao">
+          <div className="ea-lote-resumo">
+            <strong>
+              {plural(paraSubir.length, "anúncio sem espaço", "anúncios sem espaço")} · {plural(prontos.length, "marcado", "marcados")} para subir
+            </strong>
+            <div className="ea-acoes ea-acoes-coladas">
+              {venderam.length > 0 && venderam.length < paraSubir.length && (
+                <button
+                  type="button"
+                  className="rp-botao ea-botao-pequeno"
+                  disabled={ocupado}
+                  onClick={() => {
+                    setMarcados(new Set(venderam.map((l) => l.itemId)));
+                    setConfirmando(false);
+                  }}
+                >
+                  Marcar só os {venderam.length} que venderam em 60 dias
+                </button>
+              )}
+              <button
+                type="button"
+                className="rp-botao ea-botao-pequeno"
+                disabled={ocupado}
+                onClick={() => {
+                  setMarcados(todosMarcados ? new Set() : new Set(paraSubir.map((l) => l.itemId)));
+                  setConfirmando(false);
+                }}
+              >
+                {todosMarcados ? "Desmarcar todos" : "Marcar todos"}
+              </button>
+            </div>
+          </div>
+          {dobros.length > 0 && (
+            <label className="ea-opcao ea-lote-confirma">
+              <input
+                type="checkbox"
+                checked={incluirDobro}
+                disabled={ocupado}
+                onChange={(e) => {
+                  setIncluirDobro(e.target.checked);
+                  setConfirmando(false);
+                }}
+              />
+              Incluir {plural(dobros.length, "anúncio", "anúncios")} em que o preço novo é mais que o dobro do atual (conferi e é isso mesmo)
+            </label>
+          )}
+          <div className="rp-tabela-rolagem ea-espaco-rolagem">
+            <table className="rp-tabela ea-tabela-lote">
+              <thead>
+                <tr>
+                  <th aria-label="Marcar" />
+                  <th>Anúncio</th>
+                  <th className="rp-num">Vendidos em 60 dias</th>
+                  <th className="rp-num">Preço cheio hoje</th>
+                  <th className="rp-num">Tabela</th>
+                  <th className="rp-num">Preço cheio novo</th>
+                  <th>Situação</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paraSubir.map((l) => (
+                  <tr key={l.itemId}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`Marcar ${l.itemId}`}
+                        checked={marcados.has(l.itemId)}
+                        disabled={ocupado || feito(l)}
+                        onChange={(e) => marcar(l.itemId, e.target.checked)}
+                      />
+                    </td>
+                    <td>
+                      <div className="rp-celula-dupla">
+                        <span>{l.titulo || "—"}</span>
+                        <small>
+                          {l.itemId}
+                          {l.sku ? ` · ${l.sku}` : ""} · {l.tipo === "premium" ? "Premium" : "Clássico"}
+                        </small>
+                      </div>
+                    </td>
+                    <td className="rp-num">{fora?.vendidos[l.itemId] ?? "—"}</td>
+                    <td className="rp-num">{moeda.format(l.precoCheio as number)}</td>
+                    <td className="rp-num">{moeda.format(l.precoTabela as number)}</td>
+                    <td className="rp-num">
+                      <b>{percentualValido ? moeda.format(novoDe(l)) : "—"}</b>
+                    </td>
+                    <td className="ea-situacao">{situacao(l)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {confirmando ? (
+            <div className="rp-faixa rp-faixa-aviso ea-lote-confirma">
+              <div>
+                <strong>
+                  Confirma subir o preço cheio de {plural(prontos.length, "anúncio", "anúncios")} da loja {lojaNome} para {textoDoPercentual.trim()}% acima da
+                  tabela? Muda no Mercado Livre na hora.
+                </strong>
+                <div>Enquanto não entrarem na campanha, eles ficam à venda nesse preço mais alto. Coloque na campanha logo em seguida.</div>
+                <div>
+                  Subida de preço pode fazer o Mercado Livre pausar o anúncio por preço atípico. Se acontecer, ele aparece em Revisar anúncios. Dá pra desfazer o
+                  lote pelo histórico aqui embaixo.
+                </div>
+                <div className="ea-acoes">
+                  <button type="button" className="rp-botao rp-botao-primario" onClick={gravar} disabled={ocupado}>
+                    Sim, subir agora
+                  </button>
+                  <button type="button" className="rp-botao" onClick={() => setConfirmando(false)} disabled={ocupado}>
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="ea-acoes ea-lote-confirma">
+              <button type="button" className="rp-botao rp-botao-primario" onClick={() => setConfirmando(true)} disabled={ocupado || prontos.length === 0}>
+                Subir o preço cheio de {plural(prontos.length, "anúncio", "anúncios")}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
 
 interface Props {
   // Loja escolhida no seletor da tela (o lote só precisa dela).
@@ -806,7 +1204,7 @@ interface Props {
 }
 
 export function EditarAnuncioPreco({ lojaId, lojaNome, anuncio, preencher, aoUsarPreenchimento, colar, aoUsarColagem, aoGravar }: Props) {
-  const [modo, setModo] = useState<"um" | "lote">("um");
+  const [modo, setModo] = useState<"um" | "lote" | "espaco">("um");
 
   // "Voltar ao preço de antes" abre no modo de um anúncio; "Desfazer o lote",
   // no de vários.
@@ -825,6 +1223,9 @@ export function EditarAnuncioPreco({ lojaId, lojaNome, anuncio, preencher, aoUsa
         </button>
         <button type="button" role="tab" aria-selected={modo === "lote"} className={modo === "lote" ? "rp-chip rp-chip-ativo" : "rp-chip"} onClick={() => setModo("lote")}>
           Vários de uma vez
+        </button>
+        <button type="button" role="tab" aria-selected={modo === "espaco"} className={modo === "espaco" ? "rp-chip rp-chip-ativo" : "rp-chip"} onClick={() => setModo("espaco")}>
+          Abrir espaço pra promoção
         </button>
       </div>
 
@@ -849,6 +1250,13 @@ export function EditarAnuncioPreco({ lojaId, lojaNome, anuncio, preencher, aoUsa
           <div className="rp-vazio">Escolha a loja ali em cima para colar a lista de anúncios.</div>
         ) : (
           <PrecoEmLote key={lojaId} lojaId={lojaId} lojaNome={lojaNome} colar={colar} aoUsarColagem={aoUsarColagem} aoGravar={aoGravar} />
+        )}
+      </div>
+      <div className="ea-textos" style={modo === "espaco" ? undefined : { display: "none" }}>
+        {lojaId === "" ? (
+          <div className="rp-vazio">Escolha a loja ali em cima para buscar os anúncios sem espaço pra desconto.</div>
+        ) : (
+          <PrecoPorEspaco key={lojaId} lojaId={lojaId} lojaNome={lojaNome} aoGravar={aoGravar} />
         )}
       </div>
     </>

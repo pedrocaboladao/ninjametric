@@ -98,9 +98,32 @@ export interface PedidoDePreco {
   confirmouMudancaGrande?: boolean;
 }
 
+// Modo "Abrir espaço pra promoção": os ativos da loja fora de promoção.
+export interface ForaDePromocao {
+  ids: string[];
+  vendidos: Record<string, number>;
+  ativos: number;
+  emPromocao: number;
+  promocoesSemLeitura: string[];
+}
+
+export type SituacaoDoEspaco = "subir" | "tem_espaco" | "sem_tabela" | "cores_dentro" | "outro_desconto" | "nao_lido";
+
+export interface LinhaDoEspaco {
+  itemId: string;
+  titulo: string;
+  sku: string | null;
+  tipo: TipoDeAnuncio;
+  precoCheio: number | null;
+  precoTabela: number | null;
+  situacao: SituacaoDoEspaco;
+  motivo: string | null;
+}
+
 // O servidor confere no máximo isto por pedido; a tela manda em levas.
 export const LEVA_DA_CONFERENCIA = 40;
 export const LEVA_DA_GRAVACAO = 10;
+export const LEVA_DO_ESPACO = 50;
 
 async function tratar<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -144,6 +167,15 @@ export async function tirarDesconto(
   precoCheio: number
 ): Promise<{ aviso: string | null; anuncio: PrecoDoAnuncio | null }> {
   return tratar(await enviar("DELETE", "/desconto", { lojaId, itemId, precoCheio }));
+}
+
+export async function fetchForaDePromocao(lojaId: number): Promise<ForaDePromocao> {
+  const params = new URLSearchParams({ lojaId: String(lojaId) });
+  return tratar(await fetch(`${API_BASE}/api/editar-anuncio/precos/espaco?${params}`, { credentials: "include" }));
+}
+
+export async function conferirEspaco(lojaId: number, ids: string[]): Promise<LinhaDoEspaco[]> {
+  return tratar(await enviar("POST", "/espaco/conferir", { lojaId, ids }));
 }
 
 export async function fetchHistoricoDePrecos(): Promise<HistoricoDePreco[]> {
