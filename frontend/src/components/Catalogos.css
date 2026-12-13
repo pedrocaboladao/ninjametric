@@ -63,3 +63,22 @@
   gap: 4px 16px;
   font-size: 14px;
 }
+
+.ct .ct-fora {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.ct .ct-fora .ct-opcao {
+  font-size: 13px;
+  gap: 5px;
+}
+
+.ct .ct-botao-pequeno {
+  padding: 4px 10px;
+  font-size: 12px;
+}

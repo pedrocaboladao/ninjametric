@@ -37,6 +37,8 @@ const ESTOQUE_PADRAO = 5000;
 // Anúncios criados ao mesmo tempo na entrada em massa.
 const EM_PARALELO_NO_LOTE = 2;
 const MAXIMO_DO_LOTE = 2000;
+// As lojas do dono (as mesmas do Raio-x): atalho do filtro "sem as minhas lojas".
+const MINHAS_LOJAS = [1, 2, 3, 4];
 
 const NOME_DO_STATUS: Record<string, string> = { active: "ativo", paused: "pausado", closed: "encerrado", under_review: "em revisão", inactive: "inativo" };
 const NOME_DA_DISPUTA: Record<string, string> = {
@@ -122,6 +124,8 @@ export function Catalogos() {
   // Conferência do lucro dos que entraram.
   const [conferencia, setConferencia] = useState<ConferenciaDasEntradas | null>(null);
   const [conferindo, setConferindo] = useState(false);
+  // Lojas cujas páginas a pessoa não quer: página em que uma delas já vende sai da lista.
+  const [lojasDeFora, setLojasDeFora] = useState<number[]>([]);
   const pedidoAtual = useRef(0);
   const pedidoDaMargem = useRef(0);
 
@@ -153,13 +157,13 @@ export function Catalogos() {
     return () => window.clearInterval(id);
   }, [montando]);
 
-  async function carregar(loja: number, pagina: number, termo: string) {
+  async function carregar(loja: number, pagina: number, termo: string, fora: number[] = lojasDeFora) {
     const pedido = ++pedidoAtual.current;
     setCarregando(true);
     setErro(null);
     fecharEntrada();
     try {
-      const nova = await fetchOQueFalta(loja, pagina, termo);
+      const nova = await fetchOQueFalta(loja, pagina, termo, fora);
       if (pedido === pedidoAtual.current) setLista(nova);
     } catch (err) {
       if (pedido === pedidoAtual.current) {
@@ -185,6 +189,7 @@ export function Catalogos() {
     setFeitas({});
     setCampanhas([]);
     setBusca("");
+    setLojasDeFora([]);
     setLote(null);
     setLoteCampanha("");
     setLoteConfirmando(false);
@@ -219,7 +224,7 @@ export function Catalogos() {
     setGravando(true);
     const estado: Lote = { feitos: 0, total: 0, criados: 0, naCampanha: 0, comCampanha: campanha !== "", fora: [], rodando: true, parou: false };
     try {
-      const itens = (await fetchTudoQueFalta(loja)).itens.filter((i) => !feitas[i.produtoId]).slice(0, Math.min(quantos, MAXIMO_DO_LOTE));
+      const itens = (await fetchTudoQueFalta(loja, lojasDeFora)).itens.filter((i) => !feitas[i.produtoId]).slice(0, Math.min(quantos, MAXIMO_DO_LOTE));
       estado.total = itens.length;
       setLote({ ...estado });
       let proximo = 0;
@@ -271,6 +276,13 @@ export function Catalogos() {
     } finally {
       setConferindo(false);
     }
+  }
+
+  function trocarLojasDeFora(novas: number[]) {
+    setLojasDeFora(novas);
+    setLote(null);
+    setLoteConfirmando(false);
+    if (lojaId !== "") void carregar(lojaId, 0, busca.trim(), novas);
   }
 
   function fecharEntrada() {
@@ -538,10 +550,41 @@ export function Catalogos() {
             O grupo vende em {lista.doGrupo.toLocaleString("pt-BR")} páginas de catálogo. A {lojaNome} está em {lista.daLoja.toLocaleString("pt-BR")}
             {busca.trim()
               ? ` · ${lista.total.toLocaleString("pt-BR")} páginas que faltam batem com a busca`
-              : ` e está fora de ${(lista.total + lista.semTabela).toLocaleString("pt-BR")}`}
+              : ` e está fora de ${(lista.total + lista.semTabela + lista.comLojaDeFora).toLocaleString("pt-BR")}`}
             . A lista vai das páginas em que o grupo mais vendeu em 60 dias para as que menos vendeu.
             {lista.semTabela > 0 &&
               ` Outras ${lista.semTabela.toLocaleString("pt-BR")} páginas não aparecem aqui porque o produto não está na Tabela de Preços (ou o anúncio das outras lojas está sem SKU): sem preço de tabela não tem como entrar.`}
+          </p>
+        )}
+        {lojaId !== "" && mapaPronto && mapa && (
+          <div className="ct-fora">
+            <span>Não mostrar página em que estas lojas já vendem:</span>
+            <button type="button" className="rp-botao ct-botao-pequeno" onClick={() => trocarLojasDeFora(MINHAS_LOJAS.filter((id) => id !== lojaId))} disabled={carregando || gravando}>
+              As minhas lojas
+            </button>
+            {lojasDeFora.length > 0 && (
+              <button type="button" className="rp-botao ct-botao-pequeno" onClick={() => trocarLojasDeFora([])} disabled={carregando || gravando}>
+                Limpar
+              </button>
+            )}
+            {mapa.lojas
+              .filter((l) => l.paginas > 0 && l.lojaId !== lojaId)
+              .map((l) => (
+                <label key={l.lojaId} className="ct-opcao">
+                  <input
+                    type="checkbox"
+                    checked={lojasDeFora.includes(l.lojaId)}
+                    disabled={carregando || gravando}
+                    onChange={(e) => trocarLojasDeFora(e.target.checked ? [...lojasDeFora, l.lojaId] : lojasDeFora.filter((id) => id !== l.lojaId))}
+                  />
+                  {l.nome}
+                </label>
+              ))}
+          </div>
+        )}
+        {lojaId !== "" && lista && lista.comLojaDeFora > 0 && (
+          <p className="rp-mudo ct-nota">
+            {lista.comLojaDeFora.toLocaleString("pt-BR")} páginas ficaram de fora da lista (e da entrada em massa) porque uma das lojas marcadas já vende nelas.
           </p>
         )}
         {lojaId !== "" && !mapaPronto && <p className="rp-mudo ct-nota">A lista aparece assim que o mapa do grupo terminar de ser lido.</p>}

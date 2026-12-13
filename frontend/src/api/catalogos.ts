@@ -95,6 +95,8 @@ export interface ListaDoQueFalta {
   daLoja: number;
   // Páginas que faltam mas ficam fora da lista: o produto não está na Tabela de Preços.
   semTabela: number;
+  // Páginas tiradas da lista porque uma das lojas deixadas de fora já vende nelas.
+  comLojaDeFora: number;
   total: number;
   pagina: number;
   paginas: number;
@@ -171,13 +173,13 @@ export async function atualizarMapa(): Promise<EstadoDoMapa> {
   return tratar(await fetch(`${BASE}/mapa/atualizar`, postar({})));
 }
 
-export async function fetchOQueFalta(lojaId: number, pagina: number, busca: string): Promise<ListaDoQueFalta> {
-  const params = new URLSearchParams({ lojaId: String(lojaId), pagina: String(pagina), busca });
+export async function fetchOQueFalta(lojaId: number, pagina: number, busca: string, lojasDeFora: number[]): Promise<ListaDoQueFalta> {
+  const params = new URLSearchParams({ lojaId: String(lojaId), pagina: String(pagina), busca, fora: lojasDeFora.join(",") });
   return tratar(await fetch(`${BASE}/faltando?${params}`, { credentials: "include" }));
 }
 
-export async function fetchTudoQueFalta(lojaId: number): Promise<{ total: number; itens: PaginaDoLote[] }> {
-  return tratar(await fetch(`${BASE}/faltando/todas?lojaId=${lojaId}`, { credentials: "include" }));
+export async function fetchTudoQueFalta(lojaId: number, lojasDeFora: number[]): Promise<{ total: number; itens: PaginaDoLote[] }> {
+  return tratar(await fetch(`${BASE}/faltando/todas?lojaId=${lojaId}&fora=${lojasDeFora.join(",")}`, { credentials: "include" }));
 }
 
 export async function fetchConferencia(lojaId: number | ""): Promise<ConferenciaDasEntradas> {

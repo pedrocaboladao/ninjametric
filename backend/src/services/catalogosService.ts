@@ -273,6 +273,9 @@ export interface ListaDoQueFalta {
   // um anúncio com SKU que esteja na Tabela de Preços (regra do dono: sem
   // preço de tabela, nem aparece a opção de entrar).
   semTabela: number;
+  // Páginas que faltam mas foram tiradas da lista porque uma das lojas que a
+  // pessoa pediu pra deixar de fora já vende nelas.
+  comLojaDeFora: number;
   total: number;
   pagina: number;
   paginas: number;
@@ -348,11 +351,15 @@ interface PaginaOrdenada {
 
 // As páginas em que o grupo vende e a loja não, só as que têm preço de Clássico
 // na Tabela de Preços, das que mais venderam em 60 dias pras que menos.
+// "lojasDeFora": a pessoa escolhe lojas cujas páginas não quer (ex.: as outras
+// lojas dela mesma, pra não disputar consigo). Página em que qualquer uma delas
+// já vende sai da lista.
 async function oQueFalta(
   m: Mapa,
   lojaId: number,
-  busca: string
-): Promise<{ daLoja: number; semTabela: number; ordenadas: PaginaOrdenada[]; vendidos: Map<string, number> }> {
+  busca: string,
+  lojasDeFora: Set<number>
+): Promise<{ daLoja: number; semTabela: number; comLojaDeFora: number; ordenadas: PaginaOrdenada[]; vendidos: Map<string, number> }> {
   const produtos = await listarProdutos();
   const tabela = new Map(produtos.map((p) => [normalizarSku(p.sku), p]));
   // Só o preço de Clássico conta: é com ele que se entra no catálogo.
@@ -360,10 +367,12 @@ async function oQueFalta(
 
   let daLoja = 0;
   let semTabela = 0;
+  let comLojaDeFora = 0;
   const faltam: Array<[string, Presenca[]]> = [];
   for (const [produtoId, presencas] of m.porPagina) {
     if (presencas.some((p) => p.lojaId === lojaId)) daLoja++;
     else if (!presencas.some((p) => classicoDe(p) > 0)) semTabela++;
+    else if (presencas.some((p) => lojasDeFora.has(p.lojaId))) comLojaDeFora++;
     else if (!busca || produtoId.includes(busca) || presencas.some((p) => p.itemId.includes(busca) || (p.sku ?? "").toUpperCase().includes(busca))) {
       faltam.push([produtoId, presencas]);
     }
@@ -382,18 +391,24 @@ async function oQueFalta(
       };
     })
     .sort((a, b) => b.vendidos - a.vendidos || b.presencas.length - a.presencas.length || a.produtoId.localeCompare(b.produtoId));
-  return { daLoja, semTabela, ordenadas, vendidos };
+  return { daLoja, semTabela, comLojaDeFora, ordenadas, vendidos };
 }
 
 // As páginas de catálogo em que o grupo vende e a loja ainda não, das que mais
 // vendem pras que menos. Os dados de cada página (título, tabela, quem ganha)
 // são lidos só da fatia pedida.
-export async function listarOQueFalta(lojaId: number, paginaBruta: unknown, buscaBruta: unknown): Promise<ListaDoQueFalta> {
+// "1,3,4" (ids de loja) vira o conjunto das lojas a deixar de fora.
+function lerLojasDeFora(valor: unknown, lojaId: number): Set<number> {
+  const ids = typeof valor === "string" ? valor.split(",").map((v) => Number(v.trim())) : [];
+  return new Set(ids.filter((id) => Number.isInteger(id) && id > 0 && id !== lojaId));
+}
+
+export async function listarOQueFalta(lojaId: number, paginaBruta: unknown, buscaBruta: unknown, foraBruto?: unknown): Promise<ListaDoQueFalta> {
   const m = mapaPronto();
   lojaLida(m, lojaId);
   const nomes = new Map(m.lojas.map((l) => [l.lojaId, l.nome]));
   const busca = typeof buscaBruta === "string" ? buscaBruta.trim().toUpperCase() : "";
-  const { daLoja, semTabela, ordenadas, vendidos } = await oQueFalta(m, lojaId, busca);
+  const { daLoja, semTabela, comLojaDeFora, ordenadas, vendidos } = await oQueFalta(m, lojaId, busca, lerLojasDeFora(foraBruto, lojaId));
   const tabela = new Map((await listarProdutos()).map((p) => [normalizarSku(p.sku), p]));
 
   const paginas = Math.max(1, Math.ceil(ordenadas.length / POR_PAGINA));
@@ -456,7 +471,7 @@ export async function listarOQueFalta(lojaId: number, paginaBruta: unknown, busc
     return linha;
   });
 
-  return { doGrupo: m.porPagina.size, daLoja, semTabela, total: ordenadas.length, pagina, paginas, porPagina: POR_PAGINA, linhas };
+  return { doGrupo: m.porPagina.size, daLoja, semTabela, comLojaDeFora, total: ordenadas.length, pagina, paginas, porPagina: POR_PAGINA, linhas };
 }
 
 export interface PaginaDoLote {
@@ -472,10 +487,10 @@ export interface PaginaDoLote {
 
 // A lista inteira do que falta, na mesma ordem da tela, só com o necessário pra
 // entrada em massa (nenhuma consulta por página ao Mercado Livre).
-export async function listarTudoQueFalta(lojaId: number): Promise<{ total: number; itens: PaginaDoLote[] }> {
+export async function listarTudoQueFalta(lojaId: number, foraBruto?: unknown): Promise<{ total: number; itens: PaginaDoLote[] }> {
   const m = mapaPronto();
   lojaLida(m, lojaId);
-  const { ordenadas } = await oQueFalta(m, lojaId, "");
+  const { ordenadas } = await oQueFalta(m, lojaId, "", lerLojasDeFora(foraBruto, lojaId));
   return {
     total: ordenadas.length,
     itens: ordenadas.map((o) => ({

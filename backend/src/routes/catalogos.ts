@@ -61,7 +61,7 @@ catalogosRouter.get("/faltando", async (req, res) => {
   const lojaId = lojaPermitida(req, res, req.query.lojaId);
   if (lojaId === null) return;
   try {
-    res.json(await listarOQueFalta(lojaId, req.query.pagina, req.query.busca));
+    res.json(await listarOQueFalta(lojaId, req.query.pagina, req.query.busca, req.query.fora));
   } catch (err) {
     falhou(res, err, "Falha ao listar as páginas de catálogo que faltam.");
   }
@@ -72,7 +72,7 @@ catalogosRouter.get("/faltando/todas", async (req, res) => {
   const lojaId = lojaPermitida(req, res, req.query.lojaId);
   if (lojaId === null) return;
   try {
-    res.json(await listarTudoQueFalta(lojaId));
+    res.json(await listarTudoQueFalta(lojaId, req.query.fora));
   } catch (err) {
     falhou(res, err, "Falha ao listar as páginas de catálogo que faltam.");
   }
