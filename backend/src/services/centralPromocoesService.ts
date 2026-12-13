@@ -702,12 +702,16 @@ function ehPassageiro(err: unknown): boolean {
   if (!axios.isAxiosError(err)) return false;
   const status = err.response?.status;
   if (!err.response || status === 409 || status === 429 || (status !== undefined && status >= 500)) return true;
-  return /capacity constraint|something went wrong|too many requests/i.test(
-    String((err.response?.data as { message?: string } | undefined)?.message ?? "")
+  // "Offer Locked" (LockedEntityException): o Mercado Livre tranca a família
+  // inteira enquanto grava uma cor dela. Com várias cores da mesma família na
+  // mesma leva, as outras eram recusadas na hora (Catedral, 13/12/2026: 3 de 5
+  // cores do Brilha Cor; repetindo, entraram).
+  return /capacity constraint|something went wrong|too many requests|offer locked|LockedEntity/i.test(
+    JSON.stringify(err.response?.data ?? "")
   );
 }
 
-const ESPERAS_MS = [1500, 4000];
+const ESPERAS_MS = [1500, 4000, 8000];
 
 async function insistindo(fn: () => Promise<void>): Promise<void> {
   for (let tentativa = 0; ; tentativa++) {

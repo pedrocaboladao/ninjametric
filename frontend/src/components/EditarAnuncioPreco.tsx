@@ -972,7 +972,9 @@ function PrecoPorEspaco({ lojaId, lojaNome, aoGravar }: { lojaId: number; lojaNo
             <strong>Falta colocar na campanha.</strong>
             <div>
               O preço cheio subiu, e enquanto o anúncio não entra na campanha ele fica à venda nesse preço mais alto. Na Central de Promoções, abra a campanha, vá
-              em Adicionar, carregue quem está fora e use "Usar a tabela nos marcados".
+              em Adicionar, carregue quem está fora e use "Usar o preço da tabela". Logo depois da subida o Mercado Livre só aceita promoção até 1% abaixo do
+              preço que o anúncio tinha antes: quem estava igual ou abaixo da tabela aparece em "Com problema" e só entra pela tabela depois que ele liberar
+              (o prazo não é divulgado).
             </div>
             <div className="ea-acoes">
               <button type="button" className="rp-botao rp-botao-primario" onClick={() => navegar("/central_promocoes")}>
@@ -987,7 +989,8 @@ function PrecoPorEspaco({ lojaId, lojaNome, aoGravar }: { lojaId: number; lojaNo
         <strong>Abrir espaço pra promoção na loja {lojaNome}</strong>
         <p className="rp-mudo">
           Acha os anúncios ativos, fora de promoção, com o preço cheio igual ou abaixo da tabela (ou menos de 5% acima). Esses não entram na campanha pelo preço da
-          tabela. Aqui você sobe o preço cheio de todos de uma vez e depois coloca na campanha.
+          tabela. Aqui você sobe o preço cheio de todos de uma vez e depois coloca na campanha. Anúncio com as cores dentro (variações) e anúncio sem preço
+          de tabela ficam de fora.
         </p>
         <div className="ea-preco-linha">
           <label className="ea-rotulo" htmlFor="ea-espaco-percentual">
