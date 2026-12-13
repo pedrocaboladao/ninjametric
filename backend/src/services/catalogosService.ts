@@ -1,5 +1,6 @@
+import axios from "axios";
 import { pool } from "../db/pool";
-import { listLojas } from "./tokenStore";
+import { listLojas, getValidAccessToken } from "./tokenStore";
 import { listarProdutos } from "./produtosService";
 import { normalizarSku } from "./financeiroService";
 import { listarAnunciosDeCatalogoAtivos, getTaxaMlParaPreco, getFreteEstimadoPreVenda } from "./mercadoLivreApi";
@@ -42,6 +43,8 @@ interface Presenca {
   itemId: string;
   preco: number;
   tipo: string;
+  // SKU do anúncio, lido junto com o mapa; null = sem SKU ou não deu pra ler.
+  sku: string | null;
 }
 
 interface LojaNoMapa {
@@ -71,6 +74,41 @@ async function lojasDoMercadoLivre(): Promise<Array<{ id: number; nome: string; 
     .map((l) => ({ id: l.id, nome: l.nome, mlUserId: Number(l.ml_user_id), imposto: l.imposto_percentual }));
 }
 
+const ML_API_BASE = "https://api.mercadolibre.com";
+
+// SKU de cada anúncio de catálogo da loja, lido junto com o mapa: é ele que diz
+// se o produto da página tem preço na Tabela de Preços. Lotes de 20 e, quando
+// o lote é recusado (403 ResourceDeprecated, ver CLAUDE.md), um por um.
+async function lerSkus(lojaId: number, ids: string[]): Promise<Map<string, string | null>> {
+  const saida = new Map<string, string | null>();
+  if (ids.length === 0) return saida;
+  const headers = { Authorization: `Bearer ${await getValidAccessToken(lojaId)}` };
+  const attributes = "id,seller_custom_field,attributes";
+  type Corpo = { id: string; seller_custom_field?: string | null; attributes?: Array<{ id: string; value_name?: string | null }> };
+  const umPorUm = (lote: string[]) =>
+    emParalelo(lote, 5, async (id) => {
+      try {
+        const { data } = await axios.get<Corpo>(`${ML_API_BASE}/items/${id}`, { headers, params: { attributes } });
+        saida.set(id, extrairSkuDoItem(data) ?? null);
+      } catch {
+        // fica sem SKU lido: a página só entra na lista se outra loja tiver o SKU
+      }
+    });
+  const lotes: string[][] = [];
+  for (let i = 0; i < ids.length; i += 20) lotes.push(ids.slice(i, i + 20));
+  await emParalelo(lotes, 3, async (lote) => {
+    try {
+      const { data } = await axios.get<Array<{ code: number; body: Corpo }>>(`${ML_API_BASE}/items`, { headers, params: { ids: lote.join(","), attributes } });
+      for (const e of data) if (e.code === 200 && e.body?.id) saida.set(e.body.id, extrairSkuDoItem(e.body) ?? null);
+      const faltaram = lote.filter((id) => !saida.has(id));
+      if (faltaram.length > 0) await umPorUm(faltaram);
+    } catch {
+      await umPorUm(lote);
+    }
+  });
+  return saida;
+}
+
 async function montarMapa(): Promise<void> {
   const lojas = await lojasDoMercadoLivre();
   const inicio = Date.now();
@@ -84,12 +122,13 @@ async function montarMapa(): Promise<void> {
       const loja = lojas[proxima++];
       try {
         const anuncios = await listarAnunciosDeCatalogoAtivos(loja.id, loja.mlUserId);
+        const skus = await lerSkus(loja.id, anuncios.filter((a) => a.catalog_product_id).map((a) => a.id));
         const paginas = new Set<string>();
         for (const a of anuncios) {
           if (!a.catalog_product_id) continue;
           paginas.add(a.catalog_product_id);
           const lista = porPagina.get(a.catalog_product_id) ?? [];
-          lista.push({ lojaId: loja.id, itemId: a.id, preco: a.price, tipo: a.listing_type_id ?? "" });
+          lista.push({ lojaId: loja.id, itemId: a.id, preco: a.price, tipo: a.listing_type_id ?? "", sku: skus.get(a.id) ?? null });
           porPagina.set(a.catalog_product_id, lista);
         }
         resumo.push({ lojaId: loja.id, nome: loja.nome, anuncios: anuncios.length, paginas: paginas.size, noTeto: anuncios.length >= TETO_DA_LISTA, erro: null });
@@ -228,6 +267,10 @@ export interface ListaDoQueFalta {
   doGrupo: number;
   // em quantas dessas a loja escolhida já está
   daLoja: number;
+  // Páginas que faltam mas não aparecem na lista: nenhuma loja do grupo tem ali
+  // um anúncio com SKU que esteja na Tabela de Preços (regra do dono: sem
+  // preço de tabela, nem aparece a opção de entrar).
+  semTabela: number;
   total: number;
   pagina: number;
   paginas: number;
@@ -244,11 +287,22 @@ export async function listarOQueFalta(lojaId: number, paginaBruta: unknown, busc
   const nomes = new Map(m.lojas.map((l) => [l.lojaId, l.nome]));
   const busca = typeof buscaBruta === "string" ? buscaBruta.trim().toUpperCase() : "";
 
+  const produtos = await listarProdutos();
+  const tabela = new Map(produtos.map((p) => [normalizarSku(p.sku), p]));
+  const temTabela = (p: Presenca) => {
+    const linha = p.sku ? tabela.get(normalizarSku(p.sku)) : undefined;
+    return Boolean(linha && (linha.precoClassico || linha.precoPremium));
+  };
+
   let daLoja = 0;
+  let semTabela = 0;
   const faltam: Array<[string, Presenca[]]> = [];
   for (const [produtoId, presencas] of m.porPagina) {
     if (presencas.some((p) => p.lojaId === lojaId)) daLoja++;
-    else if (!busca || produtoId.includes(busca) || presencas.some((p) => p.itemId.includes(busca))) faltam.push([produtoId, presencas]);
+    else if (!presencas.some(temTabela)) semTabela++;
+    else if (!busca || produtoId.includes(busca) || presencas.some((p) => p.itemId.includes(busca) || (p.sku ?? "").toUpperCase().includes(busca))) {
+      faltam.push([produtoId, presencas]);
+    }
   }
 
   const vendidos = await vendidosPorAnuncio(faltam.flatMap(([, ps]) => ps.map((p) => p.itemId)));
@@ -261,14 +315,14 @@ export async function listarOQueFalta(lojaId: number, paginaBruta: unknown, busc
   const pagina = Number.isInteger(Number(paginaBruta)) && Number(paginaBruta) >= 0 ? Math.min(Number(paginaBruta), paginas - 1) : 0;
   const fatia = ordenadas.slice(pagina * POR_PAGINA, (pagina + 1) * POR_PAGINA);
 
-  const produtos = await listarProdutos();
-  const tabela = new Map(produtos.map((p) => [normalizarSku(p.sku), p]));
-
   const linhas = await emParalelo(fatia, 6, async ({ produtoId, presencas, vendidos: total }): Promise<PaginaQueFalta> => {
     const lojas: LojaNaPagina[] = presencas
       .map((p) => ({ lojaId: p.lojaId, nome: nomes.get(p.lojaId) ?? `Loja ${p.lojaId}`, itemId: p.itemId, preco: p.preco, tipo: p.tipo, vendidos: vendidos.get(p.itemId) ?? 0 }))
       .sort((a, b) => b.vendidos - a.vendidos);
-    const ref = lojas[0];
+    // O modelo é o anúncio que mais vendeu ENTRE os que têm o SKU na tabela:
+    // é do SKU dele que saem o preço de tabela e o custo do anúncio novo.
+    const comTabela = new Set(presencas.filter(temTabela).map((p) => p.itemId));
+    const ref = lojas.find((l) => comTabela.has(l.itemId)) ?? lojas[0];
     const linha: PaginaQueFalta = {
       produtoId,
       link: `https://www.mercadolivre.com.br/p/${produtoId}`,
@@ -309,7 +363,7 @@ export async function listarOQueFalta(lojaId: number, paginaBruta: unknown, busc
     return linha;
   });
 
-  return { doGrupo: m.porPagina.size, daLoja, total: ordenadas.length, pagina, paginas, porPagina: POR_PAGINA, linhas };
+  return { doGrupo: m.porPagina.size, daLoja, semTabela, total: ordenadas.length, pagina, paginas, porPagina: POR_PAGINA, linhas };
 }
 
 function centavos(n: number): number {
@@ -490,7 +544,7 @@ export async function entrarNoCatalogo(
     const jaTem = agora.find((a) => a.catalog_product_id === produtoId);
     if (jaTem) {
       const lista = m.porPagina.get(produtoId) ?? [];
-      if (!lista.some((p) => p.lojaId === lojaId)) lista.push({ lojaId, itemId: jaTem.id, preco: jaTem.price, tipo: jaTem.listing_type_id ?? "" });
+      if (!lista.some((p) => p.lojaId === lojaId)) lista.push({ lojaId, itemId: jaTem.id, preco: jaTem.price, tipo: jaTem.listing_type_id ?? "", sku: null });
       m.porPagina.set(produtoId, lista);
       throw new Error(`A loja já tem um anúncio nessa página de catálogo (${jaTem.id}). Não criei outro.`);
     }
@@ -552,7 +606,7 @@ export async function entrarNoCatalogo(
     // A partir daqui o anúncio existe: nada mais pode virar erro da operação.
     const avisos = [...(criado.avisos ?? [])];
     const lista = m.porPagina.get(produtoId) ?? [];
-    lista.push({ lojaId, itemId: criado.novoItemId, preco: precoCheio, tipo });
+    lista.push({ lojaId, itemId: criado.novoItemId, preco: precoCheio, tipo, sku });
     m.porPagina.set(produtoId, lista);
 
     let entrouNaCampanha = false;

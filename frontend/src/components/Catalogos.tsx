@@ -398,7 +398,7 @@ export function Catalogos() {
               <input
                 className="ex-entrada"
                 type="search"
-                placeholder="Código da página ou do anúncio (MLB…)"
+                placeholder="Código da página, do anúncio ou SKU"
                 value={busca}
                 onChange={(e) => setBusca(e.target.value)}
                 aria-label="Procurar por código"
@@ -412,8 +412,12 @@ export function Catalogos() {
         {lojaId !== "" && lista && lojaNoMapa && (
           <p className="rp-mudo ct-nota">
             O grupo vende em {lista.doGrupo.toLocaleString("pt-BR")} páginas de catálogo. A {lojaNome} está em {lista.daLoja.toLocaleString("pt-BR")}
-            {busca.trim() ? ` · ${lista.total.toLocaleString("pt-BR")} páginas que faltam batem com a busca` : ` e está fora de ${lista.total.toLocaleString("pt-BR")}`}. A
-            lista vai das páginas em que o grupo mais vendeu em 60 dias para as que menos vendeu.
+            {busca.trim()
+              ? ` · ${lista.total.toLocaleString("pt-BR")} páginas que faltam batem com a busca`
+              : ` e está fora de ${(lista.total + lista.semTabela).toLocaleString("pt-BR")}`}
+            . A lista vai das páginas em que o grupo mais vendeu em 60 dias para as que menos vendeu.
+            {lista.semTabela > 0 &&
+              ` Outras ${lista.semTabela.toLocaleString("pt-BR")} páginas não aparecem aqui porque o produto não está na Tabela de Preços (ou o anúncio das outras lojas está sem SKU): sem preço de tabela não tem como entrar.`}
           </p>
         )}
         {lojaId !== "" && !mapaPronto && <p className="rp-mudo ct-nota">A lista aparece assim que o mapa do grupo terminar de ser lido.</p>}
@@ -522,7 +526,8 @@ export function Catalogos() {
                           <td colSpan={colunas}>
                             <div className="ct-form">
                               <strong>
-                                Criar um anúncio novo da {lojaNome} nesta página, copiando o anúncio {l.modelo.itemId} ({l.lojas[0]?.nome})
+                                Criar um anúncio novo da {lojaNome} nesta página, copiando o anúncio {l.modelo.itemId} (
+                                {l.lojas.find((p) => p.itemId === l.modelo.itemId)?.nome ?? "outra loja"})
                               </strong>
                               <div className="ct-campos">
                                 <label>

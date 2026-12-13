@@ -50,6 +50,8 @@ export interface PaginaQueFalta {
 export interface ListaDoQueFalta {
   doGrupo: number;
   daLoja: number;
+  // Páginas que faltam mas ficam fora da lista: o produto não está na Tabela de Preços.
+  semTabela: number;
   total: number;
   pagina: number;
   paginas: number;
