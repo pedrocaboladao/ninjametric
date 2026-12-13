@@ -503,6 +503,18 @@ export async function entrarNoCatalogo(
     );
     if (recentes.length > 0) throw new Error(`Essa loja entrou nessa página há pouco (${recentes[0].item_id}). Não criei outro.`);
 
+    // Só entra em página cujo produto tem preço na Tabela de Preços pro tipo
+    // escolhido (regra do dono). A tela já não mostra o botão nesses casos;
+    // aqui a regra vale também pra qualquer pedido que não venha da tela.
+    const itemDoModelo = await getItemFullComToken(modelo.lojaId, modelo.itemId);
+    const skuDoModelo = extrairSkuDoItem(itemDoModelo) ?? null;
+    if (!skuDoModelo) throw new Error("O anúncio de modelo está sem SKU: sem ele não dá pra saber o preço de tabela. Não criei o anúncio.");
+    const naTabela = (await listarProdutos()).find((p) => normalizarSku(p.sku) === normalizarSku(skuDoModelo));
+    const precoDeTabela = tipo === "gold_pro" ? naTabela?.precoPremium : naTabela?.precoClassico;
+    if (!precoDeTabela) {
+      throw new Error(`O SKU ${skuDoModelo} não tem preço na Tabela de Preços pra esse tipo de anúncio. Não criei o anúncio.`);
+    }
+
     const precoDoComprador = precoPromocional ?? precoCheio;
     const margem = await margemEstimada(lojaId, loja.imposto, modelo, tipo, precoDoComprador);
     if (margem.margem !== null && margem.margem < 0 && pedido.confirmouMargemNegativa !== true) {
