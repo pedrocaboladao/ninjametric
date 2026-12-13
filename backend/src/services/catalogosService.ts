@@ -260,8 +260,44 @@ export interface PaginaQueFalta {
   modelo: { lojaId: number; itemId: string; tipo: string; estoque: number | null; categoria: string | null; comVariacoes: boolean };
   // Quem está ganhando a página agora (lido pelo anúncio de modelo); null = não deu pra ler.
   disputa: DisputaDaPagina | null;
+  // A última vez que a loja tentou entrar nessa página e não deu, em palavras
+  // simples. "bloqueio" = o Mercado Livre não deixa essa loja nessa página.
+  ultimaRecusa: { texto: string; quando: string; bloqueio: boolean } | null;
   // Não deu pra ler o anúncio de modelo agora.
   erro: string | null;
+}
+
+// Por que uma entrada não deu certo, em palavras simples. O Mercado Livre
+// responde com uma lista de avisos na frente do erro de verdade, e na tela isso
+// virava um bloco de código que não dizia nada.
+// - seller.optin.fake: "Seller Optin is forbidden for seller X and parent
+//   product Y". Medido na Catedral (13/12/2026), família Resiflex 45 kg: a loja
+//   teve um anúncio cancelado nessa família por "possível falsificação" e outro
+//   derrubado junto (moderação FAKES_INFRACTIONS_TRANSITIVITY), e o Mercado
+//   Livre não deixa ela entrar em nenhuma página do mesmo produto-pai. Não é
+//   pra contornar.
+// - item.attribute.missing.seller.package.dimensions: o anúncio copiado não
+//   tem peso e medidas da embalagem.
+type TipoDeRecusa = "bloqueio" | "embalagem" | "margem" | "outro";
+const TEXTO_DO_BLOQUEIO =
+  "O Mercado Livre não deixa esta loja entrar nesta página: ela tem uma punição por suspeita de falsificação nessa família de produto. Só se resolve contestando com o Mercado Livre.";
+const TEXTO_DA_EMBALAGEM = "O anúncio copiado não tem peso e medidas da embalagem, e o Mercado Livre exige isso pra criar o anúncio.";
+
+function lerRecusa(detalhe: string): { tipo: TipoDeRecusa; texto: string } {
+  if (/seller\.optin\.fake|não deixa esta loja entrar/.test(detalhe)) return { tipo: "bloqueio", texto: TEXTO_DO_BLOQUEIO };
+  if (/missing\.seller\.package\.dimensions|peso e medidas da embalagem/.test(detalhe)) return { tipo: "embalagem", texto: TEXTO_DA_EMBALAGEM };
+  if (/margem estimada/i.test(detalhe)) return { tipo: "margem", texto: "A margem estimada no preço da tabela é negativa." };
+  return { tipo: "outro", texto: detalhe.slice(0, 200) };
+}
+
+// As páginas em que o Mercado Livre não deixa a loja entrar (ver lerRecusa).
+async function paginasBloqueadas(lojaId: number): Promise<Set<string>> {
+  const { rows } = await pool.query<{ catalog_product_id: string }>(
+    `SELECT DISTINCT catalog_product_id FROM catalogo_entradas
+     WHERE loja_id = $1 AND resultado = 'falhou' AND (detalhe LIKE '%seller.optin.fake%' OR detalhe LIKE '%não deixa esta loja entrar%')`,
+    [lojaId]
+  );
+  return new Set(rows.map((r) => r.catalog_product_id));
 }
 
 export interface ListaDoQueFalta {
@@ -414,6 +450,13 @@ export async function listarOQueFalta(lojaId: number, paginaBruta: unknown, busc
   const paginas = Math.max(1, Math.ceil(ordenadas.length / POR_PAGINA));
   const pagina = Number.isInteger(Number(paginaBruta)) && Number(paginaBruta) >= 0 ? Math.min(Number(paginaBruta), paginas - 1) : 0;
   const fatia = ordenadas.slice(pagina * POR_PAGINA, (pagina + 1) * POR_PAGINA);
+  const { rows: recusas } = await pool.query<{ catalog_product_id: string; detalhe: string | null; criado_em: Date }>(
+    `SELECT DISTINCT ON (catalog_product_id) catalog_product_id, detalhe, criado_em FROM catalogo_entradas
+     WHERE loja_id = $1 AND catalog_product_id = ANY($2) AND resultado = 'falhou'
+     ORDER BY catalog_product_id, id DESC`,
+    [lojaId, fatia.map((f) => f.produtoId)]
+  );
+  const recusaDaPagina = new Map(recusas.map((r) => [r.catalog_product_id, r]));
 
   const linhas = await emParalelo(fatia, 6, async ({ produtoId, presencas, vendidos: total, modelo: ref }): Promise<PaginaQueFalta> => {
     const lojas: LojaNaPagina[] = presencas
@@ -433,8 +476,14 @@ export async function listarOQueFalta(lojaId: number, paginaBruta: unknown, busc
       lojas,
       modelo: { lojaId: ref.lojaId, itemId: ref.itemId, tipo: ref.tipo, estoque: null, categoria: null, comVariacoes: false },
       disputa: null,
+      ultimaRecusa: null,
       erro: null,
     };
+    const recusa = recusaDaPagina.get(produtoId);
+    if (recusa) {
+      const lida = lerRecusa(recusa.detalhe ?? "");
+      linha.ultimaRecusa = { texto: lida.texto, quando: recusa.criado_em.toISOString(), bloqueio: lida.tipo === "bloqueio" };
+    }
     const [item, disputa] = await Promise.all([
       getItemFullComToken(ref.lojaId, ref.itemId).catch((err: unknown) => (err instanceof Error ? err : new Error("Não consegui ler o anúncio de modelo."))),
       lerDisputa(ref.lojaId, ref.itemId),
@@ -483,6 +532,8 @@ export interface PaginaDoLote {
   sku: string | null;
   tabelaClassico: number;
   vendidos: number;
+  // O Mercado Livre já recusou essa loja nessa página (punição): o lote pula.
+  bloqueada: boolean;
 }
 
 // A lista inteira do que falta, na mesma ordem da tela, só com o necessário pra
@@ -491,6 +542,7 @@ export async function listarTudoQueFalta(lojaId: number, foraBruto?: unknown): P
   const m = mapaPronto();
   lojaLida(m, lojaId);
   const { ordenadas } = await oQueFalta(m, lojaId, "", lerLojasDeFora(foraBruto, lojaId));
+  const bloqueadas = await paginasBloqueadas(lojaId);
   return {
     total: ordenadas.length,
     itens: ordenadas.map((o) => ({
@@ -501,6 +553,7 @@ export async function listarTudoQueFalta(lojaId: number, foraBruto?: unknown): P
       sku: o.modelo.sku,
       tabelaClassico: o.tabelaClassico,
       vendidos: o.vendidos,
+      bloqueada: bloqueadas.has(o.produtoId),
     })),
   };
 }
@@ -749,7 +802,11 @@ export async function entrarNoCatalogo(
       sku = extrairSkuDoItem(item) ?? null;
       criado = await publicarNoCatalogo(modelo.lojaId, modelo.itemId, lojaId, { listingType: tipo, preco: precoCheio, estoque });
     } catch (err) {
-      const motivo = err instanceof Error ? err.message : "Falha ao criar o anúncio.";
+      const cru = err instanceof Error ? err.message : "Falha ao criar o anúncio.";
+      // Na tela e no começo do histórico vai o motivo em palavras simples; a
+      // resposta do Mercado Livre fica guardada depois dele.
+      const lida = lerRecusa(cru);
+      const motivo = lida.tipo === "outro" ? cru : `${lida.texto} [${cru}]`;
       await gravarHistorico(usuario, lojaId, {
         produtoId,
         itemId: null,
@@ -765,7 +822,7 @@ export async function entrarNoCatalogo(
         resultado: "falhou",
         detalhe: motivo.slice(0, 900),
       });
-      throw new Error(motivo);
+      throw new Error(lida.tipo === "outro" ? cru : lida.texto);
     }
 
     // A partir daqui o anúncio existe: nada mais pode virar erro da operação.

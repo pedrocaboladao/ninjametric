@@ -310,7 +310,10 @@ export function Catalogos() {
     setGravando(true);
     const estado: Lote = { feitos: 0, total: 0, criados: 0, naCampanha: 0, comCampanha: campanha !== "", fora: [], rodando: true, parou: false };
     try {
-      const itens = (await fetchTudoQueFalta(loja, lojasDeFora)).itens.filter((i) => !feitas[i.produtoId]).slice(0, Math.min(quantos, MAXIMO_DO_LOTE));
+      // Página em que o Mercado Livre já recusou a loja (punição) não entra no lote: seria recusada de novo.
+      const itens = (await fetchTudoQueFalta(loja, lojasDeFora)).itens
+        .filter((i) => !feitas[i.produtoId] && !i.bloqueada)
+        .slice(0, Math.min(quantos, MAXIMO_DO_LOTE));
       estado.total = itens.length;
       setLote({ ...estado });
       let proximo = 0;
@@ -881,10 +884,19 @@ export function Catalogos() {
                             </span>
                           ) : motivo ? (
                             <span className="rp-mudo">{motivo}</span>
+                          ) : l.ultimaRecusa?.bloqueio ? (
+                            <span className="rp-texto-ruim">{l.ultimaRecusa.texto}</span>
                           ) : (
-                            <button type="button" className="rp-botao rp-botao-primario" onClick={() => (estaAberta ? fecharEntrada() : abrirEntrada(l))} disabled={gravando}>
-                              {estaAberta ? "Fechar" : "Entrar no catálogo"}
-                            </button>
+                            <>
+                              <button type="button" className="rp-botao rp-botao-primario" onClick={() => (estaAberta ? fecharEntrada() : abrirEntrada(l))} disabled={gravando}>
+                                {estaAberta ? "Fechar" : "Entrar no catálogo"}
+                              </button>
+                              {l.ultimaRecusa && (
+                                <div className="rp-mudo ct-nota">
+                                  Não entrou em {new Date(l.ultimaRecusa.quando).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}: {l.ultimaRecusa.texto}
+                                </div>
+                              )}
+                            </>
                           )}
                         </td>
                       </tr>,

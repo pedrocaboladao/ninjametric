@@ -46,6 +46,8 @@ export interface PaginaQueFalta {
   modelo: { lojaId: number; itemId: string; tipo: string; estoque: number | null; categoria: string | null; comVariacoes: boolean };
   // Quem está ganhando a página agora; null = não deu pra ler.
   disputa: { vencedorItemId: string | null; vencedorPreco: number | null; vencedorLoja: string | null; precoParaGanhar: number | null } | null;
+  // A última tentativa que não deu certo nessa página. "bloqueio" = o Mercado Livre não deixa essa loja nela.
+  ultimaRecusa: { texto: string; quando: string; bloqueio: boolean } | null;
   erro: string | null;
 }
 
@@ -58,6 +60,8 @@ export interface PaginaDoLote {
   sku: string | null;
   tabelaClassico: number;
   vendidos: number;
+  // O Mercado Livre já recusou essa loja nessa página (punição): o lote pula.
+  bloqueada: boolean;
 }
 
 export interface EntradaConferida {
