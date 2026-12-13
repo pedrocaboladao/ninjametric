@@ -5,6 +5,8 @@ import {
   pedirMapa,
   estadoDoMapa,
   listarOQueFalta,
+  listarTudoQueFalta,
+  conferirEntradas,
   previaDaEntrada,
   entrarNoCatalogo,
   listarHistoricoDeEntradas,
@@ -62,6 +64,26 @@ catalogosRouter.get("/faltando", async (req, res) => {
     res.json(await listarOQueFalta(lojaId, req.query.pagina, req.query.busca));
   } catch (err) {
     falhou(res, err, "Falha ao listar as páginas de catálogo que faltam.");
+  }
+});
+
+// A lista inteira do que falta, só com o necessário pra entrada em massa.
+catalogosRouter.get("/faltando/todas", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.query.lojaId);
+  if (lojaId === null) return;
+  try {
+    res.json(await listarTudoQueFalta(lojaId));
+  } catch (err) {
+    falhou(res, err, "Falha ao listar as páginas de catálogo que faltam.");
+  }
+});
+
+// Os anúncios que entraram pelo módulo, com a margem de verdade agora. Só leitura.
+catalogosRouter.get("/conferencia", async (req, res) => {
+  try {
+    res.json(await conferirEntradas(req.query.lojaId));
+  } catch (err) {
+    falhou(res, err, "Falha ao conferir os anúncios que entraram.");
   }
 });
 

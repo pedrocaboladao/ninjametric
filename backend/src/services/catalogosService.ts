@@ -6,7 +6,7 @@ import { normalizarSku } from "./financeiroService";
 import { listarAnunciosDeCatalogoAtivos, getTaxaMlParaPreco, getFreteEstimadoPreVenda } from "./mercadoLivreApi";
 import { getItemFullComToken, extrairSkuDoItem } from "./mercadoLivreItems";
 import { publicarNoCatalogo } from "./clonarAnuncioService";
-import { aplicarPrecos } from "./centralPromocoesService";
+import { aplicarPrecos, calcularMargens } from "./centralPromocoesService";
 
 // Catálogos: acha as páginas de catálogo do Mercado Livre em que alguma loja do
 // grupo vende e a loja escolhida ainda não, e cria nelas um anúncio NOVO dessa
@@ -258,6 +258,8 @@ export interface PaginaQueFalta {
   lojas: LojaNaPagina[];
   // Anúncio de outra loja usado de modelo pro anúncio novo (o que mais vendeu).
   modelo: { lojaId: number; itemId: string; tipo: string; estoque: number | null; categoria: string | null; comVariacoes: boolean };
+  // Quem está ganhando a página agora (lido pelo anúncio de modelo); null = não deu pra ler.
+  disputa: DisputaDaPagina | null;
   // Não deu pra ler o anúncio de modelo agora.
   erro: string | null;
 }
@@ -278,52 +280,130 @@ export interface ListaDoQueFalta {
   linhas: PaginaQueFalta[];
 }
 
-// As páginas de catálogo em que o grupo vende e a loja ainda não, das que mais
-// vendem pras que menos. Os dados de cada página (título, SKU, tabela) são
-// lidos só da fatia pedida.
-export async function listarOQueFalta(lojaId: number, paginaBruta: unknown, buscaBruta: unknown): Promise<ListaDoQueFalta> {
-  const m = mapaPronto();
-  lojaLida(m, lojaId);
-  const nomes = new Map(m.lojas.map((l) => [l.lojaId, l.nome]));
-  const busca = typeof buscaBruta === "string" ? buscaBruta.trim().toUpperCase() : "";
+export interface DisputaDaPagina {
+  // Anúncio que ganha a página hoje e por quanto vende.
+  vencedorItemId: string | null;
+  vencedorPreco: number | null;
+  // Nome da loja do grupo dona do anúncio que ganha; null = é de fora do grupo.
+  vencedorLoja: string | null;
+  // Preço que o Mercado Livre pede do anúncio lido pra ele ganhar.
+  precoParaGanhar: number | null;
+}
 
+interface LeituraDaDisputa {
+  status: string;
+  precoAtual: number | null;
+  precoParaGanhar: number | null;
+  vencedorItemId: string | null;
+  vencedorPreco: number | null;
+}
+
+// Disputa da página de catálogo vista por um anúncio (com o token da loja
+// dele): quem ganha, por quanto, e quanto esse anúncio precisaria custar pra
+// ganhar. Quando o próprio anúncio ganha, o Mercado Livre não manda "winner".
+async function lerDisputa(lojaId: number, itemId: string): Promise<LeituraDaDisputa | null> {
+  try {
+    const { data } = await axios.get<{
+      status?: string;
+      current_price?: number | null;
+      price_to_win?: number | null;
+      winner?: { item_id?: string | null; price?: number | null } | null;
+    }>(`${ML_API_BASE}/items/${itemId}/price_to_win`, {
+      headers: { Authorization: `Bearer ${await getValidAccessToken(lojaId)}` },
+      params: { version: "v2" },
+    });
+    const ganha = data.status === "winning" || data.status === "sharing_first_place";
+    return {
+      status: data.status ?? "",
+      precoAtual: data.current_price ?? null,
+      precoParaGanhar: data.price_to_win ?? null,
+      vencedorItemId: data.winner?.item_id ?? (ganha ? itemId : null),
+      vencedorPreco: data.winner?.price ?? (ganha ? (data.current_price ?? null) : null),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Loja do grupo dona de um anúncio, pelo mapa (null = não é de nenhuma loja lida).
+function lojaDoAnuncio(m: Mapa, produtoId: string | null, itemId: string): string | null {
+  const nomeDe = (lojaId: number) => m.lojas.find((l) => l.lojaId === lojaId)?.nome ?? `Loja ${lojaId}`;
+  const naPagina = produtoId ? (m.porPagina.get(produtoId) ?? []).find((p) => p.itemId === itemId) : undefined;
+  if (naPagina) return nomeDe(naPagina.lojaId);
+  for (const presencas of m.porPagina.values()) {
+    const achou = presencas.find((p) => p.itemId === itemId);
+    if (achou) return nomeDe(achou.lojaId);
+  }
+  return null;
+}
+
+interface PaginaOrdenada {
+  produtoId: string;
+  presencas: Presenca[];
+  vendidos: number;
+  // Anúncio de modelo: o que mais vendeu entre os que têm o SKU na tabela.
+  modelo: Presenca;
+  tabelaClassico: number;
+}
+
+// As páginas em que o grupo vende e a loja não, só as que têm preço de Clássico
+// na Tabela de Preços, das que mais venderam em 60 dias pras que menos.
+async function oQueFalta(
+  m: Mapa,
+  lojaId: number,
+  busca: string
+): Promise<{ daLoja: number; semTabela: number; ordenadas: PaginaOrdenada[]; vendidos: Map<string, number> }> {
   const produtos = await listarProdutos();
   const tabela = new Map(produtos.map((p) => [normalizarSku(p.sku), p]));
-  const temTabela = (p: Presenca) => {
-    const linha = p.sku ? tabela.get(normalizarSku(p.sku)) : undefined;
-    // Só o preço de Clássico conta: é com ele que se entra no catálogo.
-    return Boolean(linha?.precoClassico);
-  };
+  // Só o preço de Clássico conta: é com ele que se entra no catálogo.
+  const classicoDe = (p: Presenca): number => (p.sku ? tabela.get(normalizarSku(p.sku))?.precoClassico || 0 : 0);
 
   let daLoja = 0;
   let semTabela = 0;
   const faltam: Array<[string, Presenca[]]> = [];
   for (const [produtoId, presencas] of m.porPagina) {
     if (presencas.some((p) => p.lojaId === lojaId)) daLoja++;
-    else if (!presencas.some(temTabela)) semTabela++;
+    else if (!presencas.some((p) => classicoDe(p) > 0)) semTabela++;
     else if (!busca || produtoId.includes(busca) || presencas.some((p) => p.itemId.includes(busca) || (p.sku ?? "").toUpperCase().includes(busca))) {
       faltam.push([produtoId, presencas]);
     }
   }
 
   const vendidos = await vendidosPorAnuncio(faltam.flatMap(([, ps]) => ps.map((p) => p.itemId)));
-  const somaDe = (ps: Presenca[]) => ps.reduce((soma, p) => soma + (vendidos.get(p.itemId) ?? 0), 0);
   const ordenadas = faltam
-    .map(([produtoId, presencas]) => ({ produtoId, presencas, vendidos: somaDe(presencas) }))
+    .map(([produtoId, presencas]): PaginaOrdenada => {
+      const modelo = [...presencas].filter((p) => classicoDe(p) > 0).sort((a, b) => (vendidos.get(b.itemId) ?? 0) - (vendidos.get(a.itemId) ?? 0))[0];
+      return {
+        produtoId,
+        presencas,
+        vendidos: presencas.reduce((soma, p) => soma + (vendidos.get(p.itemId) ?? 0), 0),
+        modelo,
+        tabelaClassico: classicoDe(modelo),
+      };
+    })
     .sort((a, b) => b.vendidos - a.vendidos || b.presencas.length - a.presencas.length || a.produtoId.localeCompare(b.produtoId));
+  return { daLoja, semTabela, ordenadas, vendidos };
+}
+
+// As páginas de catálogo em que o grupo vende e a loja ainda não, das que mais
+// vendem pras que menos. Os dados de cada página (título, tabela, quem ganha)
+// são lidos só da fatia pedida.
+export async function listarOQueFalta(lojaId: number, paginaBruta: unknown, buscaBruta: unknown): Promise<ListaDoQueFalta> {
+  const m = mapaPronto();
+  lojaLida(m, lojaId);
+  const nomes = new Map(m.lojas.map((l) => [l.lojaId, l.nome]));
+  const busca = typeof buscaBruta === "string" ? buscaBruta.trim().toUpperCase() : "";
+  const { daLoja, semTabela, ordenadas, vendidos } = await oQueFalta(m, lojaId, busca);
+  const tabela = new Map((await listarProdutos()).map((p) => [normalizarSku(p.sku), p]));
 
   const paginas = Math.max(1, Math.ceil(ordenadas.length / POR_PAGINA));
   const pagina = Number.isInteger(Number(paginaBruta)) && Number(paginaBruta) >= 0 ? Math.min(Number(paginaBruta), paginas - 1) : 0;
   const fatia = ordenadas.slice(pagina * POR_PAGINA, (pagina + 1) * POR_PAGINA);
 
-  const linhas = await emParalelo(fatia, 6, async ({ produtoId, presencas, vendidos: total }): Promise<PaginaQueFalta> => {
+  const linhas = await emParalelo(fatia, 6, async ({ produtoId, presencas, vendidos: total, modelo: ref }): Promise<PaginaQueFalta> => {
     const lojas: LojaNaPagina[] = presencas
       .map((p) => ({ lojaId: p.lojaId, nome: nomes.get(p.lojaId) ?? `Loja ${p.lojaId}`, itemId: p.itemId, preco: p.preco, tipo: p.tipo, vendidos: vendidos.get(p.itemId) ?? 0 }))
       .sort((a, b) => b.vendidos - a.vendidos);
-    // O modelo é o anúncio que mais vendeu ENTRE os que têm o SKU na tabela:
-    // é do SKU dele que saem o preço de tabela e o custo do anúncio novo.
-    const comTabela = new Set(presencas.filter(temTabela).map((p) => p.itemId));
-    const ref = lojas.find((l) => comTabela.has(l.itemId)) ?? lojas[0];
     const linha: PaginaQueFalta = {
       produtoId,
       link: `https://www.mercadolivre.com.br/p/${produtoId}`,
@@ -337,34 +417,77 @@ export async function listarOQueFalta(lojaId: number, paginaBruta: unknown, busc
       vendidos: total,
       lojas,
       modelo: { lojaId: ref.lojaId, itemId: ref.itemId, tipo: ref.tipo, estoque: null, categoria: null, comVariacoes: false },
+      disputa: null,
       erro: null,
     };
-    try {
-      const item = await getItemFullComToken(ref.lojaId, ref.itemId);
-      const sku = extrairSkuDoItem(item) ?? null;
-      const daTabela = sku ? tabela.get(normalizarSku(sku)) : undefined;
-      linha.titulo = item.title;
-      linha.foto = item.pictures?.[0]?.secure_url ?? null;
-      linha.sku = sku;
-      linha.tabelaClassico = daTabela?.precoClassico || null;
-      linha.tabelaPremium = daTabela?.precoPremium || null;
-      linha.custo = daTabela?.custo ?? null;
-      linha.pesoGramas = numeroDoAtributo(item.attributes ?? [], "SELLER_PACKAGE_WEIGHT");
-      linha.modelo = {
-        lojaId: ref.lojaId,
-        itemId: ref.itemId,
-        tipo: item.listing_type_id,
-        estoque: item.available_quantity,
-        categoria: item.category_id,
-        comVariacoes: (item.variations ?? []).length > 0,
+    const [item, disputa] = await Promise.all([
+      getItemFullComToken(ref.lojaId, ref.itemId).catch((err: unknown) => (err instanceof Error ? err : new Error("Não consegui ler o anúncio de modelo."))),
+      lerDisputa(ref.lojaId, ref.itemId),
+    ]);
+    if (disputa) {
+      linha.disputa = {
+        vencedorItemId: disputa.vencedorItemId,
+        vencedorPreco: disputa.vencedorPreco,
+        vencedorLoja: disputa.vencedorItemId ? lojaDoAnuncio(m, produtoId, disputa.vencedorItemId) : null,
+        precoParaGanhar: disputa.precoParaGanhar,
       };
-    } catch (err) {
-      linha.erro = err instanceof Error ? err.message.slice(0, 160) : "Não consegui ler o anúncio de modelo.";
     }
+    if (item instanceof Error) {
+      linha.erro = item.message.slice(0, 160);
+      return linha;
+    }
+    const sku = extrairSkuDoItem(item) ?? null;
+    const daTabela = sku ? tabela.get(normalizarSku(sku)) : undefined;
+    linha.titulo = item.title;
+    linha.foto = item.pictures?.[0]?.secure_url ?? null;
+    linha.sku = sku;
+    linha.tabelaClassico = daTabela?.precoClassico || null;
+    linha.tabelaPremium = daTabela?.precoPremium || null;
+    linha.custo = daTabela?.custo ?? null;
+    linha.pesoGramas = numeroDoAtributo(item.attributes ?? [], "SELLER_PACKAGE_WEIGHT");
+    linha.modelo = {
+      lojaId: ref.lojaId,
+      itemId: ref.itemId,
+      tipo: item.listing_type_id,
+      estoque: item.available_quantity,
+      categoria: item.category_id,
+      comVariacoes: (item.variations ?? []).length > 0,
+    };
     return linha;
   });
 
   return { doGrupo: m.porPagina.size, daLoja, semTabela, total: ordenadas.length, pagina, paginas, porPagina: POR_PAGINA, linhas };
+}
+
+export interface PaginaDoLote {
+  produtoId: string;
+  modeloLojaId: number;
+  modeloItemId: string;
+  // Tipo do anúncio copiado: o anúncio novo nasce com o mesmo (regra do dono pro lote).
+  tipo: TipoDeAnuncio;
+  sku: string | null;
+  tabelaClassico: number;
+  vendidos: number;
+}
+
+// A lista inteira do que falta, na mesma ordem da tela, só com o necessário pra
+// entrada em massa (nenhuma consulta por página ao Mercado Livre).
+export async function listarTudoQueFalta(lojaId: number): Promise<{ total: number; itens: PaginaDoLote[] }> {
+  const m = mapaPronto();
+  lojaLida(m, lojaId);
+  const { ordenadas } = await oQueFalta(m, lojaId, "");
+  return {
+    total: ordenadas.length,
+    itens: ordenadas.map((o) => ({
+      produtoId: o.produtoId,
+      modeloLojaId: o.modelo.lojaId,
+      modeloItemId: o.modelo.itemId,
+      tipo: o.modelo.tipo === "gold_pro" ? "gold_pro" : "gold_special",
+      sku: o.modelo.sku,
+      tabelaClassico: o.tabelaClassico,
+      vendidos: o.vendidos,
+    })),
+  };
 }
 
 function centavos(n: number): number {
@@ -716,4 +839,176 @@ export async function listarHistoricoDeEntradas(): Promise<EntradaNoHistorico[]>
     usuarioNome: r.usuario_nome,
     criadoEm: r.criado_em.toISOString(),
   }));
+}
+
+// ---------------------------------------------------------------------------
+// Conferência: os anúncios que entraram pelo módulo estão dando lucro?
+// ---------------------------------------------------------------------------
+
+export interface EntradaConferida {
+  id: number;
+  lojaId: number;
+  lojaNome: string;
+  produtoId: string;
+  itemId: string;
+  titulo: string | null;
+  sku: string | null;
+  tipo: string | null;
+  criadoEm: string;
+  // Situação do anúncio agora no Mercado Livre (active, paused, closed...).
+  status: string | null;
+  estoque: number | null;
+  precoCheio: number | null;
+  // O que o comprador paga agora: o preço da promoção no ar, ou o cheio.
+  precoDoComprador: number | null;
+  emPromocao: boolean;
+  custo: number | null;
+  taxaMl: number | null;
+  frete: number | null;
+  imposto: number | null;
+  margem: number | null;
+  percentual: number | null;
+  // Disputa da página: "winning", "sharing_first_place", "competing", "listed".
+  disputa: { status: string; precoParaGanhar: number | null; vencedorPreco: number | null; vencedorLoja: string | null } | null;
+  erro: string | null;
+}
+
+export interface ConferenciaDasEntradas {
+  linhas: EntradaConferida[];
+  resumo: { total: number; comLucro: number; comPrejuizo: number; semConta: number; ganhando: number; foraDoAr: number };
+}
+
+// Preço da promoção que está no ar no anúncio (a menor), ou null se não tem.
+async function precoEmPromocao(lojaId: number, itemId: string): Promise<number | null> {
+  try {
+    const { data } = await axios.get<Array<{ status?: string; price?: number | null }>>(`${ML_API_BASE}/seller-promotions/items/${itemId}`, {
+      headers: { Authorization: `Bearer ${await getValidAccessToken(lojaId)}` },
+      params: { app_version: "v2" },
+    });
+    const precos = (Array.isArray(data) ? data : []).filter((p) => p.status === "started" && typeof p.price === "number" && p.price > 0).map((p) => p.price as number);
+    return precos.length > 0 ? Math.min(...precos) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Relê cada anúncio criado pelo módulo e faz a conta de verdade no preço que o
+// comprador paga agora: custo da planilha, taxa, imposto da loja e o frete que
+// o anúncio NOVO paga (não mais o do anúncio copiado). Só leitura.
+export async function conferirEntradas(lojaIdBruto: unknown): Promise<ConferenciaDasEntradas> {
+  const lojaId = Number.isInteger(Number(lojaIdBruto)) && Number(lojaIdBruto) > 0 ? Number(lojaIdBruto) : null;
+  const { rows } = await pool.query<{
+    id: number;
+    loja_id: number;
+    loja_nome: string;
+    catalog_product_id: string;
+    item_id: string;
+    titulo: string | null;
+    sku: string | null;
+    listing_type: string | null;
+    criado_em: Date;
+  }>(
+    `SELECT e.id, e.loja_id, l.nome AS loja_nome, e.catalog_product_id, e.item_id, e.titulo, e.sku, e.listing_type, e.criado_em
+     FROM catalogo_entradas e JOIN lojas l ON l.id = e.loja_id
+     WHERE e.resultado = 'criado' AND e.item_id IS NOT NULL AND ($1::int IS NULL OR e.loja_id = $1)
+     ORDER BY e.criado_em DESC LIMIT 400`,
+    [lojaId]
+  );
+
+  const linhas = await emParalelo(rows, 5, async (r): Promise<EntradaConferida> => {
+    const linha: EntradaConferida = {
+      id: r.id,
+      lojaId: r.loja_id,
+      lojaNome: r.loja_nome,
+      produtoId: r.catalog_product_id,
+      itemId: r.item_id,
+      titulo: r.titulo,
+      sku: r.sku,
+      tipo: r.listing_type,
+      criadoEm: r.criado_em.toISOString(),
+      status: null,
+      estoque: null,
+      precoCheio: null,
+      precoDoComprador: null,
+      emPromocao: false,
+      custo: null,
+      taxaMl: null,
+      frete: null,
+      imposto: null,
+      margem: null,
+      percentual: null,
+      disputa: null,
+      erro: null,
+    };
+    try {
+      const [item, promocional, disputa] = await Promise.all([
+        getItemFullComToken(r.loja_id, r.item_id),
+        precoEmPromocao(r.loja_id, r.item_id),
+        lerDisputa(r.loja_id, r.item_id),
+      ]);
+      linha.status = item.status ?? null;
+      linha.estoque = item.available_quantity;
+      linha.tipo = item.listing_type_id;
+      linha.precoCheio = item.original_price && item.original_price > item.price ? item.original_price : item.price;
+      linha.precoDoComprador = promocional !== null && promocional < item.price ? promocional : item.price;
+      linha.emPromocao = linha.precoDoComprador < (linha.precoCheio ?? 0) - 0.005;
+      if (disputa) {
+        linha.disputa = {
+          status: disputa.status,
+          precoParaGanhar: disputa.precoParaGanhar,
+          vencedorPreco: disputa.vencedorPreco,
+          vencedorLoja: disputa.vencedorItemId && mapa ? lojaDoAnuncio(mapa, r.catalog_product_id, disputa.vencedorItemId) : null,
+        };
+      }
+    } catch (err) {
+      linha.erro =
+        axios.isAxiosError(err) && err.response?.status === 404
+          ? "O Mercado Livre não acha mais esse anúncio (foi excluído?)."
+          : err instanceof Error
+            ? err.message.slice(0, 160)
+            : "Não consegui ler o anúncio.";
+    }
+    return linha;
+  });
+
+  // A margem é pedida por loja, em levas (calcularMargens aceita 60 por vez).
+  const porLoja = new Map<number, EntradaConferida[]>();
+  for (const l of linhas) if (l.precoDoComprador !== null) porLoja.set(l.lojaId, [...(porLoja.get(l.lojaId) ?? []), l]);
+  for (const [loja, lista] of porLoja) {
+    for (let i = 0; i < lista.length; i += 50) {
+      const leva = lista.slice(i, i + 50);
+      try {
+        const margens = await calcularMargens(
+          loja,
+          leva.map((l) => ({ itemId: l.itemId, preco: l.precoDoComprador as number }))
+        );
+        const porItem = new Map(margens.map((mg) => [mg.itemId, mg]));
+        for (const l of leva) {
+          const mg = porItem.get(l.itemId);
+          if (!mg) continue;
+          l.custo = mg.custo;
+          l.taxaMl = mg.taxaMl;
+          l.frete = mg.frete;
+          l.imposto = mg.imposto;
+          l.margem = mg.margem;
+          l.percentual = mg.percentual;
+        }
+      } catch (err) {
+        for (const l of leva) l.erro = l.erro ?? (err instanceof Error ? err.message.slice(0, 160) : "Não consegui calcular a margem.");
+      }
+    }
+  }
+
+  const ganha = (l: EntradaConferida) => l.disputa?.status === "winning" || l.disputa?.status === "sharing_first_place";
+  return {
+    linhas,
+    resumo: {
+      total: linhas.length,
+      comLucro: linhas.filter((l) => l.margem !== null && l.margem >= 0).length,
+      comPrejuizo: linhas.filter((l) => l.margem !== null && l.margem < 0).length,
+      semConta: linhas.filter((l) => l.margem === null).length,
+      ganhando: linhas.filter(ganha).length,
+      foraDoAr: linhas.filter((l) => l.status !== null && l.status !== "active").length,
+    },
+  };
 }

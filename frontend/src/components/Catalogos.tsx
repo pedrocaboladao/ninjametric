@@ -8,6 +8,9 @@ import {
   fetchPrevia,
   entrarNoCatalogo,
   fetchHistoricoDeEntradas,
+  fetchTudoQueFalta,
+  fetchConferencia,
+  type ConferenciaDasEntradas,
   type EstadoDoMapa,
   type ListaDoQueFalta,
   type PaginaQueFalta,
@@ -29,6 +32,30 @@ const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL
 // Preço cheio sugerido: tabela + 20%, terminando em ,90 (mesma conta do modo
 // "Abrir espaço pra promoção" da aba Preço).
 const ACIMA_DA_TABELA = 1.2;
+// Estoque com que todo anúncio de catálogo nasce (regra do dono, 13/12/2026).
+const ESTOQUE_PADRAO = 5000;
+// Anúncios criados ao mesmo tempo na entrada em massa.
+const EM_PARALELO_NO_LOTE = 2;
+const MAXIMO_DO_LOTE = 2000;
+
+const NOME_DO_STATUS: Record<string, string> = { active: "ativo", paused: "pausado", closed: "encerrado", under_review: "em revisão", inactive: "inativo" };
+const NOME_DA_DISPUTA: Record<string, string> = {
+  winning: "ganhando",
+  sharing_first_place: "dividindo o 1º lugar",
+  competing: "competindo",
+  listed: "fora da disputa",
+};
+
+interface Lote {
+  feitos: number;
+  total: number;
+  criados: number;
+  naCampanha: number;
+  comCampanha: boolean;
+  fora: Array<{ produtoId: string; sku: string | null; motivo: string }>;
+  rodando: boolean;
+  parou: boolean;
+}
 
 const NOME_DO_TIPO: Record<string, string> = { gold_special: "Clássico", gold_pro: "Premium" };
 
@@ -86,6 +113,15 @@ export function Catalogos() {
   const [erroDaEntrada, setErroDaEntrada] = useState<string | null>(null);
   const [feitas, setFeitas] = useState<Record<string, ResultadoDaEntrada>>({});
   const [historico, setHistorico] = useState<EntradaNoHistorico[]>([]);
+  // Entrada em massa.
+  const [loteQuantos, setLoteQuantos] = useState("50");
+  const [loteCampanha, setLoteCampanha] = useState("");
+  const [loteConfirmando, setLoteConfirmando] = useState(false);
+  const [lote, setLote] = useState<Lote | null>(null);
+  const pararLote = useRef(false);
+  // Conferência do lucro dos que entraram.
+  const [conferencia, setConferencia] = useState<ConferenciaDasEntradas | null>(null);
+  const [conferindo, setConferindo] = useState(false);
   const pedidoAtual = useRef(0);
   const pedidoDaMargem = useRef(0);
 
@@ -149,14 +185,92 @@ export function Catalogos() {
     setFeitas({});
     setCampanhas([]);
     setBusca("");
+    setLote(null);
+    setLoteCampanha("");
+    setLoteConfirmando(false);
     fecharEntrada();
     if (nova === "") {
       pedidoAtual.current++;
       return;
     }
     fetchCampanhas(nova)
-      .then((c) => setCampanhas(c.filter((x) => x.status === "started")))
+      .then((c) => {
+        const noAr = c.filter((x) => x.status === "started");
+        setCampanhas(noAr);
+        setLoteCampanha(noAr[0]?.promotionId ?? "");
+      })
       .catch(() => setCampanhas([]));
+  }
+
+  // Entrada em massa: as N primeiras páginas da lista, uma atrás da outra, cada
+  // uma pelo mesmo caminho (e pelas mesmas travas) do botão. Regras do dono: o
+  // tipo é o do anúncio copiado, o preço é o de Clássico, o estoque é 5.000.
+  // Margem negativa não tem confirmação aqui: o servidor recusa e ela fica de fora.
+  async function entrarEmMassa() {
+    if (lojaId === "") return;
+    const quantos = Number(loteQuantos);
+    if (!Number.isInteger(quantos) || quantos < 1) return;
+    const loja = lojaId;
+    const campanha = loteCampanha;
+    setLoteConfirmando(false);
+    setErro(null);
+    fecharEntrada();
+    pararLote.current = false;
+    setGravando(true);
+    const estado: Lote = { feitos: 0, total: 0, criados: 0, naCampanha: 0, comCampanha: campanha !== "", fora: [], rodando: true, parou: false };
+    try {
+      const itens = (await fetchTudoQueFalta(loja)).itens.filter((i) => !feitas[i.produtoId]).slice(0, Math.min(quantos, MAXIMO_DO_LOTE));
+      estado.total = itens.length;
+      setLote({ ...estado });
+      let proximo = 0;
+      const trabalhar = async () => {
+        while (proximo < itens.length && !pararLote.current) {
+          const it = itens[proximo++];
+          try {
+            const r = await entrarNoCatalogo({
+              lojaId: loja,
+              produtoId: it.produtoId,
+              modeloLojaId: it.modeloLojaId,
+              modeloItemId: it.modeloItemId,
+              tipo: it.tipo,
+              precoCheio: campanha ? terminarEmNoventa(it.tabelaClassico * ACIMA_DA_TABELA) : it.tabelaClassico,
+              estoque: ESTOQUE_PADRAO,
+              promotionId: campanha || null,
+              precoPromocional: campanha ? it.tabelaClassico : null,
+              confirmouMargemNegativa: false,
+            });
+            estado.criados++;
+            if (r.entrouNaCampanha) estado.naCampanha++;
+            setFeitas((antes) => ({ ...antes, [it.produtoId]: r }));
+          } catch (err) {
+            estado.fora.push({ produtoId: it.produtoId, sku: it.sku, motivo: err instanceof Error ? err.message : "Falha ao entrar no catálogo." });
+          }
+          estado.feitos++;
+          setLote({ ...estado, fora: [...estado.fora] });
+        }
+      };
+      await Promise.all(Array.from({ length: EM_PARALELO_NO_LOTE }, trabalhar));
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : "Falha na entrada em massa.");
+    } finally {
+      estado.rodando = false;
+      estado.parou = pararLote.current && estado.feitos < estado.total;
+      setLote({ ...estado, fora: [...estado.fora] });
+      setGravando(false);
+      recarregarHistorico();
+    }
+  }
+
+  async function conferir() {
+    setConferindo(true);
+    setErro(null);
+    try {
+      setConferencia(await fetchConferencia(lojaId));
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : "Falha ao conferir os anúncios que entraram.");
+    } finally {
+      setConferindo(false);
+    }
   }
 
   function fecharEntrada() {
@@ -181,7 +295,7 @@ export function Catalogos() {
       naCampanha: campanhas.length > 0 && tabela !== null,
       promotionId: campanhas[0]?.promotionId ?? "",
       precoPromocional: tabela ? emTexto(tabela) : "",
-      estoque: String(Math.max(1, l.modelo.estoque ?? 1)),
+      estoque: String(ESTOQUE_PADRAO),
       aceitouPrejuizo: false,
     });
   }
@@ -289,7 +403,17 @@ export function Catalogos() {
 
   const lojasComErro = mapa?.lojas.filter((l) => l.erro) ?? [];
   const lojasNoTeto = mapa?.lojas.filter((l) => l.noTeto) ?? [];
-  const colunas = 6;
+  const colunas = 7;
+  const loteQuantosValido = /^\d+$/.test(loteQuantos.trim()) && Number(loteQuantos) >= 1 && Number(loteQuantos) <= MAXIMO_DO_LOTE;
+  // Motivos de quem ficou de fora no lote, juntados (o código do anúncio muda de um pro outro).
+  const motivosDoLote = (() => {
+    const grupos = new Map<string, number>();
+    for (const f of lote?.fora ?? []) {
+      const chave = f.motivo.replace(/MLB\d+/g, "MLB…").slice(0, 170);
+      grupos.set(chave, (grupos.get(chave) ?? 0) + 1);
+    }
+    return [...grupos.entries()].sort((a, b) => b[1] - a[1]);
+  })();
 
   return (
     <div className="rp ex ct">
@@ -430,6 +554,118 @@ export function Catalogos() {
       )}
       {carregando && <div className="rp-vazio">Lendo as páginas que faltam…</div>}
 
+      {lojaId !== "" && lista && (lista.total > 0 || lote !== null) && !busca.trim() && (
+        <div className="rp-cartao">
+          <strong>Em massa</strong>
+          <p className="rp-mudo ct-nota">
+            Entra nas primeiras páginas da lista, uma atrás da outra, do mesmo jeito do botão: o anúncio novo nasce com o tipo do anúncio copiado, com o preço
+            de Clássico, preço cheio 20% acima e {ESTOQUE_PADRAO.toLocaleString("pt-BR")} de estoque. Quem der margem negativa fica de fora.
+          </p>
+          <div className="ex-filtros">
+            <span>Entrar nas próximas</span>
+            <input
+              className="ex-entrada ct-numero"
+              type="text"
+              inputMode="numeric"
+              value={loteQuantos}
+              onChange={(e) => {
+                setLoteQuantos(e.target.value);
+                setLoteConfirmando(false);
+              }}
+              disabled={gravando}
+              aria-label="Quantas páginas"
+            />
+            <span>páginas (de {lista.total.toLocaleString("pt-BR")})</span>
+            {campanhas.length > 0 ? (
+              <>
+                <span>na campanha</span>
+                <select
+                  className="ex-entrada"
+                  value={loteCampanha}
+                  onChange={(e) => {
+                    setLoteCampanha(e.target.value);
+                    setLoteConfirmando(false);
+                  }}
+                  disabled={gravando}
+                  aria-label="Campanha do lote"
+                >
+                  {campanhas.map((c) => (
+                    <option key={c.promotionId} value={c.promotionId}>
+                      {c.nome}
+                    </option>
+                  ))}
+                  <option value="">nenhuma (só o preço de Clássico, sem promoção)</option>
+                </select>
+              </>
+            ) : (
+              <span className="rp-mudo">Essa loja não tem campanha no ar: os anúncios nascem direto no preço de Clássico.</span>
+            )}
+            {!lote?.rodando && (
+              <button type="button" className="rp-botao rp-botao-primario" onClick={() => setLoteConfirmando(true)} disabled={gravando || carregando || !loteQuantosValido}>
+                Entrar em massa
+              </button>
+            )}
+          </div>
+          {!loteQuantosValido && <small className="rp-texto-ruim">Use um número de 1 a {MAXIMO_DO_LOTE.toLocaleString("pt-BR")}.</small>}
+          {loteConfirmando && !lote?.rodando && (
+            <div className="rp-faixa rp-faixa-aviso ct-nota">
+              <div>
+                <strong>
+                  Confirma criar até {Number(loteQuantos).toLocaleString("pt-BR")} anúncios novos na {lojaNome}, um em cada página de catálogo, a começar pelas que
+                  mais vendem?
+                </strong>
+                <div>São anúncios de verdade, ativos e à venda. Leva uns 20 segundos por anúncio; não feche esta tela. Dá pra parar no meio.</div>
+                <div className="ex-filtros">
+                  <button type="button" className="rp-botao rp-botao-primario" onClick={() => void entrarEmMassa()}>
+                    Sim, criar agora
+                  </button>
+                  <button type="button" className="rp-botao" onClick={() => setLoteConfirmando(false)}>
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+          {lote && (
+            <div className={`rp-faixa ${lote.rodando ? "rp-faixa-aviso" : "rp-faixa-ok"} ct-nota`} role="status">
+              <div>
+                <strong>
+                  {lote.rodando
+                    ? `Criando os anúncios: ${lote.feitos} de ${lote.total}. Não feche esta tela.`
+                    : lote.parou
+                      ? `Parei em ${lote.feitos} de ${lote.total}.`
+                      : `Terminei: ${lote.feitos} de ${lote.total}.`}
+                </strong>
+                <div>
+                  {lote.criados} {lote.criados === 1 ? "anúncio criado" : "anúncios criados"}
+                  {lote.comCampanha ? `, ${lote.naCampanha} já na campanha` : ""}
+                  {lote.comCampanha && lote.criados > lote.naCampanha ? ` (${lote.criados - lote.naCampanha} criados mas ainda fora da campanha: veja o histórico)` : ""}
+                  {lote.fora.length > 0 ? ` · ${lote.fora.length} ficaram de fora` : ""}.
+                </div>
+                {motivosDoLote.map(([motivo, quantos]) => (
+                  <div key={motivo}>
+                    <b>{quantos}</b> · {motivo}
+                  </div>
+                ))}
+                {lote.rodando ? (
+                  <div className="ex-filtros">
+                    <button type="button" className="rp-botao" onClick={() => (pararLote.current = true)}>
+                      Parar depois dos que estão sendo criados
+                    </button>
+                  </div>
+                ) : (
+                  <div className="ex-filtros">
+                    <button type="button" className="rp-botao" onClick={() => void carregar(lojaId, 0, "")}>
+                      Atualizar a lista
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {lojaId !== "" && lista && !carregando && (
         <div className="rp-cartao">
           {lista.linhas.length === 0 ? (
@@ -444,6 +680,7 @@ export function Catalogos() {
                     <th></th>
                     <th>Página de catálogo</th>
                     <th>Quem do grupo já vende nela</th>
+                    <th title="O anúncio que aparece primeiro na página hoje, e por quanto ele vende">Quem ganha hoje</th>
                     <th title="Unidades que as lojas do grupo venderam nessa página em 60 dias">Vendidos em 60 dias</th>
                     <th>Tabela</th>
                     <th></th>
@@ -473,6 +710,26 @@ export function Catalogos() {
                               {p.vendidos > 0 ? ` · ${p.vendidos} vend.` : ""}
                             </div>
                           ))}
+                        </td>
+                        <td>
+                          {l.disputa?.vencedorPreco === null || l.disputa?.vencedorPreco === undefined ? (
+                            <span className="rp-mudo">não deu pra ler</span>
+                          ) : (
+                            <>
+                              <div>
+                                <b>{moeda.format(l.disputa.vencedorPreco)}</b>
+                              </div>
+                              <div className="rp-mudo">{l.disputa.vencedorLoja ? `${l.disputa.vencedorLoja} (do grupo)` : "loja de fora do grupo"}</div>
+                              {l.tabelaClassico !== null &&
+                                (l.disputa.vencedorPreco < l.tabelaClassico - 0.005 ? (
+                                  <div className="rp-texto-ruim">
+                                    {Math.round((1 - l.disputa.vencedorPreco / l.tabelaClassico) * 100)}% abaixo da tabela: pela tabela você não ganha
+                                  </div>
+                                ) : (
+                                  <div className="rp-mudo">pela tabela você disputa o 1º lugar</div>
+                                ))}
+                            </>
+                          )}
                         </td>
                         <td>{l.vendidos > 0 ? l.vendidos.toLocaleString("pt-BR") : "—"}</td>
                         <td>
@@ -565,8 +822,8 @@ export function Catalogos() {
                               <small className="rp-mudo">
                                 No catálogo o preço de entrada é sempre o da tabela de Clássico
                                 {l.tabelaClassico !== null ? ` (${moeda.format(l.tabelaClassico)})` : ""}, mesmo em anúncio Premium: no Premium a taxa é maior e a margem
-                                fica menor. O preço cheio sugerido é esse preço + 20%. O estoque sugerido é o do anúncio copiado ({l.modelo.estoque ?? "?"}); troque
-                                pelo que a {lojaNome} tem de verdade.
+                                fica menor. O preço cheio sugerido é esse preço + 20%. O estoque já vem com {ESTOQUE_PADRAO.toLocaleString("pt-BR")}, que é a regra pra
+                                catálogo (o anúncio copiado tem {l.modelo.estoque ?? "?"}).
                               </small>
 
                               <label className="ct-opcao">
@@ -694,6 +951,103 @@ export function Catalogos() {
                 Próxima
               </button>
             </div>
+          )}
+        </div>
+      )}
+
+      {historico.some((h) => h.resultado === "criado") && (
+        <div className="rp-cartao ex-rolagem">
+          <div className="ex-filtros">
+            <strong>Os que entraram estão dando lucro?</strong>
+            <button type="button" className="rp-botao" onClick={() => void conferir()} disabled={conferindo || gravando}>
+              {conferindo ? "Conferindo…" : conferencia ? "Conferir de novo" : `Conferir${lojaId !== "" ? ` os da ${lojaNome}` : " todos"}`}
+            </button>
+            <span className="rp-mudo">
+              Relê cada anúncio criado por aqui e faz a conta no preço que o comprador paga agora, com o frete do próprio anúncio. Só leitura.
+            </span>
+          </div>
+          {conferencia && (
+            <>
+              <p className="ct-nota">
+                {conferencia.resumo.total} {conferencia.resumo.total === 1 ? "anúncio" : "anúncios"}: <b>{conferencia.resumo.comLucro}</b> com lucro,{" "}
+                <b className={conferencia.resumo.comPrejuizo > 0 ? "rp-texto-ruim" : undefined}>{conferencia.resumo.comPrejuizo} com prejuízo</b>,{" "}
+                {conferencia.resumo.semConta} sem conta (sem custo na planilha ou leitura que falhou) · {conferencia.resumo.ganhando} ganhando a página ·{" "}
+                {conferencia.resumo.foraDoAr} fora do ar.
+              </p>
+              <table className="ex-tabela ct-tabela">
+                <thead>
+                  <tr>
+                    <th>Loja</th>
+                    <th>Anúncio</th>
+                    <th>Situação</th>
+                    <th>Comprador paga</th>
+                    <th>Custo</th>
+                    <th>Taxa</th>
+                    <th>Imposto</th>
+                    <th>Frete</th>
+                    <th>Margem</th>
+                    <th>Disputa da página</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...conferencia.linhas]
+                    .sort((a, b) => (a.margem ?? Infinity) - (b.margem ?? Infinity))
+                    .map((c) => (
+                      <tr key={c.id}>
+                        <td>{c.lojaNome}</td>
+                        <td className="ex-titulo">
+                          {c.titulo ?? c.itemId}
+                          <div className="rp-mudo">
+                            {c.itemId}
+                            {c.sku ? ` · ${c.sku}` : ""} · {NOME_DO_TIPO[c.tipo ?? ""] ?? c.tipo ?? ""}
+                          </div>
+                          {c.erro && <div className="rp-texto-ruim">{c.erro}</div>}
+                        </td>
+                        <td>
+                          {c.status === null ? "—" : (NOME_DO_STATUS[c.status] ?? c.status)}
+                          {c.estoque !== null && <div className="rp-mudo">estoque {c.estoque.toLocaleString("pt-BR")}</div>}
+                        </td>
+                        <td>
+                          {c.precoDoComprador === null ? "—" : <b>{moeda.format(c.precoDoComprador)}</b>}
+                          {c.precoCheio !== null && (
+                            <div className="rp-mudo">{c.emPromocao ? `em promoção (cheio ${moeda.format(c.precoCheio)})` : "sem promoção no ar"}</div>
+                          )}
+                        </td>
+                        <td>{c.custo === null ? "sem custo" : moeda.format(c.custo)}</td>
+                        <td>{c.taxaMl === null ? "—" : moeda.format(c.taxaMl)}</td>
+                        <td>{c.imposto === null ? "—" : moeda.format(c.imposto)}</td>
+                        <td>{c.frete === null ? "—" : moeda.format(c.frete)}</td>
+                        <td>
+                          {c.margem === null ? (
+                            "—"
+                          ) : (
+                            <b className={c.margem < 0 ? "rp-texto-ruim" : undefined}>
+                              {moeda.format(c.margem)} ({(c.percentual ?? 0).toFixed(1).replace(".", ",")}%)
+                            </b>
+                          )}
+                        </td>
+                        <td>
+                          {c.disputa === null ? (
+                            <span className="rp-mudo">não deu pra ler</span>
+                          ) : (
+                            <>
+                              <div>{NOME_DA_DISPUTA[c.disputa.status] ?? c.disputa.status}</div>
+                              {c.disputa.status !== "winning" && c.disputa.vencedorPreco !== null && (
+                                <div className="rp-mudo">
+                                  quem ganha vende por {moeda.format(c.disputa.vencedorPreco)} ({c.disputa.vencedorLoja ? `${c.disputa.vencedorLoja}, do grupo` : "fora do grupo"})
+                                </div>
+                              )}
+                              {c.disputa.status !== "winning" && c.disputa.precoParaGanhar !== null && (
+                                <div className="rp-mudo">pra ganhar: {moeda.format(c.disputa.precoParaGanhar)}</div>
+                              )}
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </>
           )}
         </div>
       )}

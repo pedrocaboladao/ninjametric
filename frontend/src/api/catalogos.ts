@@ -44,7 +44,50 @@ export interface PaginaQueFalta {
   vendidos: number;
   lojas: LojaNaPagina[];
   modelo: { lojaId: number; itemId: string; tipo: string; estoque: number | null; categoria: string | null; comVariacoes: boolean };
+  // Quem está ganhando a página agora; null = não deu pra ler.
+  disputa: { vencedorItemId: string | null; vencedorPreco: number | null; vencedorLoja: string | null; precoParaGanhar: number | null } | null;
   erro: string | null;
+}
+
+// Uma página da lista inteira, só com o necessário pra entrada em massa.
+export interface PaginaDoLote {
+  produtoId: string;
+  modeloLojaId: number;
+  modeloItemId: string;
+  tipo: TipoDeAnuncio;
+  sku: string | null;
+  tabelaClassico: number;
+  vendidos: number;
+}
+
+export interface EntradaConferida {
+  id: number;
+  lojaId: number;
+  lojaNome: string;
+  produtoId: string;
+  itemId: string;
+  titulo: string | null;
+  sku: string | null;
+  tipo: string | null;
+  criadoEm: string;
+  status: string | null;
+  estoque: number | null;
+  precoCheio: number | null;
+  precoDoComprador: number | null;
+  emPromocao: boolean;
+  custo: number | null;
+  taxaMl: number | null;
+  frete: number | null;
+  imposto: number | null;
+  margem: number | null;
+  percentual: number | null;
+  disputa: { status: string; precoParaGanhar: number | null; vencedorPreco: number | null; vencedorLoja: string | null } | null;
+  erro: string | null;
+}
+
+export interface ConferenciaDasEntradas {
+  linhas: EntradaConferida[];
+  resumo: { total: number; comLucro: number; comPrejuizo: number; semConta: number; ganhando: number; foraDoAr: number };
 }
 
 export interface ListaDoQueFalta {
@@ -131,6 +174,14 @@ export async function atualizarMapa(): Promise<EstadoDoMapa> {
 export async function fetchOQueFalta(lojaId: number, pagina: number, busca: string): Promise<ListaDoQueFalta> {
   const params = new URLSearchParams({ lojaId: String(lojaId), pagina: String(pagina), busca });
   return tratar(await fetch(`${BASE}/faltando?${params}`, { credentials: "include" }));
+}
+
+export async function fetchTudoQueFalta(lojaId: number): Promise<{ total: number; itens: PaginaDoLote[] }> {
+  return tratar(await fetch(`${BASE}/faltando/todas?lojaId=${lojaId}`, { credentials: "include" }));
+}
+
+export async function fetchConferencia(lojaId: number | ""): Promise<ConferenciaDasEntradas> {
+  return tratar(await fetch(`${BASE}/conferencia?lojaId=${lojaId}`, { credentials: "include" }));
 }
 
 export async function fetchPrevia(pedido: {
