@@ -622,7 +622,7 @@ export function Catalogos() {
                                     <span>taxa {margemDoPrecoAtual.taxaMl === null ? "?" : moeda.format(margemDoPrecoAtual.taxaMl)}</span>
                                     <span>imposto {moeda.format(margemDoPrecoAtual.imposto)}</span>
                                     <span>
-                                      frete {moeda.format(margemDoPrecoAtual.frete)} (embalagem de {peso(l.pesoGramas)})
+                                      frete {moeda.format(margemDoPrecoAtual.frete)} ({l.pesoGramas === null ? "anúncio copiado sem peso de embalagem cadastrado" : `embalagem de ${peso(l.pesoGramas)}`})
                                     </span>
                                     <span className={daPrejuizo ? "rp-texto-ruim" : undefined}>
                                       <b>
