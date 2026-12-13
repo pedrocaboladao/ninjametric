@@ -45,8 +45,12 @@ function emTexto(valor: number): string {
   return valor.toFixed(2).replace(".", ",");
 }
 
-function tabelaDoTipo(l: PaginaQueFalta, tipo: TipoDeAnuncio): number | null {
-  return tipo === "gold_pro" ? l.tabelaPremium : l.tabelaClassico;
+// Regra do dono pra catálogo (13/12/2026): o preço de entrada é SEMPRE o da
+// tabela de Clássico, mesmo quando o anúncio é Premium. Na página de catálogo
+// todo mundo disputa o mesmo lugar, e quem entra com o preço de Premium já
+// entra mais caro que quem usou o de Clássico.
+function tabelaDoCatalogo(l: PaginaQueFalta): number | null {
+  return l.tabelaClassico;
 }
 
 function peso(gramas: number | null): string {
@@ -165,14 +169,15 @@ export function Catalogos() {
 
   function abrirEntrada(l: PaginaQueFalta) {
     const tipo: TipoDeAnuncio = l.modelo.tipo === "gold_pro" ? "gold_pro" : "gold_special";
-    const tabela = tabelaDoTipo(l, tipo);
+    const tabela = tabelaDoCatalogo(l);
     setAberta(l.produtoId);
     setMargem(null);
     setErroDaMargem(null);
     setErroDaEntrada(null);
     setForm({
       tipo,
-      precoCheio: tabela ? emTexto(terminarEmNoventa(tabela * ACIMA_DA_TABELA)) : "",
+      // Sem campanha na loja o comprador paga o preço cheio: aí ele já nasce na tabela.
+      precoCheio: tabela ? emTexto(campanhas.length > 0 ? terminarEmNoventa(tabela * ACIMA_DA_TABELA) : tabela) : "",
       naCampanha: campanhas.length > 0 && tabela !== null,
       promotionId: campanhas[0]?.promotionId ?? "",
       precoPromocional: tabela ? emTexto(tabela) : "",
@@ -181,16 +186,11 @@ export function Catalogos() {
     });
   }
 
-  function trocarTipo(l: PaginaQueFalta, tipo: TipoDeAnuncio) {
+  // Trocar o tipo não mexe no preço (é sempre o de Clássico); só a taxa muda, e
+  // a margem é refeita sozinha.
+  function trocarTipo(tipo: TipoDeAnuncio) {
     if (!form) return;
-    const tabela = tabelaDoTipo(l, tipo);
-    setForm({
-      ...form,
-      tipo,
-      precoCheio: tabela ? emTexto(terminarEmNoventa(tabela * ACIMA_DA_TABELA)) : form.precoCheio,
-      precoPromocional: tabela ? emTexto(tabela) : form.precoPromocional,
-      aceitouPrejuizo: false,
-    });
+    setForm({ ...form, tipo, aceitouPrejuizo: false });
   }
 
   const linhaAberta = lista?.linhas.find((l) => l.produtoId === aberta) ?? null;
@@ -283,7 +283,7 @@ export function Catalogos() {
     if (l.erro) return `Não consegui ler o anúncio de modelo: ${l.erro}`;
     if (l.modelo.comVariacoes) return "O anúncio de modelo tem variações dentro: por aqui não dá.";
     if (!l.sku) return "O anúncio de modelo está sem SKU: sem ele não sei o preço de tabela.";
-    if (l.tabelaClassico === null && l.tabelaPremium === null) return "SKU fora da Tabela de Preços.";
+    if (l.tabelaClassico === null) return "SKU sem preço de Clássico na Tabela de Preços.";
     return null;
   }
 
@@ -476,12 +476,14 @@ export function Catalogos() {
                         </td>
                         <td>{l.vendidos > 0 ? l.vendidos.toLocaleString("pt-BR") : "—"}</td>
                         <td>
-                          {l.tabelaClassico === null && l.tabelaPremium === null ? (
+                          {l.tabelaClassico === null ? (
                             "—"
                           ) : (
                             <>
-                              <div>Clássico {l.tabelaClassico === null ? "—" : moeda.format(l.tabelaClassico)}</div>
-                              <div>Premium {l.tabelaPremium === null ? "—" : moeda.format(l.tabelaPremium)}</div>
+                              <div>
+                                <b>{moeda.format(l.tabelaClassico)}</b>
+                              </div>
+                              <div className="rp-mudo">preço de Clássico</div>
                             </>
                           )}
                         </td>
@@ -532,9 +534,9 @@ export function Catalogos() {
                               <div className="ct-campos">
                                 <label>
                                   <span>Tipo</span>
-                                  <select className="ex-entrada" value={form.tipo} onChange={(e) => trocarTipo(l, e.target.value as TipoDeAnuncio)} disabled={gravando}>
-                                    <option value="gold_special">Clássico{l.tabelaClassico !== null ? ` (tabela ${moeda.format(l.tabelaClassico)})` : ""}</option>
-                                    <option value="gold_pro">Premium{l.tabelaPremium !== null ? ` (tabela ${moeda.format(l.tabelaPremium)})` : ""}</option>
+                                  <select className="ex-entrada" value={form.tipo} onChange={(e) => trocarTipo(e.target.value as TipoDeAnuncio)} disabled={gravando}>
+                                    <option value="gold_special">Clássico</option>
+                                    <option value="gold_pro">Premium</option>
                                   </select>
                                 </label>
                                 <label>
@@ -561,8 +563,10 @@ export function Catalogos() {
                                 </label>
                               </div>
                               <small className="rp-mudo">
-                                O preço cheio sugerido é a tabela + 20%. O estoque sugerido é o do anúncio copiado ({l.modelo.estoque ?? "?"}); troque pelo que a{" "}
-                                {lojaNome} tem de verdade.
+                                No catálogo o preço de entrada é sempre o da tabela de Clássico
+                                {l.tabelaClassico !== null ? ` (${moeda.format(l.tabelaClassico)})` : ""}, mesmo em anúncio Premium: no Premium a taxa é maior e a margem
+                                fica menor. O preço cheio sugerido é esse preço + 20%. O estoque sugerido é o do anúncio copiado ({l.modelo.estoque ?? "?"}); troque
+                                pelo que a {lojaNome} tem de verdade.
                               </small>
 
                               <label className="ct-opcao">

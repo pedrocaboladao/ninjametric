@@ -291,7 +291,8 @@ export async function listarOQueFalta(lojaId: number, paginaBruta: unknown, busc
   const tabela = new Map(produtos.map((p) => [normalizarSku(p.sku), p]));
   const temTabela = (p: Presenca) => {
     const linha = p.sku ? tabela.get(normalizarSku(p.sku)) : undefined;
-    return Boolean(linha && (linha.precoClassico || linha.precoPremium));
+    // Só o preço de Clássico conta: é com ele que se entra no catálogo.
+    return Boolean(linha?.precoClassico);
   };
 
   let daLoja = 0;
@@ -557,16 +558,16 @@ export async function entrarNoCatalogo(
     );
     if (recentes.length > 0) throw new Error(`Essa loja entrou nessa página há pouco (${recentes[0].item_id}). Não criei outro.`);
 
-    // Só entra em página cujo produto tem preço na Tabela de Preços pro tipo
-    // escolhido (regra do dono). A tela já não mostra o botão nesses casos;
-    // aqui a regra vale também pra qualquer pedido que não venha da tela.
+    // Só entra em página cujo produto tem preço de CLÁSSICO na Tabela de Preços
+    // (regras do dono: sem preço de tabela não entra, e no catálogo o preço de
+    // entrada é sempre o de Clássico, mesmo em anúncio Premium). A tela já não
+    // mostra o botão nesses casos; aqui vale pra qualquer pedido.
     const itemDoModelo = await getItemFullComToken(modelo.lojaId, modelo.itemId);
     const skuDoModelo = extrairSkuDoItem(itemDoModelo) ?? null;
     if (!skuDoModelo) throw new Error("O anúncio de modelo está sem SKU: sem ele não dá pra saber o preço de tabela. Não criei o anúncio.");
     const naTabela = (await listarProdutos()).find((p) => normalizarSku(p.sku) === normalizarSku(skuDoModelo));
-    const precoDeTabela = tipo === "gold_pro" ? naTabela?.precoPremium : naTabela?.precoClassico;
-    if (!precoDeTabela) {
-      throw new Error(`O SKU ${skuDoModelo} não tem preço na Tabela de Preços pra esse tipo de anúncio. Não criei o anúncio.`);
+    if (!naTabela?.precoClassico) {
+      throw new Error(`O SKU ${skuDoModelo} não tem preço de Clássico na Tabela de Preços. Não criei o anúncio.`);
     }
 
     const precoDoComprador = precoPromocional ?? precoCheio;
