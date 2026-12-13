@@ -31,7 +31,7 @@ import {
   IconRefresh,
 } from "./icons";
 import type { Usuario } from "../types/usuarios";
-import { temPermissao, temLojaLiberada, podeExcluirAnuncios, podeVerRaioX } from "../constants/modulos";
+import { temPermissao, temLojaLiberada, podeExcluirAnuncios, podeVerRaioX, podeVerCatalogos } from "../constants/modulos";
 
 export type View =
   | "dashboard"
@@ -40,6 +40,7 @@ export type View =
   | "editar_anuncio"
   | "revisar_anuncios"
   | "raio_x"
+  | "catalogos"
   | "excluir_anuncios"
   | "produtos"
   | "financeiro"
@@ -526,6 +527,15 @@ export function Sidebar({ view, onChangeView, perguntasPendentes, mensagensNaoLi
                   >
                     <IconSearch size={16} />
                     <span>Raio-x das Lojas</span>
+                  </button>
+                )}
+                {podeVerCatalogos(usuario) && (
+                  <button
+                    className={`sidebar-item ${view === "catalogos" ? "sidebar-item-ativo" : ""}`}
+                    onClick={() => trocarView("catalogos")}
+                  >
+                    <IconTag size={16} />
+                    <span>Catálogos</span>
                   </button>
                 )}
                 {podePerguntas && (

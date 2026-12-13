@@ -1,0 +1,151 @@
+const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4000";
+const BASE = `${API_BASE}/api/catalogos`;
+
+export type TipoDeAnuncio = "gold_special" | "gold_pro";
+
+export interface LojaNoMapa {
+  lojaId: number;
+  nome: string;
+  anuncios: number;
+  paginas: number;
+  // Bateu no teto da busca do Mercado Livre: pode ter mais anúncios de catálogo.
+  noTeto: boolean;
+  erro: string | null;
+}
+
+export interface EstadoDoMapa {
+  montando: { feitas: number; total: number } | null;
+  erro: string | null;
+  montadoEm: string | null;
+  segundos: number | null;
+  paginas: number;
+  lojas: LojaNoMapa[];
+}
+
+export interface LojaNaPagina {
+  lojaId: number;
+  nome: string;
+  itemId: string;
+  preco: number;
+  tipo: string;
+  vendidos: number;
+}
+
+export interface PaginaQueFalta {
+  produtoId: string;
+  link: string;
+  titulo: string | null;
+  foto: string | null;
+  sku: string | null;
+  tabelaClassico: number | null;
+  tabelaPremium: number | null;
+  custo: number | null;
+  pesoGramas: number | null;
+  vendidos: number;
+  lojas: LojaNaPagina[];
+  modelo: { lojaId: number; itemId: string; tipo: string; estoque: number | null; categoria: string | null; comVariacoes: boolean };
+  erro: string | null;
+}
+
+export interface ListaDoQueFalta {
+  doGrupo: number;
+  daLoja: number;
+  total: number;
+  pagina: number;
+  paginas: number;
+  porPagina: number;
+  linhas: PaginaQueFalta[];
+}
+
+export interface MargemDaEntrada {
+  preco: number;
+  custo: number | null;
+  taxaMl: number | null;
+  frete: number;
+  imposto: number;
+  margem: number | null;
+  percentual: number | null;
+}
+
+export interface ResultadoDaEntrada {
+  itemId: string;
+  link: string;
+  entrouNaCampanha: boolean;
+  avisos: string[];
+}
+
+export interface EntradaNoHistorico {
+  id: number;
+  lojaId: number;
+  lojaNome: string;
+  produtoId: string;
+  itemId: string | null;
+  titulo: string | null;
+  sku: string | null;
+  tipo: string | null;
+  precoCheio: number | null;
+  precoPromocional: number | null;
+  entrouNaCampanha: boolean;
+  estoque: number | null;
+  resultado: string;
+  detalhe: string | null;
+  usuarioNome: string | null;
+  criadoEm: string;
+}
+
+export interface PedidoDeEntrada {
+  lojaId: number;
+  produtoId: string;
+  modeloLojaId: number;
+  modeloItemId: string;
+  tipo: TipoDeAnuncio;
+  precoCheio: number;
+  estoque: number;
+  promotionId: string | null;
+  precoPromocional: number | null;
+  confirmouMargemNegativa: boolean;
+}
+
+async function tratar<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new Error(data?.error ?? `Erro ${res.status}`);
+  }
+  return res.json();
+}
+
+function postar(corpo: unknown): RequestInit {
+  return { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) };
+}
+
+export async function fetchMapa(): Promise<EstadoDoMapa> {
+  return tratar(await fetch(`${BASE}/mapa`, { credentials: "include" }));
+}
+
+export async function atualizarMapa(): Promise<EstadoDoMapa> {
+  return tratar(await fetch(`${BASE}/mapa/atualizar`, postar({})));
+}
+
+export async function fetchOQueFalta(lojaId: number, pagina: number, busca: string): Promise<ListaDoQueFalta> {
+  const params = new URLSearchParams({ lojaId: String(lojaId), pagina: String(pagina), busca });
+  return tratar(await fetch(`${BASE}/faltando?${params}`, { credentials: "include" }));
+}
+
+export async function fetchPrevia(pedido: {
+  lojaId: number;
+  produtoId: string;
+  modeloLojaId: number;
+  modeloItemId: string;
+  tipo: TipoDeAnuncio;
+  preco: number;
+}): Promise<MargemDaEntrada> {
+  return tratar(await fetch(`${BASE}/previa`, postar(pedido)));
+}
+
+export async function entrarNoCatalogo(pedido: PedidoDeEntrada): Promise<ResultadoDaEntrada> {
+  return tratar(await fetch(`${BASE}/entrar`, postar({ ...pedido, confirmacao: "ENTRAR" })));
+}
+
+export async function fetchHistoricoDeEntradas(): Promise<EntradaNoHistorico[]> {
+  return tratar(await fetch(`${BASE}/historico`, { credentials: "include" }));
+}

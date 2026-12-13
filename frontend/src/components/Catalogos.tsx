@@ -1,0 +1,739 @@
+import { useEffect, useRef, useState } from "react";
+import { fetchLojas, type Loja } from "../api/lojas";
+import { fetchCampanhas, type CampanhaDaCentral } from "../api/centralPromocoes";
+import {
+  fetchMapa,
+  atualizarMapa,
+  fetchOQueFalta,
+  fetchPrevia,
+  entrarNoCatalogo,
+  fetchHistoricoDeEntradas,
+  type EstadoDoMapa,
+  type ListaDoQueFalta,
+  type PaginaQueFalta,
+  type MargemDaEntrada,
+  type ResultadoDaEntrada,
+  type EntradaNoHistorico,
+  type TipoDeAnuncio,
+} from "../api/catalogos";
+import "./Repricing.css";
+import "./ExcluirAnuncios.css";
+import "./Catalogos.css";
+
+// Catálogos: as páginas de catálogo do Mercado Livre em que alguma loja do
+// grupo vende e a loja escolhida ainda não. "Entrar no catálogo" cria um
+// anúncio NOVO da loja naquela página, um por vez, com confirmação. Nenhum
+// anúncio que já existe é mexido.
+
+const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+// Preço cheio sugerido: tabela + 20%, terminando em ,90 (mesma conta do modo
+// "Abrir espaço pra promoção" da aba Preço).
+const ACIMA_DA_TABELA = 1.2;
+
+const NOME_DO_TIPO: Record<string, string> = { gold_special: "Clássico", gold_pro: "Premium" };
+
+function terminarEmNoventa(valor: number): number {
+  return Math.round((Math.ceil(valor - 0.9 - 1e-9) + 0.9) * 100) / 100;
+}
+
+function numero(texto: string): number | null {
+  const n = Number(texto.trim().replace(/\./g, "").replace(",", "."));
+  return texto.trim() !== "" && Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
+}
+
+function emTexto(valor: number): string {
+  return valor.toFixed(2).replace(".", ",");
+}
+
+function tabelaDoTipo(l: PaginaQueFalta, tipo: TipoDeAnuncio): number | null {
+  return tipo === "gold_pro" ? l.tabelaPremium : l.tabelaClassico;
+}
+
+function peso(gramas: number | null): string {
+  if (gramas === null) return "sem peso cadastrado";
+  return gramas >= 1000 ? `${(gramas / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} kg` : `${gramas} g`;
+}
+
+interface Formulario {
+  tipo: TipoDeAnuncio;
+  precoCheio: string;
+  naCampanha: boolean;
+  promotionId: string;
+  precoPromocional: string;
+  estoque: string;
+  aceitouPrejuizo: boolean;
+}
+
+export function Catalogos() {
+  const [lojas, setLojas] = useState<Loja[]>([]);
+  const [lojaId, setLojaId] = useState<number | "">("");
+  const [mapa, setMapa] = useState<EstadoDoMapa | null>(null);
+  const [verLojas, setVerLojas] = useState(false);
+  const [lista, setLista] = useState<ListaDoQueFalta | null>(null);
+  const [busca, setBusca] = useState("");
+  const [carregando, setCarregando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [campanhas, setCampanhas] = useState<CampanhaDaCentral[]>([]);
+  const [aberta, setAberta] = useState<string | null>(null);
+  const [form, setForm] = useState<Formulario | null>(null);
+  const [margem, setMargem] = useState<MargemDaEntrada | null>(null);
+  const [erroDaMargem, setErroDaMargem] = useState<string | null>(null);
+  const [gravando, setGravando] = useState(false);
+  const [erroDaEntrada, setErroDaEntrada] = useState<string | null>(null);
+  const [feitas, setFeitas] = useState<Record<string, ResultadoDaEntrada>>({});
+  const [historico, setHistorico] = useState<EntradaNoHistorico[]>([]);
+  const pedidoAtual = useRef(0);
+  const pedidoDaMargem = useRef(0);
+
+  const lojaNome = lojas.find((l) => l.id === lojaId)?.nome ?? "";
+  const lojaNoMapa = mapa?.lojas.find((l) => l.lojaId === lojaId) ?? null;
+  const mapaPronto = mapa !== null && mapa.montadoEm !== null && mapa.montando === null;
+
+  function recarregarHistorico() {
+    fetchHistoricoDeEntradas().then(setHistorico).catch(() => undefined);
+  }
+
+  useEffect(() => {
+    fetchLojas()
+      .then(setLojas)
+      .catch(() => setErro("Não consegui carregar as lojas."));
+    fetchMapa()
+      .then(setMapa)
+      .catch((err) => setErro(err instanceof Error ? err.message : "Não consegui ler o mapa dos catálogos."));
+    recarregarHistorico();
+  }, []);
+
+  // Enquanto o mapa do grupo está sendo montado, acompanha.
+  const montando = mapa?.montando !== null && mapa?.montando !== undefined;
+  useEffect(() => {
+    if (!montando) return;
+    const id = window.setInterval(() => {
+      fetchMapa().then(setMapa).catch(() => undefined);
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, [montando]);
+
+  async function carregar(loja: number, pagina: number, termo: string) {
+    const pedido = ++pedidoAtual.current;
+    setCarregando(true);
+    setErro(null);
+    fecharEntrada();
+    try {
+      const nova = await fetchOQueFalta(loja, pagina, termo);
+      if (pedido === pedidoAtual.current) setLista(nova);
+    } catch (err) {
+      if (pedido === pedidoAtual.current) {
+        setLista(null);
+        setErro(err instanceof Error ? err.message : "Falha ao listar as páginas que faltam.");
+      }
+    } finally {
+      if (pedido === pedidoAtual.current) setCarregando(false);
+    }
+  }
+
+  // A lista só existe com o mapa pronto: carrega quando os dois estão prontos.
+  useEffect(() => {
+    if (lojaId !== "" && mapaPronto) void carregar(lojaId, 0, busca.trim());
+    // A busca é enviada pelo botão; aqui só reage à loja e ao mapa.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lojaId, mapaPronto, mapa?.montadoEm]);
+
+  function escolherLoja(valor: string) {
+    const nova = valor ? Number(valor) : "";
+    setLojaId(nova);
+    setLista(null);
+    setFeitas({});
+    setCampanhas([]);
+    setBusca("");
+    fecharEntrada();
+    if (nova === "") {
+      pedidoAtual.current++;
+      return;
+    }
+    fetchCampanhas(nova)
+      .then((c) => setCampanhas(c.filter((x) => x.status === "started")))
+      .catch(() => setCampanhas([]));
+  }
+
+  function fecharEntrada() {
+    setAberta(null);
+    setForm(null);
+    setMargem(null);
+    setErroDaMargem(null);
+    setErroDaEntrada(null);
+  }
+
+  function abrirEntrada(l: PaginaQueFalta) {
+    const tipo: TipoDeAnuncio = l.modelo.tipo === "gold_pro" ? "gold_pro" : "gold_special";
+    const tabela = tabelaDoTipo(l, tipo);
+    setAberta(l.produtoId);
+    setMargem(null);
+    setErroDaMargem(null);
+    setErroDaEntrada(null);
+    setForm({
+      tipo,
+      precoCheio: tabela ? emTexto(terminarEmNoventa(tabela * ACIMA_DA_TABELA)) : "",
+      naCampanha: campanhas.length > 0 && tabela !== null,
+      promotionId: campanhas[0]?.promotionId ?? "",
+      precoPromocional: tabela ? emTexto(tabela) : "",
+      estoque: String(Math.max(1, l.modelo.estoque ?? 1)),
+      aceitouPrejuizo: false,
+    });
+  }
+
+  function trocarTipo(l: PaginaQueFalta, tipo: TipoDeAnuncio) {
+    if (!form) return;
+    const tabela = tabelaDoTipo(l, tipo);
+    setForm({
+      ...form,
+      tipo,
+      precoCheio: tabela ? emTexto(terminarEmNoventa(tabela * ACIMA_DA_TABELA)) : form.precoCheio,
+      precoPromocional: tabela ? emTexto(tabela) : form.precoPromocional,
+      aceitouPrejuizo: false,
+    });
+  }
+
+  const linhaAberta = lista?.linhas.find((l) => l.produtoId === aberta) ?? null;
+  const precoCheio = form ? numero(form.precoCheio) : null;
+  const precoPromocional = form?.naCampanha ? numero(form.precoPromocional) : null;
+  // O preço que o comprador vai pagar: o promocional, se entrar na campanha.
+  const precoDoComprador = form?.naCampanha ? precoPromocional : precoCheio;
+  const estoque = form && /^\d+$/.test(form.estoque.trim()) ? Number(form.estoque.trim()) : null;
+
+  // Margem estimada no preço que o comprador vai pagar, refeita quando o preço
+  // ou o tipo mudam (com uma pausa pra não pedir a cada tecla).
+  useEffect(() => {
+    if (!linhaAberta || !form || lojaId === "" || precoDoComprador === null) {
+      setMargem(null);
+      return;
+    }
+    const pedido = ++pedidoDaMargem.current;
+    setErroDaMargem(null);
+    const id = window.setTimeout(() => {
+      fetchPrevia({
+        lojaId,
+        produtoId: linhaAberta.produtoId,
+        modeloLojaId: linhaAberta.modelo.lojaId,
+        modeloItemId: linhaAberta.modelo.itemId,
+        tipo: form.tipo,
+        preco: precoDoComprador,
+      })
+        .then((m) => pedido === pedidoDaMargem.current && setMargem(m))
+        .catch((err) => {
+          if (pedido !== pedidoDaMargem.current) return;
+          setMargem(null);
+          setErroDaMargem(err instanceof Error ? err.message : "Não consegui calcular a margem.");
+        });
+    }, 600);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aberta, form?.tipo, precoDoComprador, lojaId]);
+
+  const margemDoPrecoAtual = margem !== null && precoDoComprador !== null && Math.abs(margem.preco - precoDoComprador) < 0.005 ? margem : null;
+  const daPrejuizo = margemDoPrecoAtual?.margem !== null && margemDoPrecoAtual?.margem !== undefined && margemDoPrecoAtual.margem < 0;
+  const promocionalAlto = form?.naCampanha === true && precoCheio !== null && precoPromocional !== null && precoPromocional > precoCheio * 0.95 + 0.005;
+
+  const problemaDoForm = !form
+    ? "—"
+    : precoCheio === null
+      ? "Digite o preço cheio."
+      : estoque === null || estoque < 1 || estoque > 9999
+        ? "Digite o estoque (de 1 a 9999)."
+        : form.naCampanha && !form.promotionId
+          ? "Escolha a campanha."
+          : form.naCampanha && precoPromocional === null
+            ? "Digite o preço promocional."
+            : promocionalAlto
+              ? "O preço promocional precisa ficar pelo menos 5% abaixo do preço cheio."
+              : margemDoPrecoAtual === null
+                ? (erroDaMargem ?? "Calculando a margem…")
+                : daPrejuizo && !form.aceitouPrejuizo
+                  ? "A margem estimada é negativa: marque a caixinha se quiser criar mesmo assim."
+                  : null;
+
+  async function entrar() {
+    if (!linhaAberta || !form || lojaId === "" || precoCheio === null || estoque === null || problemaDoForm !== null) return;
+    setGravando(true);
+    setErroDaEntrada(null);
+    try {
+      const resultado = await entrarNoCatalogo({
+        lojaId,
+        produtoId: linhaAberta.produtoId,
+        modeloLojaId: linhaAberta.modelo.lojaId,
+        modeloItemId: linhaAberta.modelo.itemId,
+        tipo: form.tipo,
+        precoCheio,
+        estoque,
+        promotionId: form.naCampanha ? form.promotionId : null,
+        precoPromocional: form.naCampanha ? precoPromocional : null,
+        confirmouMargemNegativa: form.aceitouPrejuizo,
+      });
+      setFeitas((antes) => ({ ...antes, [linhaAberta.produtoId]: resultado }));
+      fecharEntrada();
+      recarregarHistorico();
+    } catch (err) {
+      setErroDaEntrada(err instanceof Error ? err.message : "Falha ao entrar no catálogo.");
+      recarregarHistorico();
+    } finally {
+      setGravando(false);
+    }
+  }
+
+  function motivoDeNaoEntrar(l: PaginaQueFalta): string | null {
+    if (l.erro) return `Não consegui ler o anúncio de modelo: ${l.erro}`;
+    if (l.modelo.comVariacoes) return "O anúncio de modelo tem variações dentro: por aqui não dá.";
+    if (!l.sku) return "O anúncio de modelo está sem SKU: sem ele não sei o preço de tabela.";
+    if (l.tabelaClassico === null && l.tabelaPremium === null) return "SKU fora da Tabela de Preços.";
+    return null;
+  }
+
+  const lojasComErro = mapa?.lojas.filter((l) => l.erro) ?? [];
+  const lojasNoTeto = mapa?.lojas.filter((l) => l.noTeto) ?? [];
+  const colunas = 6;
+
+  return (
+    <div className="rp ex ct">
+      <header className="rp-cabecalho">
+        <div>
+          <span className="rp-eyebrow">Mercado Livre</span>
+          <h1>Catálogos</h1>
+          <p>
+            As páginas de catálogo em que alguma loja do grupo vende e a loja escolhida ainda não. “Entrar no catálogo” cria um anúncio novo da loja naquela
+            página, copiando o anúncio de outra loja do grupo. Nenhum anúncio que já existe é mexido, e nada é criado sem você confirmar.
+          </p>
+        </div>
+      </header>
+
+      <div className="rp-cartao">
+        <div className="ex-filtros">
+          <strong>Mapa do grupo</strong>
+          {mapa?.montando ? (
+            <span className="rp-mudo">
+              Lendo os anúncios de catálogo das lojas: {mapa.montando.feitas} de {mapa.montando.total || "…"}. Leva alguns minutos.
+            </span>
+          ) : mapa?.montadoEm ? (
+            <span className="rp-mudo">
+              {mapa.paginas.toLocaleString("pt-BR")} páginas de catálogo em {mapa.lojas.filter((l) => l.paginas > 0).length} lojas · lido em{" "}
+              {new Date(mapa.montadoEm).toLocaleString("pt-BR")}
+              {mapa.segundos !== null ? ` (levou ${mapa.segundos}s)` : ""}
+            </span>
+          ) : (
+            <span className="rp-mudo">Ainda não foi lido.</span>
+          )}
+          <button
+            type="button"
+            className="rp-botao"
+            disabled={montando || gravando}
+            onClick={() =>
+              atualizarMapa()
+                .then(setMapa)
+                .catch((err) => setErro(err instanceof Error ? err.message : "Não consegui pedir o mapa."))
+            }
+          >
+            Ler de novo
+          </button>
+          {mapa && mapa.lojas.length > 0 && (
+            <button type="button" className="rp-botao" onClick={() => setVerLojas((v) => !v)}>
+              {verLojas ? "Esconder as lojas" : "Ver as lojas"}
+            </button>
+          )}
+        </div>
+        {mapa?.erro && <p className="rp-texto-ruim ct-nota">A última leitura falhou: {mapa.erro}</p>}
+        {lojasComErro.length > 0 && (
+          <p className="rp-texto-ruim ct-nota">
+            Não consegui ler {lojasComErro.length === 1 ? "a loja" : "as lojas"} {lojasComErro.map((l) => l.nome).join(", ")}: as páginas em que{" "}
+            {lojasComErro.length === 1 ? "ela vende" : "elas vendem"} não entraram no mapa.
+          </p>
+        )}
+        {lojasNoTeto.length > 0 && (
+          <p className="rp-mudo ct-nota">
+            {lojasNoTeto.map((l) => l.nome).join(", ")}: a busca do Mercado Livre para em 1.000 anúncios de catálogo por loja, então pode haver páginas a mais
+            {lojasNoTeto.length === 1 ? " dessa loja" : " dessas lojas"} fora do mapa.
+          </p>
+        )}
+        {verLojas && mapa && (
+          <div className="ex-rolagem">
+            <table className="ex-tabela">
+              <thead>
+                <tr>
+                  <th>Loja</th>
+                  <th>Anúncios de catálogo ativos</th>
+                  <th>Páginas diferentes</th>
+                  <th>Observação</th>
+                </tr>
+              </thead>
+              <tbody>
+                {mapa.lojas.map((l) => (
+                  <tr key={l.lojaId}>
+                    <td>{l.nome}</td>
+                    <td>{l.anuncios.toLocaleString("pt-BR")}</td>
+                    <td>{l.paginas.toLocaleString("pt-BR")}</td>
+                    <td>{l.erro ? <span className="rp-texto-ruim">não consegui ler: {l.erro}</span> : l.noTeto ? "pode ter mais (teto de 1.000)" : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="rp-cartao">
+        <div className="ex-filtros">
+          <select className="ex-entrada" value={lojaId} onChange={(e) => escolherLoja(e.target.value)} aria-label="Loja" disabled={gravando}>
+            <option value="">Escolha a loja que vai entrar…</option>
+            {lojas.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.nome}
+              </option>
+            ))}
+          </select>
+          {lojaId !== "" && mapaPronto && (
+            <form
+              className="ex-filtros"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void carregar(lojaId, 0, busca.trim());
+              }}
+            >
+              <input
+                className="ex-entrada"
+                type="search"
+                placeholder="Código da página ou do anúncio (MLB…)"
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                aria-label="Procurar por código"
+              />
+              <button type="submit" className="rp-botao" disabled={carregando || gravando}>
+                Procurar
+              </button>
+            </form>
+          )}
+        </div>
+        {lojaId !== "" && lista && lojaNoMapa && (
+          <p className="rp-mudo ct-nota">
+            O grupo vende em {lista.doGrupo.toLocaleString("pt-BR")} páginas de catálogo. A {lojaNome} está em {lista.daLoja.toLocaleString("pt-BR")}
+            {busca.trim() ? ` · ${lista.total.toLocaleString("pt-BR")} páginas que faltam batem com a busca` : ` e está fora de ${lista.total.toLocaleString("pt-BR")}`}. A
+            lista vai das páginas em que o grupo mais vendeu em 60 dias para as que menos vendeu.
+          </p>
+        )}
+        {lojaId !== "" && !mapaPronto && <p className="rp-mudo ct-nota">A lista aparece assim que o mapa do grupo terminar de ser lido.</p>}
+      </div>
+
+      {erro && (
+        <div className="rp-faixa rp-faixa-erro" role="alert">
+          {erro}
+        </div>
+      )}
+      {carregando && <div className="rp-vazio">Lendo as páginas que faltam…</div>}
+
+      {lojaId !== "" && lista && !carregando && (
+        <div className="rp-cartao">
+          {lista.linhas.length === 0 ? (
+            <div className="rp-vazio">
+              {busca.trim() ? "Nenhuma página que falta bate com essa busca." : `A ${lojaNome} já está em todas as páginas de catálogo em que o grupo vende.`}
+            </div>
+          ) : (
+            <div className="ex-rolagem">
+              <table className="ex-tabela ct-tabela">
+                <thead>
+                  <tr>
+                    <th></th>
+                    <th>Página de catálogo</th>
+                    <th>Quem do grupo já vende nela</th>
+                    <th title="Unidades que as lojas do grupo venderam nessa página em 60 dias">Vendidos em 60 dias</th>
+                    <th>Tabela</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lista.linhas.map((l) => {
+                    const feita = feitas[l.produtoId];
+                    const motivo = motivoDeNaoEntrar(l);
+                    const estaAberta = aberta === l.produtoId && form !== null;
+                    return [
+                      <tr key={l.produtoId} className={estaAberta ? "ct-linha-aberta" : undefined}>
+                        <td>{l.foto && <img src={l.foto} alt="" loading="lazy" />}</td>
+                        <td className="ex-titulo">
+                          {l.titulo ?? "(não consegui ler o título)"}
+                          <div className="rp-mudo">
+                            <a href={l.link} target="_blank" rel="noreferrer">
+                              {l.produtoId}
+                            </a>
+                            {l.sku ? ` · ${l.sku}` : " · sem SKU"} · embalagem: {peso(l.pesoGramas)}
+                          </div>
+                        </td>
+                        <td>
+                          {l.lojas.map((p) => (
+                            <div key={p.itemId} className="ct-loja">
+                              <b>{p.nome}</b> · {moeda.format(p.preco)} · {NOME_DO_TIPO[p.tipo] ?? p.tipo}
+                              {p.vendidos > 0 ? ` · ${p.vendidos} vend.` : ""}
+                            </div>
+                          ))}
+                        </td>
+                        <td>{l.vendidos > 0 ? l.vendidos.toLocaleString("pt-BR") : "—"}</td>
+                        <td>
+                          {l.tabelaClassico === null && l.tabelaPremium === null ? (
+                            "—"
+                          ) : (
+                            <>
+                              <div>Clássico {l.tabelaClassico === null ? "—" : moeda.format(l.tabelaClassico)}</div>
+                              <div>Premium {l.tabelaPremium === null ? "—" : moeda.format(l.tabelaPremium)}</div>
+                            </>
+                          )}
+                        </td>
+                        <td>
+                          {feita ? (
+                            <span className="rp-status rp-status-bom">
+                              <i />
+                              entrou
+                            </span>
+                          ) : motivo ? (
+                            <span className="rp-mudo">{motivo}</span>
+                          ) : (
+                            <button type="button" className="rp-botao rp-botao-primario" onClick={() => (estaAberta ? fecharEntrada() : abrirEntrada(l))} disabled={gravando}>
+                              {estaAberta ? "Fechar" : "Entrar no catálogo"}
+                            </button>
+                          )}
+                        </td>
+                      </tr>,
+                      feita ? (
+                        <tr key={`${l.produtoId}-feita`}>
+                          <td colSpan={colunas}>
+                            <div className="rp-faixa rp-faixa-ok">
+                              <div>
+                                <strong>
+                                  Anúncio criado na {lojaNome}:{" "}
+                                  <a href={feita.link} target="_blank" rel="noreferrer">
+                                    {feita.itemId}
+                                  </a>
+                                  .
+                                </strong>{" "}
+                                {feita.entrouNaCampanha ? "Já entrou na campanha pelo preço promocional." : ""}
+                                {feita.avisos.map((a) => (
+                                  <div key={a}>{a}</div>
+                                ))}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      ) : null,
+                      estaAberta && form ? (
+                        <tr key={`${l.produtoId}-form`} className="ct-linha-form">
+                          <td colSpan={colunas}>
+                            <div className="ct-form">
+                              <strong>
+                                Criar um anúncio novo da {lojaNome} nesta página, copiando o anúncio {l.modelo.itemId} ({l.lojas[0]?.nome})
+                              </strong>
+                              <div className="ct-campos">
+                                <label>
+                                  <span>Tipo</span>
+                                  <select className="ex-entrada" value={form.tipo} onChange={(e) => trocarTipo(l, e.target.value as TipoDeAnuncio)} disabled={gravando}>
+                                    <option value="gold_special">Clássico{l.tabelaClassico !== null ? ` (tabela ${moeda.format(l.tabelaClassico)})` : ""}</option>
+                                    <option value="gold_pro">Premium{l.tabelaPremium !== null ? ` (tabela ${moeda.format(l.tabelaPremium)})` : ""}</option>
+                                  </select>
+                                </label>
+                                <label>
+                                  <span>Preço cheio (R$)</span>
+                                  <input
+                                    className="ex-entrada ct-numero"
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={form.precoCheio}
+                                    onChange={(e) => setForm({ ...form, precoCheio: e.target.value, aceitouPrejuizo: false })}
+                                    disabled={gravando}
+                                  />
+                                </label>
+                                <label>
+                                  <span>Estoque</span>
+                                  <input
+                                    className="ex-entrada ct-numero"
+                                    type="text"
+                                    inputMode="numeric"
+                                    value={form.estoque}
+                                    onChange={(e) => setForm({ ...form, estoque: e.target.value })}
+                                    disabled={gravando}
+                                  />
+                                </label>
+                              </div>
+                              <small className="rp-mudo">
+                                O preço cheio sugerido é a tabela + 20%. O estoque sugerido é o do anúncio copiado ({l.modelo.estoque ?? "?"}); troque pelo que a{" "}
+                                {lojaNome} tem de verdade.
+                              </small>
+
+                              <label className="ct-opcao">
+                                <input
+                                  type="checkbox"
+                                  checked={form.naCampanha}
+                                  disabled={gravando || campanhas.length === 0}
+                                  onChange={(e) => setForm({ ...form, naCampanha: e.target.checked, aceitouPrejuizo: false })}
+                                />
+                                Depois de criar, colocar na campanha
+                              </label>
+                              {campanhas.length === 0 ? (
+                                <small className="rp-mudo">Essa loja não tem campanha própria no ar: o anúncio nasce só com o preço cheio.</small>
+                              ) : (
+                                form.naCampanha && (
+                                  <div className="ct-campos">
+                                    <label>
+                                      <span>Campanha</span>
+                                      <select className="ex-entrada" value={form.promotionId} onChange={(e) => setForm({ ...form, promotionId: e.target.value })} disabled={gravando}>
+                                        {campanhas.map((c) => (
+                                          <option key={c.promotionId} value={c.promotionId}>
+                                            {c.nome}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </label>
+                                    <label>
+                                      <span>Preço promocional (R$)</span>
+                                      <input
+                                        className="ex-entrada ct-numero"
+                                        type="text"
+                                        inputMode="decimal"
+                                        value={form.precoPromocional}
+                                        onChange={(e) => setForm({ ...form, precoPromocional: e.target.value, aceitouPrejuizo: false })}
+                                        disabled={gravando}
+                                      />
+                                    </label>
+                                  </div>
+                                )
+                              )}
+
+                              <div className="ct-margem">
+                                {precoDoComprador === null ? (
+                                  <span className="rp-mudo">Digite o preço pra ver a margem.</span>
+                                ) : margemDoPrecoAtual === null ? (
+                                  <span className={erroDaMargem ? "rp-texto-ruim" : "rp-mudo"}>{erroDaMargem ?? "Calculando a margem…"}</span>
+                                ) : (
+                                  <>
+                                    <span>
+                                      Comprador paga <b>{moeda.format(margemDoPrecoAtual.preco)}</b>
+                                    </span>
+                                    <span>custo {margemDoPrecoAtual.custo === null ? "sem custo na planilha" : moeda.format(margemDoPrecoAtual.custo)}</span>
+                                    <span>taxa {margemDoPrecoAtual.taxaMl === null ? "?" : moeda.format(margemDoPrecoAtual.taxaMl)}</span>
+                                    <span>imposto {moeda.format(margemDoPrecoAtual.imposto)}</span>
+                                    <span>
+                                      frete {moeda.format(margemDoPrecoAtual.frete)} (embalagem de {peso(l.pesoGramas)})
+                                    </span>
+                                    <span className={daPrejuizo ? "rp-texto-ruim" : undefined}>
+                                      <b>
+                                        margem estimada{" "}
+                                        {margemDoPrecoAtual.margem === null
+                                          ? "não deu pra calcular"
+                                          : `${moeda.format(margemDoPrecoAtual.margem)} (${(margemDoPrecoAtual.percentual ?? 0).toFixed(1).replace(".", ",")}%)`}
+                                      </b>
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                              {daPrejuizo && (
+                                <label className="ct-opcao">
+                                  <input
+                                    type="checkbox"
+                                    checked={form.aceitouPrejuizo}
+                                    disabled={gravando}
+                                    onChange={(e) => setForm({ ...form, aceitouPrejuizo: e.target.checked })}
+                                  />
+                                  A margem estimada é negativa. Quero criar mesmo assim.
+                                </label>
+                              )}
+                              <small className="rp-mudo">
+                                O frete é o que o anúncio copiado paga hoje: o peso da embalagem vai junto pro anúncio novo. Se o peso estiver errado, o frete sai
+                                errado nos dois.
+                              </small>
+
+                              {erroDaEntrada && (
+                                <div className="rp-faixa rp-faixa-erro" role="alert">
+                                  {erroDaEntrada}
+                                </div>
+                              )}
+                              <div className="ex-filtros">
+                                <button type="button" className="rp-botao rp-botao-primario" onClick={() => void entrar()} disabled={gravando || problemaDoForm !== null}>
+                                  {gravando ? "Criando o anúncio… não feche a tela" : `Sim, criar o anúncio na ${lojaNome}`}
+                                </button>
+                                <button type="button" className="rp-botao" onClick={fecharEntrada} disabled={gravando}>
+                                  Cancelar
+                                </button>
+                                {problemaDoForm !== null && !gravando && <span className="rp-mudo">{problemaDoForm}</span>}
+                              </div>
+                              <small className="rp-mudo">Cria um anúncio de verdade no Mercado Livre, ativo e à venda. Leva até um minuto.</small>
+                            </div>
+                          </td>
+                        </tr>
+                      ) : null,
+                    ];
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {lista.paginas > 1 && (
+            <div className="ex-filtros">
+              <button type="button" className="rp-botao" onClick={() => void carregar(lojaId, lista.pagina - 1, busca.trim())} disabled={lista.pagina === 0 || gravando}>
+                Anterior
+              </button>
+              <span>
+                Página {lista.pagina + 1} de {lista.paginas}
+              </span>
+              <button
+                type="button"
+                className="rp-botao"
+                onClick={() => void carregar(lojaId, lista.pagina + 1, busca.trim())}
+                disabled={lista.pagina + 1 >= lista.paginas || gravando}
+              >
+                Próxima
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {historico.length > 0 && (
+        <div className="rp-cartao ex-rolagem">
+          <strong>Últimas entradas em catálogo feitas por aqui</strong>
+          <table className="ex-tabela">
+            <thead>
+              <tr>
+                <th>Quando</th>
+                <th>Quem</th>
+                <th>Loja</th>
+                <th>Anúncio criado</th>
+                <th>Preço cheio</th>
+                <th>Promocional</th>
+                <th>Estoque</th>
+                <th>Resultado</th>
+              </tr>
+            </thead>
+            <tbody>
+              {historico.map((h) => (
+                <tr key={h.id}>
+                  <td>{new Date(h.criadoEm).toLocaleString("pt-BR")}</td>
+                  <td>{h.usuarioNome ?? "—"}</td>
+                  <td>{h.lojaNome}</td>
+                  <td className="ex-titulo">
+                    {h.titulo ?? h.produtoId}
+                    <div className="rp-mudo">
+                      {h.itemId ?? "não criado"} · página {h.produtoId}
+                      {h.sku ? ` · ${h.sku}` : ""} · {NOME_DO_TIPO[h.tipo ?? ""] ?? h.tipo ?? ""}
+                    </div>
+                  </td>
+                  <td>{h.precoCheio === null ? "—" : moeda.format(h.precoCheio)}</td>
+                  <td>
+                    {h.precoPromocional === null ? "—" : moeda.format(h.precoPromocional)}
+                    {h.precoPromocional !== null && <div className="rp-mudo">{h.entrouNaCampanha ? "entrou na campanha" : "não entrou na campanha"}</div>}
+                  </td>
+                  <td>{h.estoque ?? "—"}</td>
+                  <td>
+                    {h.resultado === "criado" ? "Criado" : <span className="rp-texto-ruim">Falhou</span>}
+                    {h.detalhe && <div className="rp-mudo">{h.detalhe}</div>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

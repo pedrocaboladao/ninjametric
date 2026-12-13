@@ -68,3 +68,11 @@ export function podeExcluirAnuncios(usuario: { username: string; lojas: number[]
 export function podeVerRaioX(usuario: { username: string }): boolean {
   return usuario.username === "pedroca";
 }
+
+// Catálogos (entrar em página de catálogo com anúncio novo): por enquanto só o
+// dono, porque cria anúncio de verdade e mostra em que páginas cada loja do
+// grupo está. Sem caixinha na tela de Usuários. O servidor confere
+// (routes/catalogos.ts).
+export function podeVerCatalogos(usuario: { username: string }): boolean {
+  return usuario.username === "pedroca";
+}

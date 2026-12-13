@@ -1430,6 +1430,33 @@ async function publicarFamiliaDeItens(
   return { ...sucessos[0].valor, avisos: avisos.length ? avisos : undefined };
 }
 
+// Entra numa página de catálogo com um anúncio NOVO na loja de destino. O
+// modelo é o anúncio de catálogo que outra loja do grupo já tem naquela página
+// (categoria, ficha, fotos, frete e peso da embalagem vêm dele). Nenhum anúncio
+// que já existe é mexido nem vinculado: é sempre um anúncio a mais. Usado pelo
+// módulo Catálogos (catalogosService.ts), um anúncio por vez.
+export async function publicarNoCatalogo(
+  lojaOrigemId: number,
+  itemId: string,
+  lojaDestinoId: number,
+  opcoes: { listingType: string; preco: number; estoque: number }
+): Promise<ResultadoClone> {
+  const modelo = await getItemFullComToken(lojaOrigemId, itemId);
+  if (!modelo.catalog_listing || !modelo.catalog_product_id) {
+    throw new Error("O anúncio usado de modelo não é mais um anúncio de catálogo. Atualize a lista e tente de novo.");
+  }
+  if (modelo.variations && modelo.variations.length > 0) {
+    throw new Error("O anúncio usado de modelo tem variações dentro, e a entrada no catálogo por aqui não cobre esse tipo.");
+  }
+  const descricao = await getItemDescriptionComToken(lojaOrigemId, itemId);
+  return publicarUmaCopia({ ...modelo, available_quantity: opcoes.estoque }, descricao, lojaDestinoId, modelo.title, {
+    titulos: [modelo.title],
+    listingType: opcoes.listingType,
+    vincularCatalogo: true,
+    preco: opcoes.preco,
+  });
+}
+
 export async function publicarClone(
   url: string,
   lojaDestinoId: number,

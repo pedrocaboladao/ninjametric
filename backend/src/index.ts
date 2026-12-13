@@ -51,6 +51,7 @@ import { editorFotosRouter } from "./routes/editorFotos";
 import { excluirAnunciosRouter } from "./routes/excluirAnuncios";
 import { revisarAnunciosRouter } from "./routes/revisarAnuncios";
 import { raioXRouter } from "./routes/raioX";
+import { catalogosRouter } from "./routes/catalogos";
 import { iniciarRaioX } from "./services/raioXService";
 import { centralPromocoesRouter } from "./routes/centralPromocoes";
 import { agentesRouter } from "./routes/agentes";
@@ -174,6 +175,7 @@ app.use("/api/editor-fotos", requireAuth, editorFotosRouter);
 app.use("/api/excluir-anuncios", requireAuth, excluirAnunciosRouter); // cada um só nas lojas marcadas (ver a rota)
 app.use("/api/revisar-anuncios", requireAuth, revisarAnunciosRouter); // quem tem loja; a rota confere a loja de cada pedido
 app.use("/api/raio-x", requireAuth, raioXRouter); // só leitura; por enquanto só o login do dono (conferido na rota)
+app.use("/api/catalogos", requireAuth, catalogosRouter); // entrar em página de catálogo com anúncio novo; só o login do dono (conferido na rota)
 // Admin-only (mesmo padrão de /api/usuarios) — não é módulo comum, não
 // aparece como checkbox liberável pra equipe.
 app.use("/api/agentes", requireAuth, requireAdmin, agentesRouter);

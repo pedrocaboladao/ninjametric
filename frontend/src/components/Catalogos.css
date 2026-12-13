@@ -1,0 +1,65 @@
+/* Catálogos: só o que é próprio da tela. O resto vem do tema claro .rp
+   (Repricing.css) e das classes .ex-* (ExcluirAnuncios.css). */
+
+.ct .ct-nota {
+  margin: 10px 0 0;
+}
+
+.ct .ct-tabela td {
+  vertical-align: top;
+}
+
+.ct .ct-loja {
+  white-space: nowrap;
+  line-height: 1.5;
+}
+
+.ct .ct-linha-aberta td {
+  border-bottom-color: transparent;
+}
+
+.ct .ct-linha-form td {
+  padding-top: 0;
+}
+
+.ct .ct-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--rp-borda);
+  border-radius: 10px;
+  background: var(--rp-fundo);
+}
+
+.ct .ct-campos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  align-items: flex-end;
+}
+
+.ct .ct-campos label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.ct .ct-numero {
+  width: 130px;
+}
+
+.ct .ct-opcao {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.ct .ct-margem {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 14px;
+}

@@ -2576,3 +2576,29 @@ CREATE TABLE IF NOT EXISTS raio_x_retratos (
   gerado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (loja_id, dia)
 );
+
+-- Catálogos: cada anúncio novo criado pela tela numa página de catálogo em que
+-- outra loja do grupo já vende. resultado 'criado' ou 'falhou' (com o motivo em
+-- detalhe); em 'criado', detalhe guarda os avisos (ex.: não entrou na campanha).
+CREATE TABLE IF NOT EXISTS catalogo_entradas (
+  id SERIAL PRIMARY KEY,
+  loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,
+  catalog_product_id TEXT NOT NULL,
+  item_id TEXT,
+  titulo TEXT,
+  sku TEXT,
+  referencia_loja_id INTEGER,
+  referencia_item_id TEXT,
+  listing_type TEXT,
+  preco_cheio NUMERIC(12, 2),
+  preco_promocional NUMERIC(12, 2),
+  promotion_id TEXT,
+  entrou_na_campanha BOOLEAN NOT NULL DEFAULT false,
+  estoque INTEGER,
+  resultado TEXT NOT NULL,
+  detalhe TEXT,
+  usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+  usuario_nome TEXT,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_catalogo_entradas_loja ON catalogo_entradas (loja_id, criado_em DESC);
