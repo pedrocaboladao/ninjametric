@@ -240,6 +240,7 @@ Custo e preço de tabela do sistema inteiro vêm de **uma** planilha do Google S
 - A tela grava em levas de 20 (o servidor aceita 25 por pedido) pra não estourar o tempo do proxy; cada anúncio volta com o seu resultado.
 - Os dados dos anúncios não vêm de `getItemsBasicInfo` (ela perde os anúncios do lote 403 e espera 1,5s por lote que falha: a campanha de 450 levava 62s); `infoDosAnuncios` lê os lotes em paralelo e relê sozinho quem falhou (~12s).
 - A margem mostrada inclui frete (`getFreteEstimadoPreVenda`, guardado 6h) e é calculada só pras linhas da página aberta, no preço digitado.
+- **Margem negativa no preço da tabela é quase sempre frete, e o frete depende do peso cadastrado no anúncio** (medido em 13/12/2026, 1.756 anúncios fora de promoção das 4 lojas, 255 negativos: todos ficariam positivos sem o frete; custo, taxa e imposto são iguais aos dos positivos). O frete estimado segue o `SELLER_PACKAGE_WEIGHT` da ficha, e ele está errado em muitos anúncios: lata de 3,6 L com 18 kg, 22 kg e até 36 kg cadastrados (frete de R$ 55 a R$ 107 num anúncio de R$ 75 a R$ 105; com o peso certo, R$ 16 a R$ 18), e balde de 18 L com 1,4 kg ou 4,8 kg (frete de R$ 25 a R$ 32; com os 23 kg de verdade, R$ 106,85, e aí a tabela não fecha). Só 11 anúncios tiveram a ficha lida; os grupos que concentram o problema são BRILHATELHA-3.6L (64 de 64 negativos), RECICLADA-5L, RECICLADA-18L, RESIFLEX-3.6KG e INGAFLEX-3.6KG. Não foi comparado com o frete cobrado em venda de verdade.
 
 ### Repricing (precificação automática)
 
