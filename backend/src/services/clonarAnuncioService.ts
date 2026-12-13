@@ -1448,8 +1448,11 @@ export async function publicarNoCatalogo(
   if (modelo.variations && modelo.variations.length > 0) {
     throw new Error("O anúncio usado de modelo tem variações dentro, e a entrada no catálogo por aqui não cobre esse tipo.");
   }
-  const descricao = await getItemDescriptionComToken(lojaOrigemId, itemId);
-  return publicarUmaCopia({ ...modelo, available_quantity: opcoes.estoque }, descricao, lojaDestinoId, modelo.title, {
+  // Sem descrição: anúncio de catálogo não aceita descrição própria ("Description
+  // is not modifiable on catalog listing item"). Na primeira entrada em massa
+  // (13/12/2026, Catedral) o anúncio nascia, a descrição era recusada e a
+  // entrada contava como falha: 222 anúncios criados e anotados como "falhou".
+  return publicarUmaCopia({ ...modelo, available_quantity: opcoes.estoque }, "", lojaDestinoId, modelo.title, {
     titulos: [modelo.title],
     listingType: opcoes.listingType,
     vincularCatalogo: true,

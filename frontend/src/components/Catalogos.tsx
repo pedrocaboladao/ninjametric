@@ -10,6 +10,10 @@ import {
   fetchHistoricoDeEntradas,
   fetchTudoQueFalta,
   fetchConferencia,
+  fetchPendencias,
+  reconhecerPelaMetade,
+  colocarNaCampanha,
+  type PendenciasDasEntradas,
   type ConferenciaDasEntradas,
   type EstadoDoMapa,
   type ListaDoQueFalta,
@@ -126,6 +130,12 @@ export function Catalogos() {
   const [conferindo, setConferindo] = useState(false);
   // Lojas cujas páginas a pessoa não quer: página em que uma delas já vende sai da lista.
   const [lojasDeFora, setLojasDeFora] = useState<number[]>([]);
+  // Entradas que ficaram pela metade na loja escolhida (ver o quadro na tela).
+  const [pendencias, setPendencias] = useState<PendenciasDasEntradas | null>(null);
+  const [acertando, setAcertando] = useState<string | null>(null);
+  const [acerto, setAcerto] = useState<{ texto: string; motivos: Array<[string, number]> } | null>(null);
+  const [confirmandoCampanha, setConfirmandoCampanha] = useState(false);
+  const pararAcerto = useRef(false);
   const pedidoAtual = useRef(0);
   const pedidoDaMargem = useRef(0);
 
@@ -134,6 +144,78 @@ export function Catalogos() {
   const mapaPronto = mapa !== null && mapa.montadoEm !== null && mapa.montando === null;
 
   function recarregarHistorico() {
+    fetchHistoricoDeEntradas().then(setHistorico).catch(() => undefined);
+    recarregarPendencias(lojaId);
+  }
+
+  function recarregarPendencias(loja: number | "") {
+    if (loja === "") {
+      setPendencias(null);
+      return;
+    }
+    fetchPendencias(loja)
+      .then(setPendencias)
+      .catch(() => undefined);
+  }
+
+  // Acha no Mercado Livre os anúncios que nasceram e o painel anotou como falha.
+  async function reconhecer() {
+    if (lojaId === "") return;
+    setAcertando("Procurando os anúncios criados no Mercado Livre…");
+    setAcerto(null);
+    try {
+      const r = await reconhecerPelaMetade(lojaId);
+      setPendencias(r.pendencias);
+      setAcerto({
+        texto:
+          `Reconheci ${r.reconhecidas} ${r.reconhecidas === 1 ? "anúncio criado" : "anúncios criados"}.` +
+          (r.naoAchadas > 0 ? ` ${r.naoAchadas} não apareceram na busca do Mercado Livre: tente de novo daqui a alguns minutos.` : ""),
+        motivos: [],
+      });
+      fetchHistoricoDeEntradas().then(setHistorico).catch(() => undefined);
+    } catch (err) {
+      setAcerto({ texto: err instanceof Error ? err.message : "Falha ao reconhecer os anúncios criados.", motivos: [] });
+    } finally {
+      setAcertando(null);
+    }
+  }
+
+  // Coloca na campanha, em levas, os anúncios criados que ficaram de fora.
+  async function porNaCampanha() {
+    if (lojaId === "" || !pendencias) return;
+    const total = pendencias.foraDaCampanha;
+    setConfirmandoCampanha(false);
+    setAcerto(null);
+    pararAcerto.current = false;
+    let entraram = 0;
+    let vistos = 0;
+    let depoisDe = 0;
+    const motivos = new Map<string, number>();
+    let falha: string | null = null;
+    try {
+      for (;;) {
+        setAcertando(`Colocando na campanha: ${vistos} de ${total}. Não feche esta tela.`);
+        const leva = await colocarNaCampanha(lojaId, depoisDe);
+        for (const f of leva.feitos) {
+          vistos++;
+          if (f.ok) entraram++;
+          else motivos.set(f.erro ?? "sem resposta", (motivos.get(f.erro ?? "sem resposta") ?? 0) + 1);
+        }
+        depoisDe = leva.ultimoId;
+        if (leva.restam === 0 || leva.feitos.length === 0 || pararAcerto.current) break;
+      }
+    } catch (err) {
+      falha = err instanceof Error ? err.message : "Falha ao colocar na campanha.";
+    }
+    setAcertando(null);
+    setAcerto({
+      texto:
+        `${entraram} de ${vistos} entraram na campanha.` +
+        (vistos < total ? ` Parei antes do fim: faltou ver ${total - vistos}.` : "") +
+        (falha ? ` ${falha}` : ""),
+      motivos: [...motivos.entries()].sort((a, b) => b[1] - a[1]),
+    });
+    recarregarPendencias(lojaId);
     fetchHistoricoDeEntradas().then(setHistorico).catch(() => undefined);
   }
 
@@ -193,6 +275,10 @@ export function Catalogos() {
     setLote(null);
     setLoteCampanha("");
     setLoteConfirmando(false);
+    setPendencias(null);
+    setAcerto(null);
+    setConfirmandoCampanha(false);
+    recarregarPendencias(nova);
     fecharEntrada();
     if (nova === "") {
       pedidoAtual.current++;
@@ -483,7 +569,7 @@ export function Catalogos() {
         )}
         {lojasNoTeto.length > 0 && (
           <p className="rp-mudo ct-nota">
-            {lojasNoTeto.map((l) => l.nome).join(", ")}: a busca do Mercado Livre para em 1.000 anúncios de catálogo por loja, então pode haver páginas a mais
+            {lojasNoTeto.map((l) => l.nome).join(", ")}: a leitura para em 30.000 anúncios de catálogo por loja, então pode haver páginas a mais
             {lojasNoTeto.length === 1 ? " dessa loja" : " dessas lojas"} fora do mapa.
           </p>
         )}
@@ -504,7 +590,7 @@ export function Catalogos() {
                     <td>{l.nome}</td>
                     <td>{l.anuncios.toLocaleString("pt-BR")}</td>
                     <td>{l.paginas.toLocaleString("pt-BR")}</td>
-                    <td>{l.erro ? <span className="rp-texto-ruim">não consegui ler: {l.erro}</span> : l.noTeto ? "pode ter mais (teto de 1.000)" : "—"}</td>
+                    <td>{l.erro ? <span className="rp-texto-ruim">não consegui ler: {l.erro}</span> : l.noTeto ? "pode ter mais (teto de 30.000)" : "—"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -993,6 +1079,81 @@ export function Catalogos() {
               >
                 Próxima
               </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {lojaId !== "" && ((pendencias && (pendencias.pelaMetade > 0 || pendencias.foraDaCampanha > 0)) || acertando || acerto) && (
+        <div className="rp-cartao">
+          <strong>Entradas que ficaram pela metade na {lojaNome}</strong>
+          {pendencias && pendencias.pelaMetade > 0 && (
+            <div className="rp-faixa rp-faixa-aviso ct-nota">
+              <div>
+                <b>{pendencias.pelaMetade}</b> {pendencias.pelaMetade === 1 ? "anúncio foi criado" : "anúncios foram criados"} no Mercado Livre, mas o painel anotou como
+                falha (o Mercado Livre recusou a descrição depois de criar). Estão à venda pelo preço cheio, fora da campanha. Não entre de novo nessas páginas antes
+                de reconhecer: sairia anúncio repetido.
+                <div className="ex-filtros">
+                  <button type="button" className="rp-botao rp-botao-primario" onClick={() => void reconhecer()} disabled={acertando !== null || gravando}>
+                    Reconhecer esses anúncios
+                  </button>
+                  <span className="rp-mudo">Só leitura no Mercado Livre: acha o anúncio de cada página e anota no histórico.</span>
+                </div>
+              </div>
+            </div>
+          )}
+          {pendencias && pendencias.foraDaCampanha > 0 && (
+            <div className="rp-faixa rp-faixa-aviso ct-nota">
+              <div>
+                <b>{pendencias.foraDaCampanha}</b> {pendencias.foraDaCampanha === 1 ? "anúncio criado ficou" : "anúncios criados ficaram"} fora da campanha:{" "}
+                {pendencias.foraDaCampanha === 1 ? "está" : "estão"} à venda pelo preço cheio.
+                {confirmandoCampanha ? (
+                  <div className="ex-filtros">
+                    <span>
+                      Vou colocar {pendencias.foraDaCampanha === 1 ? "esse anúncio" : `esses ${pendencias.foraDaCampanha} anúncios`} na campanha escolhida na entrada, pelo
+                      preço promocional anotado (a tabela de Clássico). Confirma?
+                    </span>
+                    <button type="button" className="rp-botao rp-botao-primario" onClick={() => void porNaCampanha()} disabled={acertando !== null || gravando}>
+                      Sim, colocar na campanha
+                    </button>
+                    <button type="button" className="rp-botao" onClick={() => setConfirmandoCampanha(false)}>
+                      Não
+                    </button>
+                  </div>
+                ) : (
+                  <div className="ex-filtros">
+                    <button type="button" className="rp-botao rp-botao-primario" onClick={() => setConfirmandoCampanha(true)} disabled={acertando !== null || gravando}>
+                      Colocar na campanha pelo preço da tabela
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          {acertando && (
+            <div className="rp-faixa rp-faixa-aviso ct-nota" role="status">
+              <div>
+                <strong>{acertando}</strong>
+                {acertando.startsWith("Colocando") && (
+                  <div className="ex-filtros">
+                    <button type="button" className="rp-botao" onClick={() => (pararAcerto.current = true)}>
+                      Parar depois desta leva
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          {acerto && !acertando && (
+            <div className="rp-faixa rp-faixa-ok ct-nota" role="status">
+              <div>
+                <strong>{acerto.texto}</strong>
+                {acerto.motivos.map(([motivo, quantos]) => (
+                  <div key={motivo}>
+                    <b>{quantos}</b> · {motivo}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>

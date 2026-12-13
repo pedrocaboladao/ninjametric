@@ -426,18 +426,33 @@ export async function buscarAnunciosAtivosDaLoja(
 // listarItensAtivos porque a Discrepância precisa só destes (pra descobrir de
 // qual loja é o anúncio quando o link colado é o da página de catálogo) e ler
 // a loja inteira pra isso seria caro à toa.
-export async function listarItensDeCatalogoAtivos(lojaId: number, mlUserId: number): Promise<string[]> {
+//
+// Até 13/12/2026 a busca ia por "offset", que o Mercado Livre corta em 1.000:
+// loja com mais anúncios de catálogo do que isso vinha pela metade, calada.
+// Nesse dia a Catedral foi de 221 pra 987 (entrada em massa nos catálogos) e
+// ia passar do teto. O "scan" sem filtro não devolve anúncio de catálogo (ver
+// listarItensAtivos), mas COM o filtro catalog_listing devolve: medido na
+// Catedral, 987 de 987, todos de catálogo.
+export async function listarItensDeCatalogoAtivos(
+  lojaId: number,
+  mlUserId: number,
+  situacao: "active" | "paused" = "active"
+): Promise<string[]> {
   const accessToken = await getValidAccessToken(lojaId);
-  const itens: string[] = [];
-  for (let offset = 0; offset < 1000; offset += 50) {
-    const { data } = await axios.get<{ results: string[] }>(`${ML_API_BASE}/users/${mlUserId}/items/search`, {
+  const itens = new Set<string>();
+  let scrollId: string | undefined;
+  // Trava de 300 páginas de 100 (30 mil), só pra nunca ficar em laço.
+  for (let pagina = 0; pagina < 300; pagina++) {
+    const { data } = await axios.get<{ results: string[]; scroll_id?: string }>(`${ML_API_BASE}/users/${mlUserId}/items/search`, {
       headers: { Authorization: `Bearer ${accessToken}` },
-      params: { status: "active", catalog_listing: "true", offset, limit: 50 },
+      params: { status: situacao, catalog_listing: "true", search_type: "scan", limit: 100, ...(scrollId ? { scroll_id: scrollId } : {}) },
     });
-    itens.push(...data.results);
-    if (data.results.length < 50) break;
+    const resultados = data.results ?? [];
+    for (const id of resultados) itens.add(id);
+    if (resultados.length === 0 || !data.scroll_id) break;
+    scrollId = data.scroll_id;
   }
-  return itens;
+  return Array.from(itens);
 }
 
 export interface AnuncioDeCatalogoResumo {
@@ -445,6 +460,7 @@ export interface AnuncioDeCatalogoResumo {
   price: number;
   catalog_product_id?: string | null;
   listing_type_id?: string;
+  date_created?: string;
 }
 
 // Página de catálogo, preço e tipo de cada anúncio de catálogo ativo da loja.
@@ -454,11 +470,19 @@ export interface AnuncioDeCatalogoResumo {
 // e pedir o lote só com eles dá 403 também. Lidos um a um por /items/{id}
 // esses mesmos anúncios respondem normal, então é esse o plano B do lote que
 // falha. Pede só os campos usados ("attributes"), que é mais leve.
-export async function listarAnunciosDeCatalogoAtivos(lojaId: number, mlUserId: number): Promise<AnuncioDeCatalogoResumo[]> {
-  const ids = await listarItensDeCatalogoAtivos(lojaId, mlUserId);
+//
+// "comPausados" traz também os pausados: é o que a entrada nos catálogos usa
+// pra não criar um segundo anúncio numa página em que a loja tem um parado.
+export async function listarAnunciosDeCatalogoAtivos(
+  lojaId: number,
+  mlUserId: number,
+  comPausados = false
+): Promise<AnuncioDeCatalogoResumo[]> {
+  const ativos = await listarItensDeCatalogoAtivos(lojaId, mlUserId);
+  const ids = comPausados ? Array.from(new Set([...ativos, ...(await listarItensDeCatalogoAtivos(lojaId, mlUserId, "paused"))])) : ativos;
   const accessToken = await getValidAccessToken(lojaId);
   const headers = { Authorization: `Bearer ${accessToken}` };
-  const attributes = "id,price,catalog_product_id,listing_type_id";
+  const attributes = "id,price,catalog_product_id,listing_type_id,date_created";
 
   const lerUmPorUm = async (lote: string[]): Promise<AnuncioDeCatalogoResumo[]> => {
     const lidos = await Promise.all(

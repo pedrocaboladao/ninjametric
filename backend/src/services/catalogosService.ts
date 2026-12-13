@@ -31,9 +31,9 @@ const POR_PAGINA = 25;
 const DIAS_DE_VENDA = 60;
 const TIPOS = ["gold_special", "gold_pro"] as const;
 export type TipoDeAnuncio = (typeof TIPOS)[number];
-// A busca de anúncios de catálogo do Mercado Livre para em 1.000 por loja
-// (limite do "offset"): loja que bate nesse teto pode ter mais.
-const TETO_DA_LISTA = 1000;
+// Trava da busca de anúncios de catálogo (listarItensDeCatalogoAtivos): loja
+// que bate nela pode ter mais. Até 13/12/2026 a busca parava em 1.000.
+const TETO_DA_LISTA = 30000;
 const ESTOQUE_MAXIMO = 9999;
 // A campanha própria pede pelo menos 5% de desconto sobre o preço cheio.
 const DESCONTO_MINIMO_DA_CAMPANHA = 0.05;
@@ -636,6 +636,29 @@ async function gravarHistorico(
 
 const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+// Entrada que o painel anotou como "falhou" depois de o anúncio já ter nascido
+// (ver "Entradas que ficaram pela metade", mais abaixo).
+const MARCA_PELA_METADE = "Anúncio criado, mas%";
+
+// Os anúncios de catálogo da loja agora, ativos e pausados. Guardado por 3
+// minutos: ler uma loja de mil anúncios de catálogo leva uns 25s, e na entrada
+// em massa isso era pago em cada página. O que o painel cria nesse meio tempo
+// não depende desta lista: a trava do histórico (6h) segura.
+const VALIDADE_DA_RELEITURA_MS = 3 * 60 * 1000;
+const releituras = new Map<number, { em: number; lista: Promise<Awaited<ReturnType<typeof listarAnunciosDeCatalogoAtivos>>> }>();
+
+function anunciosDaLojaAgora(lojaId: number, mlUserId: number, semGuardado = false) {
+  const guardada = releituras.get(lojaId);
+  if (!semGuardado && guardada && Date.now() - guardada.em < VALIDADE_DA_RELEITURA_MS) return guardada.lista;
+  const lista = listarAnunciosDeCatalogoAtivos(lojaId, mlUserId, true);
+  releituras.set(lojaId, { em: Date.now(), lista });
+  // Leitura que falhou não fica guardada.
+  lista.catch(() => {
+    if (releituras.get(lojaId)?.lista === lista) releituras.delete(lojaId);
+  });
+  return lista;
+}
+
 // Cria UM anúncio novo da loja na página de catálogo pedida. Travas: o modelo
 // tem que estar no mapa; a loja é relida na hora e não pode já ter anúncio
 // nessa página; margem negativa só passa com confirmação própria. Se pedido,
@@ -678,8 +701,8 @@ export async function entrarNoCatalogo(
   emAndamento.add(chave);
   try {
     // Relê a loja AGORA: o mapa pode estar velho, e duplicar anúncio na mesma
-    // página é infração no Mercado Livre.
-    const agora = await listarAnunciosDeCatalogoAtivos(lojaId, loja.mlUserId);
+    // página é infração no Mercado Livre. Pausado também conta.
+    const agora = await anunciosDaLojaAgora(lojaId, loja.mlUserId);
     const jaTem = agora.find((a) => a.catalog_product_id === produtoId);
     if (jaTem) {
       const lista = m.porPagina.get(produtoId) ?? [];
@@ -690,11 +713,14 @@ export async function entrarNoCatalogo(
     // Anúncio recém-criado pode demorar a aparecer na busca do Mercado Livre.
     const { rows: recentes } = await pool.query<{ item_id: string }>(
       `SELECT item_id FROM catalogo_entradas
-       WHERE loja_id = $1 AND catalog_product_id = $2 AND resultado = 'criado' AND criado_em > now() - interval '6 hours'
+       WHERE loja_id = $1 AND catalog_product_id = $2 AND criado_em > now() - interval '6 hours'
+         AND (resultado = 'criado' OR detalhe LIKE $3)
        LIMIT 1`,
-      [lojaId, produtoId]
+      [lojaId, produtoId, MARCA_PELA_METADE]
     );
-    if (recentes.length > 0) throw new Error(`Essa loja entrou nessa página há pouco (${recentes[0].item_id}). Não criei outro.`);
+    if (recentes.length > 0) {
+      throw new Error(`Essa loja entrou nessa página há pouco (${recentes[0].item_id ?? "anúncio criado, ainda sem o código anotado"}). Não criei outro.`);
+    }
 
     // Só entra em página cujo produto tem preço de CLÁSSICO na Tabela de Preços
     // (regras do dono: sem preço de tabela não entra, e no catálogo o preço de
@@ -791,6 +817,141 @@ export async function entrarNoCatalogo(
   } finally {
     emAndamento.delete(chave);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Entradas que ficaram pela metade
+// ---------------------------------------------------------------------------
+// Na primeira entrada em massa (13/12/2026, Catedral, 1.027 páginas) o anúncio
+// nascia, o Mercado Livre recusava a descrição (página de catálogo não aceita
+// descrição própria) e a entrada era anotada como "falhou", sem o código do
+// anúncio novo e sem entrar na campanha: 222 anúncios. Duas peças consertam:
+// - reconhecer: só leitura no Mercado Livre. Acha o anúncio da loja naquela
+//   página criado na hora da tentativa e anota o código no histórico.
+// - colocar na campanha: os criados que ficaram de fora entram pelo preço
+//   promocional anotado na entrada (a tabela de Clássico), pela mesma
+//   gravação da Central de Promoções.
+
+export interface PendenciasDasEntradas {
+  // Anúncio criado que o painel anotou como falha.
+  pelaMetade: number;
+  // Anúncio criado que não entrou na campanha pedida: está à venda pelo preço cheio.
+  foraDaCampanha: number;
+}
+
+const FORA_DA_CAMPANHA = `resultado = 'criado' AND item_id IS NOT NULL AND NOT entrou_na_campanha
+  AND promotion_id IS NOT NULL AND preco_promocional IS NOT NULL`;
+
+export async function pendenciasDasEntradas(lojaId: number): Promise<PendenciasDasEntradas> {
+  const { rows } = await pool.query<{ pela_metade: string; fora: string }>(
+    `SELECT count(*) FILTER (WHERE resultado = 'falhou' AND item_id IS NULL AND detalhe LIKE $2) AS pela_metade,
+            count(*) FILTER (WHERE ${FORA_DA_CAMPANHA}) AS fora
+     FROM catalogo_entradas WHERE loja_id = $1`,
+    [lojaId, MARCA_PELA_METADE]
+  );
+  return { pelaMetade: Number(rows[0]?.pela_metade ?? 0), foraDaCampanha: Number(rows[0]?.fora ?? 0) };
+}
+
+// Quanto antes e depois da anotação no histórico o anúncio pode ter nascido.
+const ANTES_DA_ANOTACAO_MS = 5 * 60 * 1000;
+const DEPOIS_DA_ANOTACAO_MS = 60 * 1000;
+
+export async function reconhecerEntradasPelaMetade(lojaId: number): Promise<{ reconhecidas: number; naoAchadas: number; pendencias: PendenciasDasEntradas }> {
+  const loja = (await lojasDoMercadoLivre()).find((l) => l.id === lojaId);
+  if (!loja) throw new Error("Loja não encontrada no Mercado Livre.");
+  const { rows } = await pool.query<{ id: number; catalog_product_id: string; listing_type: string | null; preco_cheio: string | null; sku: string | null; criado_em: Date }>(
+    `SELECT id, catalog_product_id, listing_type, preco_cheio, sku, criado_em FROM catalogo_entradas
+     WHERE loja_id = $1 AND resultado = 'falhou' AND item_id IS NULL AND detalhe LIKE $2 ORDER BY id`,
+    [lojaId, MARCA_PELA_METADE]
+  );
+  if (rows.length === 0) return { reconhecidas: 0, naoAchadas: 0, pendencias: await pendenciasDasEntradas(lojaId) };
+
+  const anuncios = await anunciosDaLojaAgora(lojaId, loja.mlUserId, true);
+  const { rows: anotados } = await pool.query<{ item_id: string }>(`SELECT item_id FROM catalogo_entradas WHERE loja_id = $1 AND item_id IS NOT NULL`, [lojaId]);
+  const usados = new Set(anotados.map((r) => r.item_id));
+  const porPagina = new Map<string, typeof anuncios>();
+  for (const a of anuncios) {
+    if (!a.catalog_product_id) continue;
+    porPagina.set(a.catalog_product_id, [...(porPagina.get(a.catalog_product_id) ?? []), a]);
+  }
+
+  let reconhecidas = 0;
+  for (const r of rows) {
+    const anotadoEm = r.criado_em.getTime();
+    const achado = (porPagina.get(r.catalog_product_id) ?? []).find((a) => {
+      if (usados.has(a.id) || !a.date_created) return false;
+      const nasceu = new Date(a.date_created).getTime();
+      return nasceu >= anotadoEm - ANTES_DA_ANOTACAO_MS && nasceu <= anotadoEm + DEPOIS_DA_ANOTACAO_MS;
+    });
+    if (!achado) continue;
+    usados.add(achado.id);
+    await pool.query(
+      `UPDATE catalogo_entradas SET resultado = 'criado', item_id = $2, entrou_na_campanha = false, detalhe = $3 WHERE id = $1`,
+      [
+        r.id,
+        achado.id,
+        "O anúncio foi criado, mas ficou sem entrar na campanha: o Mercado Livre recusou a descrição (página de catálogo não aceita descrição própria) e o painel tinha anotado como falha. Está à venda pelo preço cheio.",
+      ]
+    );
+    reconhecidas++;
+    if (mapa) {
+      const lista = mapa.porPagina.get(r.catalog_product_id) ?? [];
+      if (!lista.some((p) => p.itemId === achado.id)) {
+        lista.push({ lojaId, itemId: achado.id, preco: achado.price, tipo: achado.listing_type_id ?? r.listing_type ?? "", sku: r.sku });
+        mapa.porPagina.set(r.catalog_product_id, lista);
+      }
+    }
+  }
+  return { reconhecidas, naoAchadas: rows.length - reconhecidas, pendencias: await pendenciasDasEntradas(lojaId) };
+}
+
+const POR_LEVA_NA_CAMPANHA = 20;
+
+export interface LevaNaCampanha {
+  feitos: Array<{ itemId: string; ok: boolean; erro: string | null }>;
+  // Até onde esta leva foi: a tela manda de volta pra pedir a seguinte.
+  ultimoId: number;
+  restam: number;
+}
+
+// Uma leva dos anúncios criados que ficaram fora da campanha. A tela pede uma
+// atrás da outra, mandando o "ultimoId" da anterior: quem o Mercado Livre
+// recusa não é pedido de novo na mesma rodada.
+export async function colocarNaCampanhaOsDeFora(usuario: { id: number; nome: string }, lojaId: number, depoisDeBruto: unknown): Promise<LevaNaCampanha> {
+  const depoisDe = Number.isInteger(Number(depoisDeBruto)) ? Number(depoisDeBruto) : 0;
+  const { rows } = await pool.query<{ id: number; item_id: string; promotion_id: string; preco_promocional: string }>(
+    `SELECT id, item_id, promotion_id, preco_promocional FROM catalogo_entradas
+     WHERE loja_id = $1 AND id > $2 AND ${FORA_DA_CAMPANHA} ORDER BY id LIMIT ${POR_LEVA_NA_CAMPANHA}`,
+    [lojaId, depoisDe]
+  );
+  const feitos: LevaNaCampanha["feitos"] = [];
+  const porCampanha = new Map<string, typeof rows>();
+  for (const r of rows) porCampanha.set(r.promotion_id, [...(porCampanha.get(r.promotion_id) ?? []), r]);
+  for (const [promotionId, daCampanha] of porCampanha) {
+    let resultados: Awaited<ReturnType<typeof aplicarPrecos>> = [];
+    let falhaGeral: string | null = null;
+    try {
+      resultados = await aplicarPrecos(usuario, lojaId, promotionId, daCampanha.map((r) => ({ itemId: r.item_id, preco: Number(r.preco_promocional) })));
+    } catch (err) {
+      falhaGeral = err instanceof Error ? err.message : "Falha ao colocar na campanha.";
+    }
+    const porItem = new Map(resultados.map((x) => [x.itemId, x]));
+    for (const r of daCampanha) {
+      const x = porItem.get(r.item_id);
+      const ok = x?.ok === true;
+      const erro = ok ? null : (x?.erro ?? falhaGeral ?? "sem resposta");
+      feitos.push({ itemId: r.item_id, ok, erro });
+      if (ok) {
+        await pool.query(`UPDATE catalogo_entradas SET entrou_na_campanha = true, detalhe = $2 WHERE id = $1`, [r.id, "Entrou na campanha depois da criação, pelo acerto da tela."]);
+      }
+    }
+  }
+  const ultimoId = rows.length > 0 ? rows[rows.length - 1].id : depoisDe;
+  const { rows: resto } = await pool.query<{ n: string }>(
+    `SELECT count(*) AS n FROM catalogo_entradas WHERE loja_id = $1 AND id > $2 AND ${FORA_DA_CAMPANHA}`,
+    [lojaId, ultimoId]
+  );
+  return { feitos, ultimoId, restam: Number(resto[0]?.n ?? 0) };
 }
 
 export interface EntradaNoHistorico {

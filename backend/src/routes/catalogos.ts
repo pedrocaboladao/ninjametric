@@ -10,6 +10,9 @@ import {
   previaDaEntrada,
   entrarNoCatalogo,
   listarHistoricoDeEntradas,
+  pendenciasDasEntradas,
+  reconhecerEntradasPelaMetade,
+  colocarNaCampanhaOsDeFora,
 } from "../services/catalogosService";
 
 // Catálogos: páginas de catálogo em que o grupo vende e a loja ainda não, com
@@ -110,6 +113,46 @@ catalogosRouter.post("/entrar", async (req, res) => {
     res.json(await entrarNoCatalogo(req.usuario!, lojaId, req.body ?? {}));
   } catch (err) {
     falhou(res, err, "Falha ao entrar no catálogo.");
+  }
+});
+
+// Entradas que ficaram pela metade nessa loja: anúncio criado que o painel
+// anotou como falha, e anúncio criado que ficou fora da campanha.
+catalogosRouter.get("/pendencias", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.query.lojaId);
+  if (lojaId === null) return;
+  try {
+    res.json(await pendenciasDasEntradas(lojaId));
+  } catch (err) {
+    falhou(res, err, "Falha ao conferir as entradas pela metade.");
+  }
+});
+
+// Acha no Mercado Livre os anúncios criados que o painel anotou como falha e
+// anota o código no histórico. Só leitura no Mercado Livre.
+catalogosRouter.post("/pendencias/reconhecer", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  try {
+    res.json(await reconhecerEntradasPelaMetade(lojaId));
+  } catch (err) {
+    falhou(res, err, "Falha ao reconhecer os anúncios criados.");
+  }
+});
+
+// Uma leva dos anúncios criados que ficaram fora da campanha: entram pelo
+// preço promocional anotado na entrada, pela gravação da Central de Promoções.
+catalogosRouter.post("/pendencias/campanha", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  if (req.body?.confirmacao !== "CAMPANHA") {
+    res.status(400).json({ error: "Falta a confirmação." });
+    return;
+  }
+  try {
+    res.json(await colocarNaCampanhaOsDeFora(req.usuario!, lojaId, req.body?.depoisDe));
+  } catch (err) {
+    falhou(res, err, "Falha ao colocar os anúncios na campanha.");
   }
 });
 

@@ -201,6 +201,31 @@ export async function entrarNoCatalogo(pedido: PedidoDeEntrada): Promise<Resulta
   return tratar(await fetch(`${BASE}/entrar`, postar({ ...pedido, confirmacao: "ENTRAR" })));
 }
 
+export interface PendenciasDasEntradas {
+  // Anúncio criado que o painel anotou como falha.
+  pelaMetade: number;
+  // Anúncio criado que não entrou na campanha pedida: à venda pelo preço cheio.
+  foraDaCampanha: number;
+}
+
+export interface LevaNaCampanha {
+  feitos: Array<{ itemId: string; ok: boolean; erro: string | null }>;
+  ultimoId: number;
+  restam: number;
+}
+
+export async function fetchPendencias(lojaId: number): Promise<PendenciasDasEntradas> {
+  return tratar(await fetch(`${BASE}/pendencias?lojaId=${lojaId}`, { credentials: "include" }));
+}
+
+export async function reconhecerPelaMetade(lojaId: number): Promise<{ reconhecidas: number; naoAchadas: number; pendencias: PendenciasDasEntradas }> {
+  return tratar(await fetch(`${BASE}/pendencias/reconhecer`, postar({ lojaId })));
+}
+
+export async function colocarNaCampanha(lojaId: number, depoisDe: number): Promise<LevaNaCampanha> {
+  return tratar(await fetch(`${BASE}/pendencias/campanha`, postar({ lojaId, depoisDe, confirmacao: "CAMPANHA" })));
+}
+
 export async function fetchHistoricoDeEntradas(): Promise<EntradaNoHistorico[]> {
   return tratar(await fetch(`${BASE}/historico`, { credentials: "include" }));
 }
