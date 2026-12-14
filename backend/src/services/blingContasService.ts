@@ -1288,13 +1288,46 @@ export async function atualizarContaReceber(
   if (atual.contato?.id) corpo.contato = { id: atual.contato.id };
   if (atual.historico) corpo.historico = atual.historico;
   if (atual.numeroDocumento) corpo.numeroDocumento = atual.numeroDocumento;
+  // O PUT reescreve o titulo: sem a categoria no corpo, o titulo de receita
+  // podia sair do DRE do Bling calado. Vai a que ele ja tinha.
+  const categoriaAntes = Number(atual.categoria?.id ?? 0);
+  if (categoriaAntes > 0) corpo.categoria = { id: categoriaAntes };
 
   await escrever(`/contas/receber/${blingId}`, corpo);
 
   const { data: depois } = await chamar<{ data: ContaBling }>(`/contas/receber/${blingId}`);
   if (Math.abs(dinheiro(depois?.valor) - valor) > 0.02)
     throw new Error(`o Bling aceitou o PUT mas o valor do título ${blingId} não gravou`);
+  if (categoriaAntes > 0 && Number(depois?.categoria?.id ?? 0) !== categoriaAntes)
+    throw new Error(`o valor do título ${blingId} gravou, mas a categoria ${categoriaAntes} se perdeu`);
   return { valorAnterior };
+}
+
+// Leitura crua de um titulo a receber e das baixas dele, so leitura.
+//
+// A listagem nao diz COMO um titulo foi pago: se foi PIX, desconto ou baixa de
+// compensacao. Pra conferir o recebido do Bling contra o do site (14/12/2026,
+// R$ 19.905,00 a mais no Bling na Catedral) e preciso abrir cada bordero.
+export async function lerContaReceberCru(blingId: number): Promise<{
+  conta: unknown;
+  borderos: unknown[];
+}> {
+  const { data: conta } = await chamar<{ data: Record<string, unknown> & { borderos?: unknown[] } }>(
+    `/contas/receber/${blingId}`
+  );
+  const ids = (Array.isArray(conta?.borderos) ? conta.borderos : [])
+    .map((b) => Number(typeof b === "object" && b ? (b as { id?: unknown }).id : b))
+    .filter((n) => Number.isInteger(n) && n > 0);
+  const borderos: unknown[] = [];
+  for (const id of ids) {
+    try {
+      const { data } = await chamar<{ data: unknown }>(`/borderos/${id}`);
+      borderos.push(data);
+    } catch (err) {
+      borderos.push({ id, erro: err instanceof Error ? err.message : "falhou" });
+    }
+  }
+  return { conta, borderos };
 }
 
 // Da baixa parcial ou total num titulo a receber.
