@@ -74,8 +74,9 @@ export interface LinhaDeRevisao {
 
 export interface ListaPorPreco {
   linhas: LinhaDeRevisao[];
-  // Pausados com penalidade por outro motivo (ex.: política de envio), só a contagem.
-  outrosMotivos: { motivo: string; quantos: number }[];
+  // Pausados com penalidade por outro motivo (ex.: política de envio): a
+  // contagem e os códigos, pra relação em planilha.
+  outrosMotivos: { motivo: string; quantos: number; ids: string[] }[];
   // Anúncios cuja pausa não deu pra ler agora.
   semLeitura: number;
 }
@@ -292,13 +293,13 @@ export async function listarPausadosPorPreco(lojaId: number): Promise<ListaPorPr
   const ids = await buscarCodigos(lojaId, loja.ml_user_id as number, { status: "paused", tags: "moderation_penalty" });
 
   let semLeitura = 0;
-  const outros = new Map<string, number>();
+  const outros = new Map<string, string[]>();
   const dePreco = new Map<string, string | null>();
   await emGrupos(ids, 8, async (id) => {
     try {
       const m = await ultimaModeracao(lojaId, id);
       if (m?.nome === MODERACAO_DE_PRECO) dePreco.set(id, m.quando);
-      else outros.set(m?.motivo ?? "Sem motivo informado", (outros.get(m?.motivo ?? "Sem motivo informado") ?? 0) + 1);
+      else outros.set(m?.motivo ?? "Sem motivo informado", [...(outros.get(m?.motivo ?? "Sem motivo informado") ?? []), id]);
     } catch {
       semLeitura++;
     }
@@ -340,9 +341,22 @@ export async function listarPausadosPorPreco(lojaId: number): Promise<ListaPorPr
   linhas.sort((a, b) => (b.moderadoEm ?? "").localeCompare(a.moderadoEm ?? ""));
   return {
     linhas,
-    outrosMotivos: [...outros].map(([motivo, quantos]) => ({ motivo, quantos })).sort((a, b) => b.quantos - a.quantos),
+    outrosMotivos: [...outros].map(([motivo, ids]) => ({ motivo, quantos: ids.length, ids })).sort((a, b) => b.quantos - a.quantos),
     semLeitura,
   };
+}
+
+export const MAXIMO_NA_RELACAO = 100;
+
+// Dados de uma leva dos pausados por outro motivo, pra relação em planilha.
+// Só leitura; anúncio que não é da loja fica de fora.
+export async function detalharModerados(lojaId: number, ids: string[]): Promise<LinhaDeRevisao[]> {
+  const loja = await lojaDoMercadoLivre(lojaId);
+  const [itens, tabela] = await Promise.all([lerItens(lojaId, ids), tabelaDePrecos()]);
+  return ids.flatMap((id) => {
+    const item = itens.get(id);
+    return item && ehDaLoja(item.seller_id, loja.ml_user_id) ? [{ ...montarLinha(item, tabela), moderadoEm: null, ultimaTroca: null }] : [];
+  });
 }
 
 // Anúncios pausados por falta de estoque.

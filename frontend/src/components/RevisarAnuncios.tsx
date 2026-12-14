@@ -4,6 +4,7 @@ import { fetchMargens, type MargemDaCentral } from "../api/centralPromocoes";
 import {
   fetchResumoDaRevisao,
   fetchPausadosPorPreco,
+  fetchModerados,
   fetchSemEstoque,
   reativarPorPreco,
   reporEstoque,
@@ -61,6 +62,8 @@ export function RevisarAnuncios() {
   const [resultados, setResultados] = useState<{ certos: number; avisos: ResultadoDaRevisao[]; falhas: ResultadoDaRevisao[] } | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [historico, setHistorico] = useState<HistoricoDeRevisao[]>([]);
+  // Quantos anúncios da relação em planilha já foram lidos (null = parado).
+  const [baixando, setBaixando] = useState<number | null>(null);
   const parar = useRef(false);
   // Descarta respostas de uma loja que a pessoa já trocou.
   const pedidoAtual = useRef(0);
@@ -104,6 +107,52 @@ export function RevisarAnuncios() {
       if (pedido === pedidoAtual.current) setErro(err instanceof Error ? err.message : "Falha ao ler os anúncios.");
     } finally {
       if (pedido === pedidoAtual.current) setCarregando(false);
+    }
+  }
+
+  // Planilha com os pausados por outro motivo (política de envio etc.). Só leitura.
+  async function baixarRelacao() {
+    if (lojaId === "" || !porPreco) return;
+    const loja = lojaId;
+    const nomeDaLoja = lojas.find((l) => l.id === loja)?.nome ?? `loja ${loja}`;
+    setErro(null);
+    setBaixando(0);
+    try {
+      const linhas: string[][] = [];
+      let lidos = 0;
+      for (const grupo of porPreco.outrosMotivos) {
+        for (let i = 0; i < grupo.ids.length; i += 100) {
+          const ids = grupo.ids.slice(i, i + 100);
+          const dados = new Map((await fetchModerados(loja, ids)).map((l) => [l.itemId, l]));
+          for (const id of ids) {
+            const l = dados.get(id);
+            linhas.push([
+              id,
+              l?.titulo ?? "",
+              l?.sku ?? "",
+              l?.preco == null ? "" : l.preco.toFixed(2).replace(".", ","),
+              l ? String(l.estoque) : "",
+              l ? String(l.vendidos) : "",
+              grupo.motivo,
+              l?.link ?? "",
+            ]);
+          }
+          lidos += ids.length;
+          setBaixando(lidos);
+        }
+      }
+      const cabecalho = ["Código", "Título", "SKU", "Preço", "Estoque", "Vendidos", "Motivo da pausa", "Link"];
+      const texto = [cabecalho, ...linhas].map((l) => l.map((c) => `"${c.replace(/"/g, '""')}"`).join(";")).join("\r\n");
+      // BOM na frente: sem ele o Excel abre os acentos trocados.
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob(["\ufeff" + texto], { type: "text/csv;charset=utf-8" }));
+      link.download = `pausados-${nomeDaLoja.toLowerCase().replace(/\s+/g, "-")}.csv`;
+      link.click();
+      URL.revokeObjectURL(link.href);
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : "Falha ao montar a relação.");
+    } finally {
+      setBaixando(null);
     }
   }
 
@@ -354,7 +403,12 @@ export function RevisarAnuncios() {
         <p className="rp-mudo rv-nota">
           Ficaram de fora desta lista, porque a pausa é por outro motivo:{" "}
           {porPreco.outrosMotivos.map((o) => `${o.quantos} · ${o.motivo.replace(/\.$/, "")}`).join("; ")}
-          {porPreco.semLeitura > 0 && `${porPreco.outrosMotivos.length > 0 ? "; " : ""}${porPreco.semLeitura} que não consegui ler agora (atualize a lista)`}.
+          {porPreco.semLeitura > 0 && `${porPreco.outrosMotivos.length > 0 ? "; " : ""}${porPreco.semLeitura} que não consegui ler agora (atualize a lista)`}.{" "}
+          {porPreco.outrosMotivos.length > 0 && (
+            <button type="button" className="rp-botao" onClick={() => void baixarRelacao()} disabled={baixando !== null}>
+              {baixando === null ? "Baixar a relação desses em planilha" : `Montando a planilha… ${baixando} lidos`}
+            </button>
+          )}
         </p>
       )}
 

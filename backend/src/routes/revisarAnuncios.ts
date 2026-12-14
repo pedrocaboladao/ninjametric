@@ -2,6 +2,8 @@ import { Router, Request, Response } from "express";
 import { temAcessoLoja, lojasEfetivas } from "../services/usuariosService";
 import {
   MAXIMO_POR_PEDIDO,
+  MAXIMO_NA_RELACAO,
+  detalharModerados,
   resumoDaRevisao,
   listarPausadosPorPreco,
   listarSemEstoque,
@@ -68,6 +70,23 @@ revisarAnunciosRouter.get("/preco", async (req, res) => {
     res.json(await listarPausadosPorPreco(lojaId));
   } catch (err) {
     falhou(res, err, "Falha ao listar os anúncios pausados por preço.");
+  }
+});
+
+// Dados dos pausados por outro motivo (ex.: política de envio). Só leitura;
+// é POST só por causa do tamanho da lista de códigos.
+revisarAnunciosRouter.post("/moderados", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  const ids: unknown[] = Array.isArray(req.body?.ids) ? req.body.ids : [];
+  if (ids.length === 0 || ids.length > MAXIMO_NA_RELACAO || !ids.every((id) => typeof id === "string" && /^MLB\d+$/.test(id))) {
+    res.status(400).json({ error: `Envie de 1 a ${MAXIMO_NA_RELACAO} códigos de anúncio por vez.` });
+    return;
+  }
+  try {
+    res.json(await detalharModerados(lojaId, ids as string[]));
+  } catch (err) {
+    falhou(res, err, "Falha ao ler os anúncios.");
   }
 });
 

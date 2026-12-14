@@ -23,7 +23,7 @@ export interface LinhaDeRevisao {
 
 export interface ListaPorPreco {
   linhas: LinhaDeRevisao[];
-  outrosMotivos: { motivo: string; quantos: number }[];
+  outrosMotivos: { motivo: string; quantos: number; ids: string[] }[];
   semLeitura: number;
 }
 
@@ -70,6 +70,10 @@ export async function fetchResumoDaRevisao(lojaId: number): Promise<ResumoDaRevi
 
 export async function fetchPausadosPorPreco(lojaId: number): Promise<ListaPorPreco> {
   return tratar(await fetch(`${BASE}/preco?lojaId=${lojaId}`, { credentials: "include" }));
+}
+
+export async function fetchModerados(lojaId: number, ids: string[]): Promise<LinhaDeRevisao[]> {
+  return tratar(await fetch(`${BASE}/moderados`, postar({ lojaId, ids })));
 }
 
 export async function fetchSemEstoque(lojaId: number): Promise<LinhaDeRevisao[]> {
