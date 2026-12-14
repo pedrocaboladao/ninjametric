@@ -193,7 +193,7 @@ export function Catalogos() {
     }
   }
 
-  // Corrige, de 10 em 10, os anúncios com peso que não bate com o SKU.
+  // Corrige, de 5 em 5, os anúncios com peso que não bate com o SKU.
   async function corrigirOsPesos() {
     if (lojaId === "" || !pesos) return;
     const loja = lojaId;
@@ -207,11 +207,11 @@ export function Catalogos() {
     const certos = new Set<number>();
     let falha: string | null = null;
     try {
-      for (let i = 0; i < alvo.length && !pararPesos.current; i += 10) {
+      for (let i = 0; i < alvo.length && !pararPesos.current; i += 5) {
         setAndamentoDosPesos(`Corrigindo o peso: ${vistos} de ${alvo.length}. Não feche esta tela.`);
         const feitos = await corrigirPesos(
           loja,
-          alvo.slice(i, i + 10).map((p) => p.entradaId)
+          alvo.slice(i, i + 5).map((p) => p.entradaId)
         );
         for (const f of feitos) {
           vistos++;

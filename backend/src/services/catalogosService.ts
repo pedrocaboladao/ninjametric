@@ -1283,6 +1283,8 @@ export async function conferirPesosDosCriados(
 }
 
 const MAXIMO_DE_PESOS_POR_PEDIDO = 10;
+// (A tela manda de 5 em 5: quando o Mercado Livre demora a responder a troca,
+// 10 de uma vez passaria do tempo do proxy.)
 
 export interface PesoCorrigido {
   entradaId: number;
@@ -1336,26 +1338,41 @@ export async function corrigirPesosDosCriados(usuario: { id: number; nome: strin
       if (!nova) return falha("Nenhum anúncio do grupo com esse SKU tem peso e medidas batendo com o SKU.");
       const antes = emTexto(numeroDoAtributo(item.attributes ?? [], "SELLER_PACKAGE_WEIGHT"), medidasDe(item.attributes ?? []));
       const depoisPedido = emTexto(nova.pesoGramas, `${nova.altura} x ${nova.largura} x ${nova.comprimento}`);
-      try {
-        await atualizarFichaDoItem(lojaId, r.item_id, [
-          { id: "SELLER_PACKAGE_WEIGHT", value_name: nova.peso },
-          { id: "SELLER_PACKAGE_HEIGHT", value_name: nova.altura },
-          { id: "SELLER_PACKAGE_WIDTH", value_name: nova.largura },
-          { id: "SELLER_PACKAGE_LENGTH", value_name: nova.comprimento },
-        ]);
-      } catch (err) {
-        const motivo = err instanceof Error ? err.message : "O Mercado Livre recusou a troca.";
-        await anotar(r.item_id, sku, antes, depoisPedido, "falhou", motivo.slice(0, 600));
-        return falha(motivo.slice(0, 300));
+      // O que vale é o que ficou gravado, não a resposta do pedido: na primeira
+      // troca de verdade (13/12/2026, MLB8151621626) o Mercado Livre respondeu
+      // com erro interno dele (SocketTimeout) e a troca tinha sido gravada. Por
+      // isso o anúncio é relido sempre; se o pedido deu erro e nada mudou,
+      // tenta mais uma vez.
+      const trocar = async (): Promise<string | null> => {
+        try {
+          await atualizarFichaDoItem(lojaId, r.item_id, [
+            { id: "SELLER_PACKAGE_WEIGHT", value_name: nova.peso },
+            { id: "SELLER_PACKAGE_HEIGHT", value_name: nova.altura },
+            { id: "SELLER_PACKAGE_WIDTH", value_name: nova.largura },
+            { id: "SELLER_PACKAGE_LENGTH", value_name: nova.comprimento },
+          ]);
+          return null;
+        } catch (err) {
+          await esperar(2500);
+          return err instanceof Error ? err.message : "O Mercado Livre recusou a troca.";
+        }
+      };
+      let erroDoPedido = await trocar();
+      let relido = await getItemFullComToken(lojaId, r.item_id);
+      if (erroDoPedido && !embalagemDoAnuncio(relido, lojaId, gramas)) {
+        erroDoPedido = await trocar();
+        relido = await getItemFullComToken(lojaId, r.item_id);
       }
-      // Confere o que ficou gravado de verdade.
-      const relido = await getItemFullComToken(lojaId, r.item_id);
       const ficou = emTexto(numeroDoAtributo(relido.attributes ?? [], "SELLER_PACKAGE_WEIGHT"), medidasDe(relido.attributes ?? []));
       if (!embalagemDoAnuncio(relido, lojaId, gramas)) {
+        if (erroDoPedido) {
+          await anotar(r.item_id, sku, antes, depoisPedido, "falhou", erroDoPedido.slice(0, 600));
+          return falha(erroDoPedido.slice(0, 300));
+        }
         await anotar(r.item_id, sku, antes, ficou, "nao_mudou", "O Mercado Livre aceitou o pedido, mas o peso não ficou o do SKU.");
         return falha("O Mercado Livre aceitou o pedido, mas o peso do anúncio não mudou.");
       }
-      await anotar(r.item_id, sku, antes, ficou, "corrigido", null);
+      await anotar(r.item_id, sku, antes, ficou, "corrigido", erroDoPedido ? "O Mercado Livre respondeu com erro, mas a troca ficou gravada." : null);
       return { entradaId, itemId: r.item_id, ok: true, acao: "corrigido", erro: null };
     } catch (err) {
       return falha(err instanceof Error ? err.message.slice(0, 300) : "Falha ao corrigir o peso.");
