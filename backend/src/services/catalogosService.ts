@@ -4,7 +4,7 @@ import { listLojas, getValidAccessToken } from "./tokenStore";
 import { listarProdutos } from "./produtosService";
 import { normalizarSku } from "./financeiroService";
 import { listarAnunciosDeCatalogoAtivos, buscarAnunciosAtivosDaLoja, getTaxaMlParaPreco, getFreteEstimadoPreVenda } from "./mercadoLivreApi";
-import { getItemFullComToken, extrairSkuDoItem } from "./mercadoLivreItems";
+import { getItemFullComToken, extrairSkuDoItem, atualizarFichaDoItem } from "./mercadoLivreItems";
 import { publicarNoCatalogo } from "./clonarAnuncioService";
 import { aplicarPrecos, calcularMargens } from "./centralPromocoesService";
 
@@ -1186,6 +1186,181 @@ export async function colocarNaCampanhaOsDeFora(usuario: { id: number; nome: str
     [lojaId, ultimoId]
   );
   return { feitos, ultimoId, restam: Number(resto[0]?.n ?? 0) };
+}
+
+// ---------------------------------------------------------------------------
+// Peso da embalagem dos anúncios que já foram criados
+// ---------------------------------------------------------------------------
+// Os anúncios criados antes da regra do peso pelo SKU copiaram o peso do
+// anúncio de outra loja (304 dos 780 da Catedral com peso que não bate). A tela
+// confere os criados de uma loja, em levas, e corrige os errados: peso e
+// medidas trocados pelo cadastro do grupo que bate com o SKU (o mesmo
+// embalagemPeloSku da criação), com histórico. Só os quatro campos da
+// embalagem vão no pedido; o resto do anúncio não é tocado.
+
+export interface PesoConferido {
+  entradaId: number;
+  itemId: string;
+  sku: string | null;
+  // certo: bate com o SKU · errado: não bate · sem_peso_no_sku: SKU em litros,
+  // metros etc. · nao_li: o Mercado Livre não devolveu o anúncio
+  situacao: "certo" | "errado" | "sem_peso_no_sku" | "nao_li";
+  pesoDoSkuGramas: number | null;
+  pesoAtualGramas: number | null;
+  medidasAtuais: string | null;
+  // Pra onde vai, se errado; null = ninguém do grupo tem o cadastro certo.
+  novo: { pesoGramas: number; medidas: string } | null;
+}
+
+function medidasDe(atributos: Array<{ id: string; value_name?: string | null }>): string | null {
+  const texto = (id: string) => atributos.find((a) => a.id === id)?.value_name?.trim() || null;
+  const partes = [texto("SELLER_PACKAGE_HEIGHT"), texto("SELLER_PACKAGE_WIDTH"), texto("SELLER_PACKAGE_LENGTH")];
+  return partes.every((p) => p !== null) ? partes.join(" x ") : null;
+}
+
+const TEMPO_DE_UMA_LEVA_DE_PESOS_MS = 30_000;
+const POR_LEVA_DE_PESOS = 40;
+
+// Uma leva da conferência. A tela pede uma atrás da outra com o "ultimoId".
+export async function conferirPesosDosCriados(
+  lojaId: number,
+  depoisDeBruto: unknown
+): Promise<{ linhas: PesoConferido[]; ultimoId: number; restam: number }> {
+  const depoisDe = Number.isInteger(Number(depoisDeBruto)) ? Number(depoisDeBruto) : 0;
+  const { rows } = await pool.query<{ id: number; item_id: string; sku: string | null }>(
+    `SELECT id, item_id, sku FROM catalogo_entradas
+     WHERE loja_id = $1 AND resultado = 'criado' AND item_id IS NOT NULL AND id > $2 ORDER BY id LIMIT ${POR_LEVA_DE_PESOS}`,
+    [lojaId, depoisDe]
+  );
+  const inicio = Date.now();
+  const linhas: PesoConferido[] = [];
+  let ultimoId = depoisDe;
+  // Cinco por vez; para de pegar anúncio novo quando a leva já demorou (a busca
+  // da embalagem no grupo leva alguns segundos na primeira cor de cada produto).
+  for (let i = 0; i < rows.length && Date.now() - inicio < TEMPO_DE_UMA_LEVA_DE_PESOS_MS; i += 5) {
+    const grupo = rows.slice(i, i + 5);
+    const feitas = await Promise.all(
+      grupo.map(async (r): Promise<PesoConferido> => {
+        const base: PesoConferido = {
+          entradaId: r.id,
+          itemId: r.item_id,
+          sku: r.sku,
+          situacao: "nao_li",
+          pesoDoSkuGramas: null,
+          pesoAtualGramas: null,
+          medidasAtuais: null,
+          novo: null,
+        };
+        try {
+          const item = await getItemFullComToken(lojaId, r.item_id);
+          const sku = extrairSkuDoItem(item) ?? r.sku;
+          const gramas = pesoDoSkuEmGramas(sku);
+          base.sku = sku;
+          base.pesoDoSkuGramas = gramas;
+          base.pesoAtualGramas = numeroDoAtributo(item.attributes ?? [], "SELLER_PACKAGE_WEIGHT");
+          base.medidasAtuais = medidasDe(item.attributes ?? []);
+          if (gramas === null || !sku) return { ...base, situacao: "sem_peso_no_sku" };
+          if (embalagemDoAnuncio(item, lojaId, gramas)) return { ...base, situacao: "certo" };
+          const nova = await acharEmbalagemNoGrupo(sku, gramas);
+          return {
+            ...base,
+            situacao: "errado",
+            novo: nova ? { pesoGramas: nova.pesoGramas, medidas: `${nova.altura} x ${nova.largura} x ${nova.comprimento}` } : null,
+          };
+        } catch {
+          return base;
+        }
+      })
+    );
+    linhas.push(...feitas);
+    ultimoId = grupo[grupo.length - 1].id;
+  }
+  const { rows: resto } = await pool.query<{ n: string }>(
+    `SELECT count(*) AS n FROM catalogo_entradas WHERE loja_id = $1 AND resultado = 'criado' AND item_id IS NOT NULL AND id > $2`,
+    [lojaId, ultimoId]
+  );
+  return { linhas, ultimoId, restam: Number(resto[0]?.n ?? 0) };
+}
+
+const MAXIMO_DE_PESOS_POR_PEDIDO = 10;
+
+export interface PesoCorrigido {
+  entradaId: number;
+  itemId: string | null;
+  ok: boolean;
+  // "corrigido" ou "igual" (já estava certo quando foi relido)
+  acao: string;
+  erro: string | null;
+}
+
+// Corrige o peso e as medidas da embalagem de até 10 anúncios criados pelo
+// módulo. Cada um é relido na hora, e conferido de novo depois de gravar.
+export async function corrigirPesosDosCriados(usuario: { id: number; nome: string }, lojaId: number, idsBrutos: unknown): Promise<PesoCorrigido[]> {
+  const ids = Array.isArray(idsBrutos) ? [...new Set(idsBrutos.map(Number).filter((n) => Number.isInteger(n) && n > 0))] : [];
+  if (ids.length === 0) throw new Error("Nenhum anúncio pra corrigir.");
+  if (ids.length > MAXIMO_DE_PESOS_POR_PEDIDO) throw new Error(`No máximo ${MAXIMO_DE_PESOS_POR_PEDIDO} anúncios por pedido.`);
+  const loja = (await lojasDoMercadoLivre()).find((l) => l.id === lojaId);
+  if (!loja) throw new Error("Loja não encontrada no Mercado Livre.");
+  const { rows } = await pool.query<{ id: number; item_id: string; sku: string | null }>(
+    `SELECT id, item_id, sku FROM catalogo_entradas WHERE loja_id = $1 AND id = ANY($2) AND resultado = 'criado' AND item_id IS NOT NULL`,
+    [lojaId, ids]
+  );
+  const porId = new Map(rows.map((r) => [r.id, r]));
+
+  const anotar = async (itemId: string, sku: string | null, antes: string | null, depois: string | null, resultado: string, detalhe: string | null) => {
+    try {
+      await pool.query(
+        `INSERT INTO catalogo_pesos_historico (loja_id, item_id, sku, antes, depois, resultado, detalhe, usuario_id, usuario_nome)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [lojaId, itemId, sku, antes, depois, resultado, detalhe, usuario.id, usuario.nome]
+      );
+    } catch (err) {
+      console.error("Catálogos: não consegui gravar o histórico do peso:", err);
+    }
+  };
+  const emTexto = (pesoGramas: number | null, medidas: string | null) => `${pesoGramas ?? "sem peso"} g | ${medidas ?? "sem medidas"}`;
+
+  return emParalelo(ids, 3, async (entradaId): Promise<PesoCorrigido> => {
+    const r = porId.get(entradaId);
+    if (!r) return { entradaId, itemId: null, ok: false, acao: "", erro: "Essa entrada não é um anúncio criado nessa loja." };
+    const falha = (erro: string): PesoCorrigido => ({ entradaId, itemId: r.item_id, ok: false, acao: "", erro });
+    try {
+      const item = await getItemFullComToken(lojaId, r.item_id);
+      if (Number((item as { seller_id?: number | string }).seller_id) !== loja.mlUserId) return falha("O anúncio não é dessa loja.");
+      if (item.status === "closed") return falha("O anúncio está encerrado.");
+      const sku = extrairSkuDoItem(item) ?? r.sku;
+      const gramas = pesoDoSkuEmGramas(sku);
+      if (gramas === null || !sku) return falha("O SKU não diz o peso em kg.");
+      if (embalagemDoAnuncio(item, lojaId, gramas)) return { entradaId, itemId: r.item_id, ok: true, acao: "igual", erro: null };
+      const nova = await acharEmbalagemNoGrupo(sku, gramas);
+      if (!nova) return falha("Nenhum anúncio do grupo com esse SKU tem peso e medidas batendo com o SKU.");
+      const antes = emTexto(numeroDoAtributo(item.attributes ?? [], "SELLER_PACKAGE_WEIGHT"), medidasDe(item.attributes ?? []));
+      const depoisPedido = emTexto(nova.pesoGramas, `${nova.altura} x ${nova.largura} x ${nova.comprimento}`);
+      try {
+        await atualizarFichaDoItem(lojaId, r.item_id, [
+          { id: "SELLER_PACKAGE_WEIGHT", value_name: nova.peso },
+          { id: "SELLER_PACKAGE_HEIGHT", value_name: nova.altura },
+          { id: "SELLER_PACKAGE_WIDTH", value_name: nova.largura },
+          { id: "SELLER_PACKAGE_LENGTH", value_name: nova.comprimento },
+        ]);
+      } catch (err) {
+        const motivo = err instanceof Error ? err.message : "O Mercado Livre recusou a troca.";
+        await anotar(r.item_id, sku, antes, depoisPedido, "falhou", motivo.slice(0, 600));
+        return falha(motivo.slice(0, 300));
+      }
+      // Confere o que ficou gravado de verdade.
+      const relido = await getItemFullComToken(lojaId, r.item_id);
+      const ficou = emTexto(numeroDoAtributo(relido.attributes ?? [], "SELLER_PACKAGE_WEIGHT"), medidasDe(relido.attributes ?? []));
+      if (!embalagemDoAnuncio(relido, lojaId, gramas)) {
+        await anotar(r.item_id, sku, antes, ficou, "nao_mudou", "O Mercado Livre aceitou o pedido, mas o peso não ficou o do SKU.");
+        return falha("O Mercado Livre aceitou o pedido, mas o peso do anúncio não mudou.");
+      }
+      await anotar(r.item_id, sku, antes, ficou, "corrigido", null);
+      return { entradaId, itemId: r.item_id, ok: true, acao: "corrigido", erro: null };
+    } catch (err) {
+      return falha(err instanceof Error ? err.message.slice(0, 300) : "Falha ao corrigir o peso.");
+    }
+  });
 }
 
 export interface EntradaNoHistorico {

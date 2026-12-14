@@ -232,6 +232,34 @@ export async function colocarNaCampanha(lojaId: number, depoisDe: number): Promi
   return tratar(await fetch(`${BASE}/pendencias/campanha`, postar({ lojaId, depoisDe, confirmacao: "CAMPANHA" })));
 }
 
+export interface PesoConferido {
+  entradaId: number;
+  itemId: string;
+  sku: string | null;
+  situacao: "certo" | "errado" | "sem_peso_no_sku" | "nao_li";
+  pesoDoSkuGramas: number | null;
+  pesoAtualGramas: number | null;
+  medidasAtuais: string | null;
+  // Pra onde vai, se errado; null = ninguém do grupo tem o cadastro certo.
+  novo: { pesoGramas: number; medidas: string } | null;
+}
+
+export interface PesoCorrigido {
+  entradaId: number;
+  itemId: string | null;
+  ok: boolean;
+  acao: string;
+  erro: string | null;
+}
+
+export async function fetchPesos(lojaId: number, depoisDe: number): Promise<{ linhas: PesoConferido[]; ultimoId: number; restam: number }> {
+  return tratar(await fetch(`${BASE}/pesos?lojaId=${lojaId}&depoisDe=${depoisDe}`, { credentials: "include" }));
+}
+
+export async function corrigirPesos(lojaId: number, entradas: number[]): Promise<PesoCorrigido[]> {
+  return tratar(await fetch(`${BASE}/pesos/corrigir`, postar({ lojaId, entradas, confirmacao: "CORRIGIR" })));
+}
+
 export async function fetchHistoricoDeEntradas(): Promise<EntradaNoHistorico[]> {
   return tratar(await fetch(`${BASE}/historico`, { credentials: "include" }));
 }

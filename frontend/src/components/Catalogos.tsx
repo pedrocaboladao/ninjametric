@@ -13,6 +13,9 @@ import {
   fetchPendencias,
   reconhecerPelaMetade,
   colocarNaCampanha,
+  fetchPesos,
+  corrigirPesos,
+  type PesoConferido,
   type PendenciasDasEntradas,
   type ConferenciaDasEntradas,
   type EstadoDoMapa,
@@ -136,6 +139,12 @@ export function Catalogos() {
   const [acerto, setAcerto] = useState<{ texto: string; motivos: Array<[string, number]> } | null>(null);
   const [confirmandoCampanha, setConfirmandoCampanha] = useState(false);
   const pararAcerto = useRef(false);
+  // Peso da embalagem dos anúncios criados por aqui, contra o peso do SKU.
+  const [pesos, setPesos] = useState<PesoConferido[] | null>(null);
+  const [andamentoDosPesos, setAndamentoDosPesos] = useState<string | null>(null);
+  const [confirmandoPesos, setConfirmandoPesos] = useState(false);
+  const [resultadoDosPesos, setResultadoDosPesos] = useState<{ texto: string; motivos: Array<[string, number]> } | null>(null);
+  const pararPesos = useRef(false);
   const pedidoAtual = useRef(0);
   const pedidoDaMargem = useRef(0);
 
@@ -156,6 +165,71 @@ export function Catalogos() {
     fetchPendencias(loja)
       .then(setPendencias)
       .catch(() => undefined);
+  }
+
+  // Confere, em levas, o peso da embalagem dos anúncios criados na loja. Só leitura.
+  async function conferirPesos() {
+    if (lojaId === "") return;
+    const loja = lojaId;
+    setResultadoDosPesos(null);
+    setConfirmandoPesos(false);
+    pararPesos.current = false;
+    const lidos: PesoConferido[] = [];
+    let depoisDe = 0;
+    try {
+      for (;;) {
+        setAndamentoDosPesos(`Conferindo o peso dos anúncios criados: ${lidos.length} lidos…`);
+        const leva = await fetchPesos(loja, depoisDe);
+        lidos.push(...leva.linhas);
+        depoisDe = leva.ultimoId;
+        if (leva.restam === 0 || leva.linhas.length === 0 || pararPesos.current) break;
+      }
+      setPesos(lidos);
+    } catch (err) {
+      setPesos(lidos.length > 0 ? lidos : null);
+      setResultadoDosPesos({ texto: err instanceof Error ? err.message : "Falha ao conferir o peso dos anúncios.", motivos: [] });
+    } finally {
+      setAndamentoDosPesos(null);
+    }
+  }
+
+  // Corrige, de 10 em 10, os anúncios com peso que não bate com o SKU.
+  async function corrigirOsPesos() {
+    if (lojaId === "" || !pesos) return;
+    const loja = lojaId;
+    const alvo = pesos.filter((p) => p.situacao === "errado" && p.novo !== null);
+    setConfirmandoPesos(false);
+    setResultadoDosPesos(null);
+    pararPesos.current = false;
+    let corrigidos = 0;
+    let vistos = 0;
+    const motivos = new Map<string, number>();
+    const certos = new Set<number>();
+    let falha: string | null = null;
+    try {
+      for (let i = 0; i < alvo.length && !pararPesos.current; i += 10) {
+        setAndamentoDosPesos(`Corrigindo o peso: ${vistos} de ${alvo.length}. Não feche esta tela.`);
+        const feitos = await corrigirPesos(
+          loja,
+          alvo.slice(i, i + 10).map((p) => p.entradaId)
+        );
+        for (const f of feitos) {
+          vistos++;
+          if (f.ok) {
+            corrigidos++;
+            certos.add(f.entradaId);
+          } else motivos.set(f.erro ?? "sem resposta", (motivos.get(f.erro ?? "sem resposta") ?? 0) + 1);
+        }
+      }
+    } catch (err) {
+      falha = err instanceof Error ? err.message : "Falha ao corrigir o peso.";
+    }
+    setAndamentoDosPesos(null);
+    setPesos((antes) => (antes ? antes.map((p) => (certos.has(p.entradaId) && p.novo ? { ...p, situacao: "certo" as const, pesoAtualGramas: p.novo.pesoGramas, medidasAtuais: p.novo.medidas, novo: null } : p)) : antes));
+    setResultadoDosPesos({
+      texto: `${corrigidos} de ${vistos} ficaram com o peso do SKU.` + (vistos < alvo.length ? ` Parei antes do fim: faltaram ${alvo.length - vistos}.` : "") + (falha ? ` ${falha}` : ""),
+      motivos: [...motivos.entries()].sort((a, b) => b[1] - a[1]),
+    });
   }
 
   // Acha no Mercado Livre os anúncios que nasceram e o painel anotou como falha.
@@ -278,6 +352,9 @@ export function Catalogos() {
     setPendencias(null);
     setAcerto(null);
     setConfirmandoCampanha(false);
+    setPesos(null);
+    setResultadoDosPesos(null);
+    setConfirmandoPesos(false);
     recarregarPendencias(nova);
     fecharEntrada();
     if (nova === "") {
@@ -1167,6 +1244,117 @@ export function Catalogos() {
               <div>
                 <strong>{acerto.texto}</strong>
                 {acerto.motivos.map(([motivo, quantos]) => (
+                  <div key={motivo}>
+                    <b>{quantos}</b> · {motivo}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {lojaId !== "" && historico.some((h) => h.resultado === "criado") && (
+        <div className="rp-cartao ex-rolagem">
+          <div className="ex-filtros">
+            <strong>O peso da embalagem bate com o SKU?</strong>
+            <button type="button" className="rp-botao" onClick={() => void conferirPesos()} disabled={andamentoDosPesos !== null || gravando}>
+              {pesos ? "Conferir de novo" : `Conferir os criados na ${lojaNome}`}
+            </button>
+            <span className="rp-mudo">
+              Compara o peso cadastrado em cada anúncio criado por aqui com o peso que está no SKU (18KG = 18 kg; a embalagem pode pesar até 20% a mais). Só leitura.
+            </span>
+          </div>
+          {andamentoDosPesos && (
+            <div className="rp-faixa rp-faixa-aviso ct-nota" role="status">
+              <div>
+                <strong>{andamentoDosPesos}</strong>
+                <div className="ex-filtros">
+                  <button type="button" className="rp-botao" onClick={() => (pararPesos.current = true)}>
+                    Parar depois desta leva
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+          {pesos &&
+            !andamentoDosPesos &&
+            (() => {
+              const errados = pesos.filter((p) => p.situacao === "errado");
+              const comConserto = errados.filter((p) => p.novo !== null);
+              const semConserto = errados.length - comConserto.length;
+              return (
+                <>
+                  <p className="ct-nota">
+                    {pesos.length} {pesos.length === 1 ? "anúncio conferido" : "anúncios conferidos"}: <b>{pesos.filter((p) => p.situacao === "certo").length}</b> com o peso do
+                    SKU, <b className={errados.length > 0 ? "rp-texto-ruim" : undefined}>{errados.length} com peso que não bate</b>,{" "}
+                    {pesos.filter((p) => p.situacao === "sem_peso_no_sku").length} com SKU que não diz o peso em kg (litros, metros)
+                    {pesos.some((p) => p.situacao === "nao_li") ? `, ${pesos.filter((p) => p.situacao === "nao_li").length} que não consegui ler` : ""}.
+                  </p>
+                  {comConserto.length > 0 &&
+                    (confirmandoPesos ? (
+                      <div className="rp-faixa rp-faixa-aviso ct-nota">
+                        <div>
+                          Vou trocar o peso e as medidas da embalagem de {comConserto.length === 1 ? "1 anúncio" : `${comConserto.length} anúncios`} da {lojaNome} pelo cadastro do
+                          grupo que bate com o SKU. Só esses campos mudam; preço, estoque e promoção ficam como estão. Com o peso certo o frete cobrado pode subir. Confirma?
+                          <div className="ex-filtros">
+                            <button type="button" className="rp-botao rp-botao-primario" onClick={() => void corrigirOsPesos()} disabled={gravando}>
+                              Sim, corrigir o peso
+                            </button>
+                            <button type="button" className="rp-botao" onClick={() => setConfirmandoPesos(false)}>
+                              Não
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="ex-filtros">
+                        <button type="button" className="rp-botao rp-botao-primario" onClick={() => setConfirmandoPesos(true)} disabled={gravando}>
+                          Corrigir o peso {comConserto.length === 1 ? "desse anúncio" : `desses ${comConserto.length} anúncios`} pelo SKU
+                        </button>
+                        {semConserto > 0 && (
+                          <span className="rp-mudo">
+                            {semConserto} {semConserto === 1 ? "fica" : "ficam"} de fora: nenhum anúncio do grupo tem o peso certo cadastrado pra esse SKU.
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  {errados.length > 0 && (
+                    <table className="ex-tabela ct-tabela">
+                      <thead>
+                        <tr>
+                          <th>Anúncio</th>
+                          <th>SKU</th>
+                          <th>Peso do SKU</th>
+                          <th>Cadastrado hoje</th>
+                          <th>Vai ficar</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {errados.slice(0, 60).map((p) => (
+                          <tr key={p.entradaId}>
+                            <td>{p.itemId}</td>
+                            <td>{p.sku ?? "—"}</td>
+                            <td>{peso(p.pesoDoSkuGramas)}</td>
+                            <td className="rp-texto-ruim">
+                              {peso(p.pesoAtualGramas)}
+                              {p.medidasAtuais ? ` · ${p.medidasAtuais}` : ""}
+                            </td>
+                            <td>{p.novo ? `${peso(p.novo.pesoGramas)} · ${p.novo.medidas}` : <span className="rp-mudo">ninguém do grupo tem o cadastro certo</span>}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                  {errados.length > 60 && <p className="rp-mudo ct-nota">Mostrando os 60 primeiros de {errados.length}.</p>}
+                </>
+              );
+            })()}
+          {resultadoDosPesos && !andamentoDosPesos && (
+            <div className="rp-faixa rp-faixa-ok ct-nota" role="status">
+              <div>
+                <strong>{resultadoDosPesos.texto}</strong>
+                {resultadoDosPesos.motivos.map(([motivo, quantos]) => (
                   <div key={motivo}>
                     <b>{quantos}</b> · {motivo}
                   </div>

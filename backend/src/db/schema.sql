@@ -2602,3 +2602,20 @@ CREATE TABLE IF NOT EXISTS catalogo_entradas (
   criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_catalogo_entradas_loja ON catalogo_entradas (loja_id, criado_em DESC);
+
+-- Catálogos: correção do peso da embalagem dos anúncios criados pelo módulo,
+-- pelo peso que está no SKU (13/12/2026). Uma linha por anúncio mexido.
+CREATE TABLE IF NOT EXISTS catalogo_pesos_historico (
+  id SERIAL PRIMARY KEY,
+  loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,
+  sku TEXT,
+  antes TEXT,
+  depois TEXT,
+  resultado TEXT NOT NULL,
+  detalhe TEXT,
+  usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+  usuario_nome TEXT,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_catalogo_pesos_historico_loja ON catalogo_pesos_historico (loja_id, criado_em DESC);

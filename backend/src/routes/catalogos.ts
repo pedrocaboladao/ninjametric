@@ -13,6 +13,8 @@ import {
   pendenciasDasEntradas,
   reconhecerEntradasPelaMetade,
   colocarNaCampanhaOsDeFora,
+  conferirPesosDosCriados,
+  corrigirPesosDosCriados,
 } from "../services/catalogosService";
 
 // Catálogos: páginas de catálogo em que o grupo vende e a loja ainda não, com
@@ -153,6 +155,34 @@ catalogosRouter.post("/pendencias/campanha", async (req, res) => {
     res.json(await colocarNaCampanhaOsDeFora(req.usuario!, lojaId, req.body?.depoisDe));
   } catch (err) {
     falhou(res, err, "Falha ao colocar os anúncios na campanha.");
+  }
+});
+
+// Uma leva da conferência do peso da embalagem dos anúncios criados por aqui,
+// contra o peso que está no SKU. Só leitura.
+catalogosRouter.get("/pesos", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.query.lojaId);
+  if (lojaId === null) return;
+  try {
+    res.json(await conferirPesosDosCriados(lojaId, req.query.depoisDe));
+  } catch (err) {
+    falhou(res, err, "Falha ao conferir o peso dos anúncios criados.");
+  }
+});
+
+// Troca peso e medidas da embalagem de até 10 anúncios criados por aqui pelo
+// cadastro do grupo que bate com o SKU. Com confirmação e histórico.
+catalogosRouter.post("/pesos/corrigir", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  if (req.body?.confirmacao !== "CORRIGIR") {
+    res.status(400).json({ error: "Falta a confirmação." });
+    return;
+  }
+  try {
+    res.json(await corrigirPesosDosCriados(req.usuario!, lojaId, req.body?.entradas));
+  } catch (err) {
+    falhou(res, err, "Falha ao corrigir o peso dos anúncios.");
   }
 });
 
