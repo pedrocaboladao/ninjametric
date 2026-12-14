@@ -536,3 +536,104 @@ export async function ajustarPrecoDoPedido(
   resposta.diferenca = Number((conferir - totalAntes).toFixed(2));
   return resposta;
 }
+
+export interface ContatoDoPedidoTrocado {
+  simulacao: boolean;
+  pedidoId: number;
+  numero: string;
+  data: string;
+  total: number;
+  contatoAntes: { id: number | null; nome: string };
+  contatoDepois: { id: number | null; nome: string };
+  conferido: boolean;
+  motivo?: string;
+}
+
+/**
+ * Troca o cliente de um pedido JA lancado, sem mexer em mais nada.
+ *
+ * Existe por causa da Catedral (12/2026): o papel da CATEDRAL FERRAMENTAS caia
+ * na CATEDRAL IMPERMEABILIZANTES porque o CNPJ dela nao estava no leitor, e de
+ * 20/10 a 13/12 foram 87 pedidos cobrados da empresa errada. O dono escolheu
+ * corrigir o pedido no lugar: mesma data, mesmos itens, so o contato muda —
+ * assim o total de cada mes nao se move e o estoque nao sai de novo.
+ *
+ * Mesmo caminho de `ajustarPrecoDoPedido`, pelo mesmo motivo: o PUT reescreve o
+ * pedido inteiro, entao os itens vao com o `id` da linha e o `produto.id`
+ * originais (sem eles o Bling refaz a saida de estoque ou zera o CMV), e
+ * situacao e categoria voltam como estavam.
+ *
+ * Le de volta e so devolve `conferido: true` quando o contato e o novo e o
+ * numero, a data, os itens e o total continuam os mesmos.
+ */
+export async function trocarContatoDoPedido(
+  id: number,
+  contatoId: number,
+  simulacao = true
+): Promise<ContatoDoPedidoTrocado> {
+  if (!Number.isInteger(id) || id <= 0) throw new Error("Id do pedido invalido.");
+  if (!Number.isInteger(contatoId) || contatoId <= 0) throw new Error("Contato invalido.");
+
+  const { data: p } = await get<{ data: Record<string, unknown> }>(`/pedidos/vendas/${id}`);
+  const itens = (p.itens as Array<Record<string, unknown>> | undefined) ?? [];
+  if (!itens.length) throw new Error("O pedido veio sem itens.");
+  const contato = (p.contato as { id?: number; nome?: string } | undefined) ?? {};
+  const somar = (xs: Array<Record<string, unknown>>) =>
+    Number(xs.reduce((s, i) => s + Number(i.quantidade ?? 0) * Number(i.valor ?? 0), 0).toFixed(2));
+  const total = somar(itens);
+
+  const resposta: ContatoDoPedidoTrocado = {
+    simulacao,
+    pedidoId: id,
+    numero: String(p.numero ?? ""),
+    data: String(p.data ?? ""),
+    total,
+    contatoAntes: { id: contato.id ?? null, nome: String(contato.nome ?? "") },
+    contatoDepois: { id: contatoId, nome: "" },
+    conferido: false,
+  };
+  if (contato.id === contatoId) {
+    resposta.contatoDepois = resposta.contatoAntes;
+    resposta.conferido = true;
+    resposta.motivo = "O pedido ja esta nesse contato.";
+    return resposta;
+  }
+  if (simulacao) return resposta;
+
+  await escreverPedido(
+    `/pedidos/vendas/${id}`,
+    {
+      data: p.data,
+      numeroLoja: p.numeroLoja,
+      observacoes: p.observacoes,
+      contato: { id: contatoId },
+      situacao: p.situacao,
+      categoria: p.categoria,
+      itens: itens.map((i) => ({
+        id: i.id,
+        produto: i.produto,
+        codigo: i.codigo,
+        descricao: i.descricao,
+        unidade: i.unidade,
+        quantidade: Number(i.quantidade ?? 0),
+        valor: Number(i.valor ?? 0),
+        desconto: i.desconto ?? 0,
+      })),
+    },
+    "put"
+  );
+
+  const { data: d } = await get<{ data: Record<string, unknown> }>(`/pedidos/vendas/${id}`);
+  const depois = (d.itens as Array<Record<string, unknown>> | undefined) ?? [];
+  const cDepois = (d.contato as { id?: number; nome?: string } | undefined) ?? {};
+  resposta.contatoDepois = { id: cDepois.id ?? null, nome: String(cDepois.nome ?? "") };
+  const falhas: string[] = [];
+  if (cDepois.id !== contatoId) falhas.push("o contato nao mudou");
+  if (String(d.numero ?? "") !== resposta.numero) falhas.push(`o numero virou ${String(d.numero ?? "")}`);
+  if (String(d.data ?? "") !== resposta.data) falhas.push(`a data virou ${String(d.data ?? "")}`);
+  if (depois.length !== itens.length) falhas.push(`${depois.length} itens em vez de ${itens.length}`);
+  if (Math.abs(somar(depois) - total) > 0.02) falhas.push(`total ${somar(depois)} em vez de ${total}`);
+  resposta.conferido = falhas.length === 0;
+  if (falhas.length) resposta.motivo = falhas.join("; ");
+  return resposta;
+}
