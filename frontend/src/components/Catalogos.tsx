@@ -1262,7 +1262,7 @@ export function Catalogos() {
               {pesos ? "Conferir de novo" : `Conferir os criados na ${lojaNome}`}
             </button>
             <span className="rp-mudo">
-              Compara o peso cadastrado em cada anúncio criado por aqui com o peso que está no SKU (18KG = 18 kg; a embalagem pode pesar até 20% a mais). Só leitura.
+              Compara o peso cadastrado em cada anúncio criado por aqui com o peso que está no SKU (18KG ou 18L = 18 kg; a embalagem pode pesar até 20% a mais). Só leitura.
             </span>
           </div>
           {andamentoDosPesos && (
@@ -1288,7 +1288,7 @@ export function Catalogos() {
                   <p className="ct-nota">
                     {pesos.length} {pesos.length === 1 ? "anúncio conferido" : "anúncios conferidos"}: <b>{pesos.filter((p) => p.situacao === "certo").length}</b> com o peso do
                     SKU, <b className={errados.length > 0 ? "rp-texto-ruim" : undefined}>{errados.length} com peso que não bate</b>,{" "}
-                    {pesos.filter((p) => p.situacao === "sem_peso_no_sku").length} com SKU que não diz o peso em kg (litros, metros)
+                    {pesos.filter((p) => p.situacao === "sem_peso_no_sku").length} com SKU que não diz quilo nem litro (metros, ml)
                     {pesos.some((p) => p.situacao === "nao_li") ? `, ${pesos.filter((p) => p.situacao === "nao_li").length} que não consegui ler` : ""}.
                   </p>
                   {comConserto.length > 0 &&

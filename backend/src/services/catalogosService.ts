@@ -590,13 +590,18 @@ export interface MargemDaEntrada {
 //   entre os anúncios do grupo com o mesmo SKU e o peso batendo.
 // - Se o anúncio copiado já bate, nada muda. Se não bate e ninguém do grupo
 //   tem o cadastro certo, o anúncio NÃO é criado.
-// - SKU sem peso em kg (litros, metros) fica como antes: vale o do copiado.
+// - Litro conta como quilo (regra do dono, 13/12/2026): 18L = 18 kg, 45L =
+//   45 kg, com a mesma folga do kg.
+// - SKU sem quilo nem litro (metros, ml, gramas) fica como antes: vale o do
+//   copiado.
 const PESO_MINIMO_SOBRE_O_SKU = 0.97;
 const PESO_MAXIMO_SOBRE_O_SKU = 1.2;
 const ANUNCIOS_POR_LOJA_NA_BUSCA_DE_EMBALAGEM = 6;
+// "ML" não entra: o número tem que vir colado na unidade, e em "900ML" não vem.
+const UNIDADE_DE_PESO = "(?:KG|L|LT|LTS|LITROS?)";
 
 function pesoDoSkuEmGramas(sku: string | null): number | null {
-  const achado = /(?:^|-)(\d+(?:\.\d+)?)KG(?:-|$)/i.exec(sku ?? "");
+  const achado = new RegExp(`(?:^|-)(\\d+(?:\\.\\d+)?)${UNIDADE_DE_PESO}(?:-|$)`, "i").exec(sku ?? "");
   const kg = achado ? Number(achado[1]) : NaN;
   return Number.isFinite(kg) && kg > 0 ? Math.round(kg * 1000) : null;
 }
@@ -606,7 +611,7 @@ function pesoDoSkuEmGramas(sku: string | null): number | null {
 // quando depois do peso vem uma palavra só (a cor): SKU de kit, como
 // "SELATURBO-18KG-50M-BROXA-CERAMICA", não divide embalagem com ninguém.
 function produtoDoSku(sku: string): string {
-  const achado = /^(.*?\d+(?:\.\d+)?KG)(?:-[^-]+)?$/i.exec(sku);
+  const achado = new RegExp(`^(.*?\\d+(?:\\.\\d+)?${UNIDADE_DE_PESO})(?:-[^-]+)?$`, "i").exec(sku);
   return normalizarSku(achado ? achado[1] : sku);
 }
 
@@ -1202,8 +1207,8 @@ export interface PesoConferido {
   entradaId: number;
   itemId: string;
   sku: string | null;
-  // certo: bate com o SKU · errado: não bate · sem_peso_no_sku: SKU em litros,
-  // metros etc. · nao_li: o Mercado Livre não devolveu o anúncio
+  // certo: bate com o SKU · errado: não bate · sem_peso_no_sku: SKU sem quilo
+  // nem litro (metros etc.) · nao_li: o Mercado Livre não devolveu o anúncio
   situacao: "certo" | "errado" | "sem_peso_no_sku" | "nao_li";
   pesoDoSkuGramas: number | null;
   pesoAtualGramas: number | null;
@@ -1332,7 +1337,7 @@ export async function corrigirPesosDosCriados(usuario: { id: number; nome: strin
       if (item.status === "closed") return falha("O anúncio está encerrado.");
       const sku = extrairSkuDoItem(item) ?? r.sku;
       const gramas = pesoDoSkuEmGramas(sku);
-      if (gramas === null || !sku) return falha("O SKU não diz o peso em kg.");
+      if (gramas === null || !sku) return falha("O SKU não diz o peso (kg ou litro).");
       if (embalagemDoAnuncio(item, lojaId, gramas)) return { entradaId, itemId: r.item_id, ok: true, acao: "igual", erro: null };
       const nova = await acharEmbalagemNoGrupo(sku, gramas);
       if (!nova) return falha("Nenhum anúncio do grupo com esse SKU tem peso e medidas batendo com o SKU.");
