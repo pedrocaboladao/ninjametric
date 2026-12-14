@@ -25,6 +25,7 @@ import {
 } from "../services/fabricaProdutoApelidosService";
 import {
   importarPlanilhaVendas,
+  moverVendaImportada,
   skusFaltando,
   clientesFaltando,
 } from "../services/fabricaImportarVendasService";
@@ -1114,6 +1115,21 @@ fabricaPedidosRouter.post("/vendas-planilha", async (req, res) => {
 // Lanca de verdade o que a conferencia marcou como pronto. Linha com problema
 // nao entra: o operador cadastra o que falta e sobe de novo, e o que ja entrou
 // e reconhecido pelo numero do pedido e nao duplica.
+// Passa a venda de um pedido do Bling (pelo numero) para outro cliente do site,
+// levando os itens com o custo gravado. Par de POST /fabrica-bling/pedidos/:id/contato.
+// Nasce em simulacao; grava com `simular: false`.
+fabricaPedidosRouter.post("/vendas-importadas/:documento/cliente", async (req, res) => {
+  const clienteId = Number((req.body ?? {}).clienteId);
+  if (!Number.isInteger(clienteId) || clienteId <= 0) {
+    return res.status(400).json({ error: "Informe o clienteId do site." });
+  }
+  try {
+    res.json(await moverVendaImportada(String(req.params.documento), clienteId, (req.body ?? {}).simular !== false));
+  } catch (err) {
+    erro(res, err, "Falha ao mover a venda de cliente.");
+  }
+});
+
 fabricaPedidosRouter.post("/vendas-planilha/importar", async (req, res) => {
   const texto = typeof req.body?.texto === "string" ? req.body.texto : "";
   const origem =

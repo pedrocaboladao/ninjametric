@@ -22,6 +22,7 @@ import {
   pedidoCru,
   criarPedidoVenda,
   ajustarPrecoDoPedido,
+  trocarContatoDoPedido,
 } from "../services/blingPedidosService";
 import {
   puxarContatos,
@@ -1262,6 +1263,22 @@ fabricaBlingRouter.post("/pedidos/:id/precos", async (req, res) => {
     res.json(await ajustarPrecoDoPedido(id, ajustes, b.simular !== false));
   } catch (err) {
     erro(res, err, "Falha ao ajustar o preço do pedido.");
+  }
+});
+
+// Troca o cliente de um pedido ja lancado (mesma data, mesmos itens). Nasce em
+// simulacao; grava com `simular: false`. O id e o do Bling, nao o numero.
+fabricaBlingRouter.post("/pedidos/:id/contato", async (req, res) => {
+  const id = Number(req.params.id);
+  const contatoId = Number((req.body ?? {}).contatoId);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Id inválido." });
+  if (!Number.isInteger(contatoId) || contatoId <= 0) {
+    return res.status(400).json({ error: "Informe o contatoId do Bling." });
+  }
+  try {
+    res.json(await trocarContatoDoPedido(id, contatoId, (req.body ?? {}).simular !== false));
+  } catch (err) {
+    erro(res, err, "Falha ao trocar o cliente do pedido.");
   }
 });
 

@@ -245,3 +245,156 @@ export function skusFaltando(linhas: LinhaPlanilha[]): SkuFaltando[] {
   }
   return [...mapa.values()].sort((a, b) => b.valor - a.valor);
 }
+
+export interface VendaMovida {
+  simulacao: boolean;
+  documento: string;
+  linhas: number;
+  valor: number;
+  clienteAntes: number | null;
+  clienteDepois: number;
+  pedidoAntes: number | null;
+  pedidoDepois: number | null;
+  pedidoAntesApagado: boolean;
+  motivo?: string;
+}
+
+/**
+ * Passa uma venda importada do Bling (um numero de pedido) para outro cliente.
+ *
+ * Par de `trocarContatoDoPedido`, do caso da Catedral (12/2026): depois que o
+ * pedido troca de contato no Bling, o site precisa acompanhar, e reimportar nao
+ * resolve — a importacao pula a linha que ja entrou (`documento|sku`).
+ *
+ * A importacao junta num pedido do site todas as vendas do mesmo cliente no
+ * mesmo dia, e o item nao guarda o numero do Bling. Por isso cada linha de
+ * `fabrica_venda_importada` e casada com um item do pedido antigo pelo produto,
+ * quantidade e valor, e o item MUDA de pedido — nao e apagado e recriado: o
+ * custo gravado na venda e um fato e nao pode ser recalculado com o de hoje.
+ * O destino e o pedido importado do Bling do novo cliente no mesmo dia (criado
+ * se nao existir), e o pedido antigo que ficar vazio e apagado.
+ *
+ * Tudo numa transacao: ou a venda inteira muda de cliente, ou nada muda.
+ */
+export async function moverVendaImportada(
+  documento: string,
+  clienteId: number,
+  simulacao = true,
+  origem = "BLING"
+): Promise<VendaMovida> {
+  const doc = documento.trim();
+  if (!doc) throw new Error("Informe o numero do pedido.");
+  if (!Number.isInteger(clienteId) || clienteId <= 0) throw new Error("Cliente invalido.");
+
+  const db = await pool.connect();
+  try {
+    await db.query("BEGIN");
+    const { rows: vendas } = await db.query<{
+      id: number; cliente_id: number | null; pedido_id: number | null; data_venda: string;
+      sku: string | null; quantidade: string; valor: string;
+    }>(
+      `SELECT id, cliente_id, pedido_id, data_venda::text AS data_venda, sku, quantidade, valor
+         FROM fabrica_venda_importada
+        WHERE origem = $1 AND documento = $2
+        ORDER BY id
+        FOR UPDATE`,
+      [origem, doc]
+    );
+    if (!vendas.length) throw new Error(`O pedido ${doc} nao esta no site.`);
+    const cli = await db.query("SELECT 1 FROM fabrica_clientes WHERE id = $1", [clienteId]);
+    if (!cli.rowCount) throw new Error(`Cliente ${clienteId} nao existe no site.`);
+
+    const pedidos = [...new Set(vendas.map((v) => v.pedido_id))];
+    const datas = [...new Set(vendas.map((v) => v.data_venda))];
+    if (pedidos.length !== 1 || pedidos[0] === null || datas.length !== 1) {
+      throw new Error(`O pedido ${doc} esta espalhado em ${pedidos.length} pedidos do site; mexer a mao.`);
+    }
+    const pedidoAntes = pedidos[0];
+    const valor = Number(vendas.reduce((s, v) => s + Number(v.valor), 0).toFixed(2));
+    const resposta: VendaMovida = {
+      simulacao, documento: doc, linhas: vendas.length, valor,
+      clienteAntes: vendas[0].cliente_id, clienteDepois: clienteId,
+      pedidoAntes, pedidoDepois: null, pedidoAntesApagado: false,
+    };
+    if (vendas.every((v) => v.cliente_id === clienteId)) {
+      resposta.pedidoDepois = pedidoAntes;
+      resposta.motivo = "A venda ja esta nesse cliente.";
+      await db.query("ROLLBACK");
+      return resposta;
+    }
+
+    // casa cada linha importada com um item do pedido antigo
+    const { rows: itens } = await db.query<{
+      id: number; quantidade: string; preco_unitario: string; sku: string;
+    }>(
+      `SELECT i.id, i.quantidade, i.preco_unitario, p.sku
+         FROM fabrica_pedido_itens i JOIN fabrica_produtos p ON p.id = i.produto_id
+        WHERE i.pedido_id = $1
+        ORDER BY i.id`,
+      [pedidoAntes]
+    );
+    const norm = (s: string | null) => (s ?? "").toUpperCase().replace(/[^A-Z0-9.]/g, "");
+    const usados = new Set<number>();
+    const casados: number[] = [];
+    for (const v of vendas) {
+      const q = Number(v.quantidade);
+      const val = Number(v.valor);
+      const bate = (i: (typeof itens)[number]) =>
+        !usados.has(i.id) &&
+        Math.abs(Number(i.quantidade) - q) < 0.0005 &&
+        Math.abs(Number(i.preco_unitario) * q - val) <= 0.05;
+      const achado = itens.find((i) => bate(i) && norm(i.sku) === norm(v.sku)) ?? itens.find(bate);
+      if (!achado) {
+        throw new Error(`Nao achei no pedido ${pedidoAntes} do site o item ${v.sku} x${q} (R$ ${val}) da venda ${doc}.`);
+      }
+      usados.add(achado.id);
+      casados.push(achado.id);
+    }
+
+    const { rows: alvo } = await db.query<{ id: number }>(
+      `SELECT id FROM fabrica_pedidos
+        WHERE cliente_id = $1 AND data = $2::date AND observacao = $3
+        ORDER BY id LIMIT 1`,
+      [clienteId, datas[0], `Importado de planilha (${origem})`]
+    );
+    resposta.pedidoAntesApagado = casados.length === itens.length;
+    if (simulacao) {
+      resposta.pedidoDepois = alvo[0]?.id ?? null;
+      await db.query("ROLLBACK");
+      return resposta;
+    }
+
+    let destino = alvo[0]?.id;
+    if (!destino) {
+      const { rows } = await db.query<{ id: number }>(
+        `INSERT INTO fabrica_pedidos (cliente_id, data, status, observacao)
+         SELECT $1, data, status, observacao FROM fabrica_pedidos WHERE id = $2
+         RETURNING id`,
+        [clienteId, pedidoAntes]
+      );
+      destino = rows[0].id;
+    }
+    await db.query("UPDATE fabrica_pedido_itens SET pedido_id = $1 WHERE id = ANY($2::int[])", [destino, casados]);
+    await db.query(
+      "UPDATE fabrica_venda_importada SET cliente_id = $1, pedido_id = $2 WHERE id = ANY($3::int[])",
+      [clienteId, destino, vendas.map((v) => v.id)]
+    );
+    if (resposta.pedidoAntesApagado) {
+      // as outras vendas do dia ja sairam: o pedido antigo ficou sem item nenhum
+      const resto = await db.query(
+        "SELECT 1 FROM fabrica_venda_importada WHERE pedido_id = $1 LIMIT 1",
+        [pedidoAntes]
+      );
+      if (!resto.rowCount) await db.query("DELETE FROM fabrica_pedidos WHERE id = $1", [pedidoAntes]);
+      else resposta.pedidoAntesApagado = false;
+    }
+    resposta.pedidoDepois = destino;
+    await db.query("COMMIT");
+    return resposta;
+  } catch (err) {
+    await db.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    db.release();
+  }
+}
