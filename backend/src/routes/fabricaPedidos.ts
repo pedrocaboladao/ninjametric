@@ -9,6 +9,7 @@ import {
   listarReceberBling,
   atualizarContaReceber,
   baixarContaReceber,
+  lerContaReceberCru,
 } from "../services/blingContasService";
 import { contatoIdPorDocumento } from "../services/blingContatosService";
 import { listarClientes } from "../services/fabricaClientesService";
@@ -469,6 +470,55 @@ fabricaPedidosRouter.post("/titulos/:blingId/baixar", async (req, res) => {
 //
 // `atualizarContaReceber` ja manda so os campos documentados e confere lendo
 // de volta; aqui so falta a porta.
+// Le um titulo a receber do Bling cru, com as baixas (borderos). So leitura.
+fabricaPedidosRouter.get("/titulos/:blingId/cru", async (req, res) => {
+  const blingId = Number(req.params.blingId);
+  if (!Number.isInteger(blingId) || blingId <= 0)
+    return res.status(400).json({ error: "Id do título inválido." });
+  try {
+    res.json(await lerContaReceberCru(blingId));
+  } catch (err) {
+    erro(res, err, "Falha ao ler o título.");
+  }
+});
+
+// Cria UM titulo a receber avulso, com o valor que se manda.
+//
+// Existe pro acerto de 14/12/2026: as vendas da Catedral Ferramentas estavam
+// nos titulos diarios da Catedral Impermeabilizantes e precisavam de titulo
+// proprio, um por dia, com o mesmo valor que saiu do titulo da Imper. O
+// `receita-uma` nao serve: ele soma as vendas do periodo inteiro da loja.
+// Nasce em simulacao; grava com `simular:false`. A categoria, quando vem, e
+// conferida lendo de volta (`criarContaReceber`).
+fabricaPedidosRouter.post("/titulos/avulso", async (req, res) => {
+  const b = req.body ?? {};
+  const contatoId = Number(b.contatoId);
+  const valor = Number(b.valor);
+  const vencimento = String(b.vencimento ?? "");
+  const historico = typeof b.historico === "string" ? b.historico.trim() : "";
+  const categoriaId = Number(b.categoriaId ?? 0);
+  if (!Number.isInteger(contatoId) || contatoId <= 0)
+    return res.status(400).json({ error: "Informe o contato do Bling." });
+  if (!Number.isFinite(valor) || valor <= 0) return res.status(400).json({ error: "Valor inválido." });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(vencimento))
+    return res.status(400).json({ error: "Vencimento como AAAA-MM-DD." });
+  if (!historico) return res.status(400).json({ error: "Informe o histórico." });
+  const dados = {
+    contatoId,
+    valor: Number(valor.toFixed(2)),
+    vencimento,
+    historico,
+    categoriaId: Number.isInteger(categoriaId) && categoriaId > 0 ? categoriaId : undefined,
+  };
+  if (b.simular !== false) return res.json({ simulado: true, ...dados });
+  try {
+    const criado = await criarContaReceber(dados);
+    res.json({ simulado: false, id: criado.id, ...dados });
+  } catch (err) {
+    erro(res, err, "Falha ao criar o título.");
+  }
+});
+
 fabricaPedidosRouter.put("/titulos/:blingId/valor", async (req, res) => {
   const blingId = Number(req.params.blingId);
   const valor = Number((req.body ?? {}).valor);
