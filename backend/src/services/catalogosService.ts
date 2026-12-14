@@ -3,7 +3,7 @@ import { pool } from "../db/pool";
 import { listLojas, getValidAccessToken } from "./tokenStore";
 import { listarProdutos } from "./produtosService";
 import { normalizarSku } from "./financeiroService";
-import { listarAnunciosDeCatalogoAtivos, getTaxaMlParaPreco, getFreteEstimadoPreVenda } from "./mercadoLivreApi";
+import { listarAnunciosDeCatalogoAtivos, buscarAnunciosAtivosDaLoja, getTaxaMlParaPreco, getFreteEstimadoPreVenda } from "./mercadoLivreApi";
 import { getItemFullComToken, extrairSkuDoItem } from "./mercadoLivreItems";
 import { publicarNoCatalogo } from "./clonarAnuncioService";
 import { aplicarPrecos, calcularMargens } from "./centralPromocoesService";
@@ -285,6 +285,7 @@ const TEXTO_DA_EMBALAGEM = "O anúncio copiado não tem peso e medidas da embala
 
 function lerRecusa(detalhe: string): { tipo: TipoDeRecusa; texto: string } {
   if (/seller\.optin\.fake|não deixa esta loja entrar/.test(detalhe)) return { tipo: "bloqueio", texto: TEXTO_DO_BLOQUEIO };
+  if (/^Não achei no grupo um anúncio/.test(detalhe)) return { tipo: "embalagem", texto: detalhe.slice(0, 260) };
   if (/missing\.seller\.package\.dimensions|peso e medidas da embalagem/.test(detalhe)) return { tipo: "embalagem", texto: TEXTO_DA_EMBALAGEM };
   if (/margem estimada/i.test(detalhe)) return { tipo: "margem", texto: "A margem estimada no preço da tabela é negativa." };
   return { tipo: "outro", texto: detalhe.slice(0, 200) };
@@ -570,6 +571,137 @@ export interface MargemDaEntrada {
   imposto: number;
   margem: number | null;
   percentual: number | null;
+  // Peso da embalagem com que o anúncio novo vai nascer, quando o SKU diz o
+  // peso (ver "Peso da embalagem pelo SKU"); null = vai o do anúncio copiado.
+  pesoPeloSkuGramas: number | null;
+}
+
+// ---------------------------------------------------------------------------
+// Peso da embalagem pelo SKU
+// ---------------------------------------------------------------------------
+// Regra do dono (13/12/2026): "o peso dos produtos está no SKU" e "não posso
+// cair no peso errado". Na primeira entrada em massa o anúncio novo copiava o
+// peso do anúncio de outra loja, e dos 540 criados com peso no SKU, 304
+// nasceram com peso que não batia (RESIFLEX-18KG com 4,2 kg, INGAFLEX-18KG com
+// 2,7 kg, PEDRAREVCOLLOR-20KG com 101 g): frete e margem estimados por baixo.
+// - O peso do SKU é o do produto (18KG = 18 kg); a embalagem pesa um pouco
+//   mais. Vale o cadastro entre 97% e 120% do peso do SKU.
+// - As medidas não estão no SKU: vêm, junto com o peso, do cadastro mais comum
+//   entre os anúncios do grupo com o mesmo SKU e o peso batendo.
+// - Se o anúncio copiado já bate, nada muda. Se não bate e ninguém do grupo
+//   tem o cadastro certo, o anúncio NÃO é criado.
+// - SKU sem peso em kg (litros, metros) fica como antes: vale o do copiado.
+const PESO_MINIMO_SOBRE_O_SKU = 0.97;
+const PESO_MAXIMO_SOBRE_O_SKU = 1.2;
+const ANUNCIOS_POR_LOJA_NA_BUSCA_DE_EMBALAGEM = 6;
+
+function pesoDoSkuEmGramas(sku: string | null): number | null {
+  const achado = /(?:^|-)(\d+(?:\.\d+)?)KG(?:-|$)/i.exec(sku ?? "");
+  const kg = achado ? Number(achado[1]) : NaN;
+  return Number.isFinite(kg) && kg > 0 ? Math.round(kg * 1000) : null;
+}
+
+// O produto sem a cor: "RESIFLEX-18KG-BRANCO" -> "RESIFLEX-18KG". A cor não
+// muda a embalagem, então o que foi achado numa cor vale pras outras. Só vale
+// quando depois do peso vem uma palavra só (a cor): SKU de kit, como
+// "SELATURBO-18KG-50M-BROXA-CERAMICA", não divide embalagem com ninguém.
+function produtoDoSku(sku: string): string {
+  const achado = /^(.*?\d+(?:\.\d+)?KG)(?:-[^-]+)?$/i.exec(sku);
+  return normalizarSku(achado ? achado[1] : sku);
+}
+
+interface Embalagem {
+  pesoGramas: number;
+  peso: string;
+  altura: string;
+  largura: string;
+  comprimento: string;
+  // De que anúncio veio (serve também pra estimar o frete nesse peso).
+  lojaId: number;
+  itemId: string;
+}
+
+function embalagemDoAnuncio(
+  item: { id: string; attributes?: Array<{ id: string; value_name?: string | null }> },
+  lojaId: number,
+  gramasDoSku: number
+): Embalagem | null {
+  const texto = (id: string) => (item.attributes ?? []).find((a) => a.id === id)?.value_name?.trim() || null;
+  const peso = texto("SELLER_PACKAGE_WEIGHT");
+  const altura = texto("SELLER_PACKAGE_HEIGHT");
+  const largura = texto("SELLER_PACKAGE_WIDTH");
+  const comprimento = texto("SELLER_PACKAGE_LENGTH");
+  const pesoGramas = numeroDoAtributo(item.attributes ?? [], "SELLER_PACKAGE_WEIGHT");
+  if (!peso || !altura || !largura || !comprimento || pesoGramas === null) return null;
+  // O Mercado Livre devolve o peso em gramas ("18320 g"); em kg não é esperado.
+  if (!/\bg$/i.test(peso)) return null;
+  if (pesoGramas < gramasDoSku * PESO_MINIMO_SOBRE_O_SKU || pesoGramas > gramasDoSku * PESO_MAXIMO_SOBRE_O_SKU) return null;
+  return { pesoGramas, peso, altura, largura, comprimento, lojaId, itemId: item.id };
+}
+
+const embalagensAchadas = new Map<string, { em: number; valor: Embalagem | null }>();
+const VALIDADE_DA_EMBALAGEM_MS = 6 * 60 * 60 * 1000;
+const VALIDADE_DE_NAO_ACHEI_MS = 10 * 60 * 1000;
+
+// Procura nos anúncios ativos de todas as lojas do grupo, pelo SKU exato, o
+// cadastro de embalagem mais comum entre os que batem com o peso do SKU.
+async function acharEmbalagemNoGrupo(sku: string, gramasDoSku: number): Promise<Embalagem | null> {
+  const doProduto = embalagensAchadas.get(produtoDoSku(sku));
+  if (doProduto?.valor && Date.now() - doProduto.em < VALIDADE_DA_EMBALAGEM_MS) return doProduto.valor;
+  const chaveDoSku = `sku:${normalizarSku(sku)}`;
+  const doSku = embalagensAchadas.get(chaveDoSku);
+  if (doSku && Date.now() - doSku.em < VALIDADE_DE_NAO_ACHEI_MS) return doSku.valor;
+
+  const candidatas: Embalagem[] = [];
+  await emParalelo(await lojasDoMercadoLivre(), 5, async (loja) => {
+    try {
+      const ids = (await buscarAnunciosAtivosDaLoja(loja.id, loja.mlUserId, { sku })).slice(0, ANUNCIOS_POR_LOJA_NA_BUSCA_DE_EMBALAGEM);
+      for (const id of ids) {
+        try {
+          const item = await getItemFullComToken(loja.id, id);
+          // Só anúncio em que o SKU é o do anúncio inteiro (não o de uma cor de dentro).
+          if (normalizarSku(extrairSkuDoItem(item) ?? "") !== normalizarSku(sku)) continue;
+          const embalagem = embalagemDoAnuncio(item, loja.id, gramasDoSku);
+          if (embalagem) candidatas.push(embalagem);
+        } catch {
+          // anúncio que não deu pra ler não entra na conta
+        }
+      }
+    } catch {
+      // loja que não respondeu não entra na conta
+    }
+  });
+  const votos = new Map<string, { n: number; embalagem: Embalagem }>();
+  for (const c of candidatas) {
+    const chave = `${c.pesoGramas}|${c.altura}|${c.largura}|${c.comprimento}`;
+    const atual = votos.get(chave);
+    if (atual) atual.n++;
+    else votos.set(chave, { n: 1, embalagem: c });
+  }
+  const escolhida = [...votos.values()].sort((a, b) => b.n - a.n)[0]?.embalagem ?? null;
+  if (escolhida) embalagensAchadas.set(produtoDoSku(sku), { em: Date.now(), valor: escolhida });
+  else embalagensAchadas.set(chaveDoSku, { em: Date.now(), valor: null });
+  return escolhida;
+}
+
+// Com que embalagem o anúncio novo nasce. "trocar" = o cadastro do anúncio
+// copiado não bate com o SKU e vai o do grupo; "faltou" = não bate e ninguém do
+// grupo tem o cadastro certo (o anúncio não é criado).
+async function embalagemPeloSku(
+  itemDoModelo: { id: string; attributes?: Array<{ id: string; value_name?: string | null }> },
+  modeloLojaId: number,
+  sku: string | null
+): Promise<{ gramasDoSku: number | null; doModelo: boolean; trocar: Embalagem | null; faltou: boolean }> {
+  const gramasDoSku = pesoDoSkuEmGramas(sku);
+  if (gramasDoSku === null || !sku) return { gramasDoSku: null, doModelo: true, trocar: null, faltou: false };
+  if (embalagemDoAnuncio(itemDoModelo, modeloLojaId, gramasDoSku)) return { gramasDoSku, doModelo: true, trocar: null, faltou: false };
+  const trocar = await acharEmbalagemNoGrupo(sku, gramasDoSku);
+  return { gramasDoSku, doModelo: false, trocar, faltou: trocar === null };
+}
+
+function avisoDeEmbalagemQueFaltou(sku: string | null, gramasDoSku: number | null): string {
+  const kg = ((gramasDoSku ?? 0) / 1000).toLocaleString("pt-BR");
+  return `Não achei no grupo um anúncio de ${sku} com peso e medidas da embalagem batendo com o SKU (${kg} kg). Não criei o anúncio, pra ele não nascer com o peso errado.`;
 }
 
 // Margem estimada do anúncio novo num preço: custo da planilha, taxa do
@@ -584,17 +716,33 @@ async function margemEstimada(
 ): Promise<MargemDaEntrada> {
   const item = await getItemFullComToken(modelo.lojaId, modelo.itemId);
   const sku = extrairSkuDoItem(item);
+  // Se o anúncio novo vai nascer com a embalagem de outro anúncio do grupo (o
+  // peso do copiado não bate com o SKU), o frete estimado é o desse outro.
+  const embalagem = await embalagemPeloSku(item, modelo.lojaId, sku ?? null);
+  if (embalagem.faltou) throw new Error(avisoDeEmbalagemQueFaltou(sku ?? null, embalagem.gramasDoSku));
+  const freteDe = embalagem.trocar ? { lojaId: embalagem.trocar.lojaId, itemId: embalagem.trocar.itemId } : modelo;
   const produto = sku ? (await listarProdutos()).find((p) => normalizarSku(p.sku) === normalizarSku(sku)) : undefined;
   const custo = produto?.custo ?? null;
   const pagaFrete = item.shipping?.free_shipping && (!item.shipping.mode || item.shipping.mode === "me2");
   const [taxaMl, frete] = await Promise.all([
     getTaxaMlParaPreco(lojaId, item.category_id, tipo, preco),
-    pagaFrete ? getFreteEstimadoPreVenda(modelo.lojaId, modelo.itemId) : Promise.resolve(0),
+    pagaFrete ? getFreteEstimadoPreVenda(freteDe.lojaId, freteDe.itemId) : Promise.resolve(0),
   ]);
   const valorDoImposto = centavos(preco * (imposto / 100));
   const valorDoFrete = frete ?? 0;
   const margem = custo === null || taxaMl === null ? null : centavos(preco - custo - taxaMl - valorDoImposto - valorDoFrete);
-  return { preco, custo, taxaMl, frete: valorDoFrete, imposto: valorDoImposto, margem, percentual: margem === null ? null : (margem / preco) * 100 };
+  const pesoPeloSkuGramas =
+    embalagem.gramasDoSku === null ? null : (embalagem.trocar?.pesoGramas ?? (embalagem.doModelo ? numeroDoAtributo(item.attributes ?? [], "SELLER_PACKAGE_WEIGHT") : null));
+  return {
+    preco,
+    custo,
+    taxaMl,
+    frete: valorDoFrete,
+    imposto: valorDoImposto,
+    margem,
+    percentual: margem === null ? null : (margem / preco) * 100,
+    pesoPeloSkuGramas,
+  };
 }
 
 function lerTipo(valor: unknown): TipoDeAnuncio {
@@ -787,6 +935,28 @@ export async function entrarNoCatalogo(
       throw new Error(`O SKU ${skuDoModelo} não tem preço de Clássico na Tabela de Preços. Não criei o anúncio.`);
     }
 
+    // Peso da embalagem pelo SKU: o anúncio novo não nasce com peso que não bate.
+    const embalagem = await embalagemPeloSku(itemDoModelo, modelo.lojaId, skuDoModelo);
+    if (embalagem.faltou) {
+      const motivo = avisoDeEmbalagemQueFaltou(skuDoModelo, embalagem.gramasDoSku);
+      await gravarHistorico(usuario, lojaId, {
+        produtoId,
+        itemId: null,
+        titulo: itemDoModelo.title,
+        sku: skuDoModelo,
+        modelo,
+        tipo,
+        precoCheio,
+        precoPromocional,
+        promotionId,
+        entrouNaCampanha: false,
+        estoque,
+        resultado: "falhou",
+        detalhe: motivo,
+      });
+      throw new Error(motivo);
+    }
+
     const precoDoComprador = precoPromocional ?? precoCheio;
     const margem = await margemEstimada(lojaId, loja.imposto, modelo, tipo, precoDoComprador);
     if (margem.margem !== null && margem.margem < 0 && pedido.confirmouMargemNegativa !== true) {
@@ -800,7 +970,14 @@ export async function entrarNoCatalogo(
       const item = await getItemFullComToken(modelo.lojaId, modelo.itemId);
       titulo = item.title;
       sku = extrairSkuDoItem(item) ?? null;
-      criado = await publicarNoCatalogo(modelo.lojaId, modelo.itemId, lojaId, { listingType: tipo, preco: precoCheio, estoque });
+      criado = await publicarNoCatalogo(modelo.lojaId, modelo.itemId, lojaId, {
+        listingType: tipo,
+        preco: precoCheio,
+        estoque,
+        embalagem: embalagem.trocar
+          ? { peso: embalagem.trocar.peso, altura: embalagem.trocar.altura, largura: embalagem.trocar.largura, comprimento: embalagem.trocar.comprimento }
+          : undefined,
+      });
     } catch (err) {
       const cru = err instanceof Error ? err.message : "Falha ao criar o anúncio.";
       // Na tela e no começo do histórico vai o motivo em palavras simples; a

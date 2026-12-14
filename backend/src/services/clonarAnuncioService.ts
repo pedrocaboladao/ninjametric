@@ -1439,9 +1439,28 @@ export async function publicarNoCatalogo(
   lojaOrigemId: number,
   itemId: string,
   lojaDestinoId: number,
-  opcoes: { listingType: string; preco: number; estoque: number }
+  opcoes: {
+    listingType: string;
+    preco: number;
+    estoque: number;
+    // Peso e medidas da embalagem pra usar no lugar dos do anúncio copiado
+    // (textos como o Mercado Livre devolve: "18320 g", "29 cm").
+    embalagem?: { peso: string; altura: string; largura: string; comprimento: string };
+  }
 ): Promise<ResultadoClone> {
   const modelo = await getItemFullComToken(lojaOrigemId, itemId);
+  if (opcoes.embalagem) {
+    const daEmbalagem: Record<string, string> = {
+      SELLER_PACKAGE_WEIGHT: opcoes.embalagem.peso,
+      SELLER_PACKAGE_HEIGHT: opcoes.embalagem.altura,
+      SELLER_PACKAGE_WIDTH: opcoes.embalagem.largura,
+      SELLER_PACKAGE_LENGTH: opcoes.embalagem.comprimento,
+    };
+    modelo.attributes = [
+      ...(modelo.attributes ?? []).filter((a) => !(a.id in daEmbalagem)),
+      ...Object.entries(daEmbalagem).map(([id, value_name]) => ({ id, value_name })),
+    ];
+  }
   if (!modelo.catalog_listing || !modelo.catalog_product_id) {
     throw new Error("O anúncio usado de modelo não é mais um anúncio de catálogo. Atualize a lista e tente de novo.");
   }

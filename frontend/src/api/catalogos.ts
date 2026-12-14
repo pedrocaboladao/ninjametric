@@ -116,6 +116,8 @@ export interface MargemDaEntrada {
   imposto: number;
   margem: number | null;
   percentual: number | null;
+  // Peso da embalagem com que o anúncio novo vai nascer quando o SKU diz o peso; null = vai o do anúncio copiado.
+  pesoPeloSkuGramas: number | null;
 }
 
 export interface ResultadoDaEntrada {
