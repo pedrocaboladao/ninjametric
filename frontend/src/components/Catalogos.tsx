@@ -64,6 +64,13 @@ interface Lote {
   fora: Array<{ produtoId: string; sku: string | null; motivo: string }>;
   rodando: boolean;
   parou: boolean;
+  // O servidor do painel saiu do ar no meio (publicação): o lote espera ele voltar.
+  esperando?: boolean;
+}
+
+// O pedido não chegou ao painel, ou o painel estava reiniciando.
+function servidorFora(motivo: string): boolean {
+  return /^Erro 50[234]$/.test(motivo) || /failed to fetch|networkerror|load failed/i.test(motivo);
 }
 
 const NOME_DO_TIPO: Record<string, string> = { gold_special: "Clássico", gold_pro: "Premium" };
@@ -242,7 +249,9 @@ export function Catalogos() {
       setPendencias(r.pendencias);
       setAcerto({
         texto:
-          `Reconheci ${r.reconhecidas} ${r.reconhecidas === 1 ? "anúncio criado" : "anúncios criados"}.` +
+          (r.reconhecidas + r.adotadas === 0 && r.naoAchadas === 0
+            ? "Não achei nenhum anúncio criado sem anotação."
+            : `Anotei no histórico ${r.reconhecidas + r.adotadas} ${r.reconhecidas + r.adotadas === 1 ? "anúncio criado" : "anúncios criados"} que estavam sem anotação.`) +
           (r.naoAchadas > 0 ? ` ${r.naoAchadas} não apareceram na busca do Mercado Livre: tente de novo daqui a alguns minutos.` : ""),
         motivos: [],
       });
@@ -394,9 +403,42 @@ export function Catalogos() {
       estado.total = itens.length;
       setLote({ ...estado });
       let proximo = 0;
+      // Publicação no meio do lote reinicia o servidor: os pedidos voltam com
+      // "Erro 502" e o mapa do grupo some da memória. Em 14/12/2026 isso queimou
+      // 822 páginas da Hangar em um minuto. Agora o lote espera o servidor
+      // voltar e o mapa ficar pronto (pedir o mapa já põe ele pra montar) e
+      // segue. Vinte minutos sem voltar, para.
+      let voltando: Promise<boolean> | null = null;
+      const esperarOServidor = (): Promise<boolean> => {
+        if (!voltando) {
+          estado.esperando = true;
+          setLote({ ...estado, fora: [...estado.fora] });
+          voltando = (async () => {
+            const limite = Date.now() + 20 * 60 * 1000;
+            while (Date.now() < limite && !pararLote.current) {
+              await new Promise((r) => setTimeout(r, 10000));
+              try {
+                const m = await fetchMapa();
+                if (m.montadoEm !== null && m.montando === null) return true;
+              } catch {
+                // ainda fora do ar
+              }
+            }
+            return false;
+          })().finally(() => {
+            voltando = null;
+            estado.esperando = false;
+            setLote({ ...estado, fora: [...estado.fora] });
+          });
+        }
+        return voltando;
+      };
       const trabalhar = async () => {
         while (proximo < itens.length && !pararLote.current) {
           const it = itens[proximo++];
+          // Mapa ainda montando depois de um reinício: o pedido foi recusado
+          // antes de chegar ao Mercado Livre, então a mesma página é tentada de novo.
+          for (let tentativa = 0; ; tentativa++) {
           try {
             const r = await entrarNoCatalogo({
               lojaId: loja,
@@ -414,7 +456,25 @@ export function Catalogos() {
             if (r.entrouNaCampanha) estado.naCampanha++;
             setFeitas((antes) => ({ ...antes, [it.produtoId]: r }));
           } catch (err) {
-            estado.fora.push({ produtoId: it.produtoId, sku: it.sku, motivo: err instanceof Error ? err.message : "Falha ao entrar no catálogo." });
+            const motivo = err instanceof Error ? err.message : "Falha ao entrar no catálogo.";
+            if (/mapa dos catálogos do grupo ainda não foi montado/.test(motivo) && tentativa < 2) {
+              if (await esperarOServidor()) continue;
+              pararLote.current = true;
+            }
+            if (servidorFora(motivo)) {
+              // O pedido pode ter morrido no meio: não dá pra saber se o anúncio
+              // nasceu, então esta página NÃO é tentada de novo nesta rodada.
+              estado.fora.push({
+                produtoId: it.produtoId,
+                sku: it.sku,
+                motivo: "O servidor do painel reiniciou no meio desta página. Não tentei de novo agora, pra não arriscar anúncio repetido: ela volta na próxima rodada.",
+              });
+              if (!(await esperarOServidor())) pararLote.current = true;
+            } else {
+              estado.fora.push({ produtoId: it.produtoId, sku: it.sku, motivo });
+            }
+          }
+          break;
           }
           estado.feitos++;
           setLote({ ...estado, fora: [...estado.fora] });
@@ -839,7 +899,9 @@ export function Catalogos() {
             <div className={`rp-faixa ${lote.rodando ? "rp-faixa-aviso" : "rp-faixa-ok"} ct-nota`} role="status">
               <div>
                 <strong>
-                  {lote.rodando
+                  {lote.rodando && lote.esperando
+                    ? `O servidor do painel reiniciou. Esperando ele voltar pra continuar: ${lote.feitos} de ${lote.total}. Não feche esta tela.`
+                    : lote.rodando
                     ? `Criando os anúncios: ${lote.feitos} de ${lote.total}. Não feche esta tela.`
                     : lote.parou
                       ? `Parei em ${lote.feitos} de ${lote.total}.`
@@ -870,6 +932,16 @@ export function Catalogos() {
                   </div>
                 )}
               </div>
+            </div>
+          )}
+          {!lote?.rodando && (
+            <div className="ex-filtros ct-nota">
+              <button type="button" className="rp-botao ct-botao-pequeno" onClick={() => void reconhecer()} disabled={acertando !== null || gravando}>
+                Procurar anúncio que nasceu sem anotação
+              </button>
+              <span className="rp-mudo">
+                Use depois de um lote interrompido (publicação no meio, tela fechada): acha no Mercado Livre o anúncio criado que não ficou no histórico. Só leitura lá.
+              </span>
             </div>
           )}
         </div>

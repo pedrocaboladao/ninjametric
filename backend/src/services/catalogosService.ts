@@ -808,13 +808,13 @@ async function gravarHistorico(
     resultado: "criado" | "falhou";
     detalhe: string | null;
   }
-): Promise<void> {
+): Promise<number | null> {
   try {
-    await pool.query(
+    const { rows } = await pool.query<{ id: number }>(
       `INSERT INTO catalogo_entradas
         (loja_id, catalog_product_id, item_id, titulo, sku, referencia_loja_id, referencia_item_id, listing_type,
          preco_cheio, preco_promocional, promotion_id, entrou_na_campanha, estoque, resultado, detalhe, usuario_id, usuario_nome)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
       [
         lojaId,
         e.produtoId,
@@ -835,8 +835,10 @@ async function gravarHistorico(
         usuario.nome,
       ]
     );
+    return rows[0]?.id ?? null;
   } catch (err) {
     console.error("Catálogos: não consegui gravar o histórico da entrada:", err);
+    return null;
   }
 }
 
@@ -1008,6 +1010,26 @@ export async function entrarNoCatalogo(
     }
 
     // A partir daqui o anúncio existe: nada mais pode virar erro da operação.
+    // O histórico é anotado JÁ, antes da campanha (que espera 4 a 14 segundos):
+    // em 14/12/2026 uma publicação reiniciou o servidor no meio de um lote na
+    // Hangar e um anúncio nasceu sem ficar anotado em lugar nenhum. Assim, se o
+    // servidor cair nesse intervalo, o anúncio fica no histórico como criado e
+    // fora da campanha, e o quadro "Entradas que ficaram pela metade" resolve.
+    const anotacao = await gravarHistorico(usuario, lojaId, {
+      produtoId,
+      itemId: criado.novoItemId,
+      titulo,
+      sku,
+      modelo,
+      tipo,
+      precoCheio,
+      precoPromocional,
+      promotionId,
+      entrouNaCampanha: false,
+      estoque,
+      resultado: "criado",
+      detalhe: promotionId ? "O anúncio foi criado; a entrada na campanha não chegou a ser anotada (o servidor reiniciou no meio?)." : null,
+    });
     const avisos = [...(criado.avisos ?? [])];
     const lista = m.porPagina.get(produtoId) ?? [];
     lista.push({ lojaId, itemId: criado.novoItemId, preco: precoCheio, tipo, sku });
@@ -1037,21 +1059,29 @@ export async function entrarNoCatalogo(
       }
     }
 
-    await gravarHistorico(usuario, lojaId, {
-      produtoId,
-      itemId: criado.novoItemId,
-      titulo,
-      sku,
-      modelo,
-      tipo,
-      precoCheio,
-      precoPromocional,
-      promotionId,
-      entrouNaCampanha,
-      estoque,
-      resultado: "criado",
-      detalhe: avisos.length ? avisos.join(" | ").slice(0, 900) : null,
-    });
+    const detalheFinal = avisos.length ? avisos.join(" | ").slice(0, 900) : null;
+    if (anotacao !== null) {
+      await pool
+        .query(`UPDATE catalogo_entradas SET entrou_na_campanha = $2, detalhe = $3 WHERE id = $1`, [anotacao, entrouNaCampanha, detalheFinal])
+        .catch((err) => console.error("Catálogos: não consegui fechar o histórico da entrada:", err));
+    } else {
+      // A anotação de antes falhou: tenta a linha inteira de novo.
+      await gravarHistorico(usuario, lojaId, {
+        produtoId,
+        itemId: criado.novoItemId,
+        titulo,
+        sku,
+        modelo,
+        tipo,
+        precoCheio,
+        precoPromocional,
+        promotionId,
+        entrouNaCampanha,
+        estoque,
+        resultado: "criado",
+        detalhe: detalheFinal,
+      });
+    }
     return { itemId: criado.novoItemId, link: criado.permalink, entrouNaCampanha, avisos };
   } finally {
     emAndamento.delete(chave);
@@ -1095,7 +1125,18 @@ export async function pendenciasDasEntradas(lojaId: number): Promise<PendenciasD
 const ANTES_DA_ANOTACAO_MS = 5 * 60 * 1000;
 const DEPOIS_DA_ANOTACAO_MS = 60 * 1000;
 
-export async function reconhecerEntradasPelaMetade(lojaId: number): Promise<{ reconhecidas: number; naoAchadas: number; pendencias: PendenciasDasEntradas }> {
+// Também adota o anúncio que nasceu sem anotação NENHUMA: em 14/12/2026 uma
+// publicação reiniciou o servidor no meio de um lote na Hangar e dois anúncios
+// (os dois pedidos que estavam no ar) nasceram no Mercado Livre sem linha no
+// histórico. Só é adotado anúncio de catálogo da loja criado nas últimas 48h,
+// fora do histórico, numa página em que a loja não tem entrada anotada, com o
+// SKU na tabela e o preço com a cara do módulo (o de Clássico, ou até 21%
+// acima), e só se a loja teve entrada pelo módulo nessas 48h.
+const JANELA_DE_ADOCAO_MS = 48 * 60 * 60 * 1000;
+
+export async function reconhecerEntradasPelaMetade(
+  lojaId: number
+): Promise<{ reconhecidas: number; naoAchadas: number; adotadas: number; pendencias: PendenciasDasEntradas }> {
   const loja = (await lojasDoMercadoLivre()).find((l) => l.id === lojaId);
   if (!loja) throw new Error("Loja não encontrada no Mercado Livre.");
   const { rows } = await pool.query<{ id: number; catalog_product_id: string; listing_type: string | null; preco_cheio: string | null; sku: string | null; criado_em: Date }>(
@@ -1103,8 +1144,6 @@ export async function reconhecerEntradasPelaMetade(lojaId: number): Promise<{ re
      WHERE loja_id = $1 AND resultado = 'falhou' AND item_id IS NULL AND detalhe LIKE $2 ORDER BY id`,
     [lojaId, MARCA_PELA_METADE]
   );
-  if (rows.length === 0) return { reconhecidas: 0, naoAchadas: 0, pendencias: await pendenciasDasEntradas(lojaId) };
-
   const anuncios = await anunciosDaLojaAgora(lojaId, loja.mlUserId, true);
   const { rows: anotados } = await pool.query<{ item_id: string }>(`SELECT item_id FROM catalogo_entradas WHERE loja_id = $1 AND item_id IS NOT NULL`, [lojaId]);
   const usados = new Set(anotados.map((r) => r.item_id));
@@ -1141,7 +1180,63 @@ export async function reconhecerEntradasPelaMetade(lojaId: number): Promise<{ re
       }
     }
   }
-  return { reconhecidas, naoAchadas: rows.length - reconhecidas, pendencias: await pendenciasDasEntradas(lojaId) };
+  let adotadas = 0;
+  const desde = Date.now() - JANELA_DE_ADOCAO_MS;
+  const semAnotacao = anuncios.filter((a) => a.catalog_product_id && a.date_created && new Date(a.date_created).getTime() >= desde && !usados.has(a.id));
+  if (semAnotacao.length > 0) {
+    const { rows: ultimas } = await pool.query<{ promotion_id: string | null; usuario_id: number | null; usuario_nome: string | null }>(
+      `SELECT promotion_id, usuario_id, usuario_nome FROM catalogo_entradas
+       WHERE loja_id = $1 AND resultado = 'criado' AND criado_em > now() - interval '48 hours' ORDER BY id DESC LIMIT 1`,
+      [lojaId]
+    );
+    const { rows: paginasAnotadas } = await pool.query<{ catalog_product_id: string }>(
+      `SELECT DISTINCT catalog_product_id FROM catalogo_entradas WHERE loja_id = $1 AND resultado = 'criado'`,
+      [lojaId]
+    );
+    const comEntrada = new Set(paginasAnotadas.map((r) => r.catalog_product_id));
+    const ultima = ultimas[0];
+    if (ultima) {
+      const tabela = new Map((await listarProdutos()).map((p) => [normalizarSku(p.sku), p]));
+      for (const a of semAnotacao.slice(0, 30)) {
+        const pagina = a.catalog_product_id as string;
+        if (comEntrada.has(pagina)) continue;
+        try {
+          const item = await getItemFullComToken(lojaId, a.id);
+          const sku = extrairSkuDoItem(item) ?? null;
+          const classico = sku ? tabela.get(normalizarSku(sku))?.precoClassico : undefined;
+          if (!sku || !classico) continue;
+          if (item.price < classico - 0.005 || item.price > classico * 1.21 + 1) continue;
+          await pool.query(
+            `INSERT INTO catalogo_entradas
+              (loja_id, catalog_product_id, item_id, titulo, sku, listing_type, preco_cheio, preco_promocional, promotion_id,
+               entrou_na_campanha, estoque, resultado, detalhe, usuario_id, usuario_nome)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,false,$10,'criado',$11,$12,$13)`,
+            [
+              lojaId,
+              pagina,
+              a.id,
+              item.title,
+              sku,
+              item.listing_type_id,
+              item.price,
+              ultima.promotion_id ? classico : null,
+              ultima.promotion_id,
+              item.available_quantity,
+              "Anotado depois: o anúncio nasceu enquanto o servidor reiniciava e tinha ficado sem anotação. Está à venda pelo preço cheio, fora da campanha.",
+              ultima.usuario_id,
+              ultima.usuario_nome,
+            ]
+          );
+          comEntrada.add(pagina);
+          usados.add(a.id);
+          adotadas++;
+        } catch (err) {
+          console.error(`Catálogos: não consegui anotar o anúncio ${a.id} que estava sem histórico:`, err);
+        }
+      }
+    }
+  }
+  return { reconhecidas, naoAchadas: rows.length - reconhecidas, adotadas, pendencias: await pendenciasDasEntradas(lojaId) };
 }
 
 const POR_LEVA_NA_CAMPANHA = 20;

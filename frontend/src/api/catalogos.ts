@@ -224,7 +224,9 @@ export async function fetchPendencias(lojaId: number): Promise<PendenciasDasEntr
   return tratar(await fetch(`${BASE}/pendencias?lojaId=${lojaId}`, { credentials: "include" }));
 }
 
-export async function reconhecerPelaMetade(lojaId: number): Promise<{ reconhecidas: number; naoAchadas: number; pendencias: PendenciasDasEntradas }> {
+export async function reconhecerPelaMetade(
+  lojaId: number
+): Promise<{ reconhecidas: number; naoAchadas: number; adotadas: number; pendencias: PendenciasDasEntradas }> {
   return tratar(await fetch(`${BASE}/pendencias/reconhecer`, postar({ lojaId })));
 }
 
