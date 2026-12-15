@@ -112,6 +112,45 @@ export async function trocarSkus(
   );
 }
 
+export type SituacaoDoPeso = "certo" | "acima" | "abaixo" | "sem_peso" | "litro_pesado" | "sem_regra" | "nao_da";
+
+export interface PesoConferidoNoAnuncio {
+  itemId: string;
+  titulo: string | null;
+  sku: string | null;
+  situacao: SituacaoDoPeso;
+  pesoDoSkuGramas: number | null;
+  pesoAtualGramas: number | null;
+  medidasAtuais: string | null;
+  novo: { pesoGramas: number; medidas: string } | null;
+  problema: string | null;
+}
+
+export async function conferirPesos(lojaId: number, itens: string[]): Promise<PesoConferidoNoAnuncio[]> {
+  return tratar(
+    await fetch(`${API_BASE}/api/editar-anuncio/peso/conferir`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lojaId, itens }),
+    })
+  );
+}
+
+export async function corrigirPesos(
+  lojaId: number,
+  itens: { itemId: string; pesoVisto: number | null }[]
+): Promise<{ itemId: string; ok: boolean; erro: string | null }[]> {
+  return tratar(
+    await fetch(`${API_BASE}/api/editar-anuncio/peso`, {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lojaId, itens, confirmacao: "CORRIGIR" }),
+    })
+  );
+}
+
 export async function fetchHistoricoSku(): Promise<HistoricoSku[]> {
   return tratar(await fetch(`${API_BASE}/api/editar-anuncio/historico`, { credentials: "include" }));
 }

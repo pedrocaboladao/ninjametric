@@ -13,6 +13,7 @@ import {
   retratoDePrecos,
 } from "../services/editarAnuncioService";
 import { conferirSkusEmLote, trocarSkusEmLote } from "../services/editarSkuLoteService";
+import { conferirPesos, corrigirPesos } from "../services/editarPesoService";
 import { editarTextosRouter } from "./editarTextos";
 import { editarPrecoRouter } from "./editarPreco";
 
@@ -132,6 +133,31 @@ editarAnuncioRouter.put("/sku/lote", async (req, res) => {
     res.json(await trocarSkusEmLote(req.usuario!, lojaId, req.body?.linhas));
   } catch (err) {
     falhou(res, err, "Falha ao trocar os SKUs.");
+  }
+});
+
+// Aba SKU, modo "Peso da embalagem". Conferir é só leitura.
+editarAnuncioRouter.post("/peso/conferir", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  try {
+    res.json(await conferirPesos(lojaId, req.body?.itens));
+  } catch (err) {
+    falhou(res, err, "Falha ao conferir o peso.");
+  }
+});
+
+editarAnuncioRouter.put("/peso", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  if (req.body?.confirmacao !== "CORRIGIR") {
+    res.status(400).json({ error: "Falta a confirmação." });
+    return;
+  }
+  try {
+    res.json(await corrigirPesos(req.usuario!, lojaId, req.body?.itens));
+  } catch (err) {
+    falhou(res, err, "Falha ao corrigir o peso.");
   }
 });
 

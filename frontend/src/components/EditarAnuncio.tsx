@@ -14,6 +14,7 @@ import { fetchHistoricoFotos, type EstadoDasFotos, type HistoricoFotos } from ".
 import { EditarAnuncioTextos } from "./EditarAnuncioTextos";
 import { EditarAnuncioPreco } from "./EditarAnuncioPreco";
 import { EditarAnuncioSkuLote } from "./EditarAnuncioSkuLote";
+import { EditarAnuncioPesoLote } from "./EditarAnuncioPesoLote";
 import { EditarAnuncioFotos } from "./EditarAnuncioFotos";
 import "./Repricing.css";
 import "./EditarAnuncio.css";
@@ -80,6 +81,7 @@ export function EditarAnuncio() {
 
   const [aba, setAba] = useState<Aba>("sku");
   const [skuEmLote, setSkuEmLote] = useState(false);
+  const [pesoEmLote, setPesoEmLote] = useState(false);
   // As três abas de texto dividem um componente só, que fica montado (escondido)
   // enquanto a aba SKU está aberta: assim o que foi digitado não se perde na
   // troca de aba. "abaDeTexto" lembra qual delas mostrar.
@@ -379,15 +381,18 @@ export function EditarAnuncio() {
       )}
       {aviso && aba === "sku" && <div className="rp-faixa rp-faixa-ok">{aviso}</div>}
       {ocupado && <div className="rp-vazio">Aguarde…</div>}
-      {!anuncio && !ocupado && !erro && aba !== "preco" && !(aba === "sku" && skuEmLote) && <div className="rp-vazio">Escolha a loja e busque um anúncio para começar.</div>}
+      {!anuncio && !ocupado && !erro && aba !== "preco" && !(aba === "sku" && (skuEmLote || pesoEmLote)) && <div className="rp-vazio">Escolha a loja e busque um anúncio para começar.</div>}
 
       {aba === "sku" && (
         <div className="rp-filtros" role="tablist" aria-label="Quantos anúncios">
-          <button type="button" role="tab" aria-selected={!skuEmLote} className={skuEmLote ? "rp-chip" : "rp-chip rp-chip-ativo"} onClick={() => setSkuEmLote(false)}>
+          <button type="button" role="tab" aria-selected={!skuEmLote && !pesoEmLote} className={!skuEmLote && !pesoEmLote ? "rp-chip rp-chip-ativo" : "rp-chip"} onClick={() => { setSkuEmLote(false); setPesoEmLote(false); }}>
             Este anúncio
           </button>
-          <button type="button" role="tab" aria-selected={skuEmLote} className={skuEmLote ? "rp-chip rp-chip-ativo" : "rp-chip"} onClick={() => setSkuEmLote(true)}>
+          <button type="button" role="tab" aria-selected={skuEmLote} className={skuEmLote ? "rp-chip rp-chip-ativo" : "rp-chip"} onClick={() => { setSkuEmLote(true); setPesoEmLote(false); }}>
             Vários de uma vez
+          </button>
+          <button type="button" role="tab" aria-selected={pesoEmLote} className={pesoEmLote ? "rp-chip rp-chip-ativo" : "rp-chip"} onClick={() => { setPesoEmLote(true); setSkuEmLote(false); }}>
+            Peso da embalagem
           </button>
         </div>
       )}
@@ -402,6 +407,14 @@ export function EditarAnuncio() {
             lojaNome={lojas.find((l) => l.id === lojaId)?.nome ?? ""}
             aoGravar={recarregarHistorico}
           />
+        )}
+      </div>
+
+      <div style={aba === "sku" && pesoEmLote ? undefined : { display: "none" }}>
+        {lojaId === "" ? (
+          <div className="rp-vazio">Escolha a loja ali em cima para conferir o peso dos anúncios.</div>
+        ) : (
+          <EditarAnuncioPesoLote key={lojaId} lojaId={lojaId} lojaNome={lojas.find((l) => l.id === lojaId)?.nome ?? ""} />
         )}
       </div>
 
@@ -447,7 +460,7 @@ export function EditarAnuncio() {
         </div>
       )}
 
-      {anuncio && aba === "sku" && !skuEmLote && (
+      {anuncio && aba === "sku" && !skuEmLote && !pesoEmLote && (
         <div className="rp-cartao">
           <div className="ea-anuncio">
             {anuncio.foto && <img src={anuncio.foto} alt="" />}
