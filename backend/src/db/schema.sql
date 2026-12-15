@@ -2457,6 +2457,29 @@ CREATE TABLE IF NOT EXISTS anuncio_sku_historico (
   criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Cores (variações) tiradas de dentro de um anúncio pela aba SKU do "Editar
+-- anúncio" (editarVariacoesService.ts). "retrato" é a variação inteira como o
+-- Mercado Livre devolveu, gravada ANTES do pedido: tirar não tem volta (a cor
+-- posta de novo nasce com outro id). resultado: pedido | tirada | recusado |
+-- nao_saiu.
+CREATE TABLE IF NOT EXISTS anuncio_variacoes_historico (
+  id SERIAL PRIMARY KEY,
+  loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,
+  titulo TEXT,
+  variacao_id BIGINT NOT NULL,
+  nome TEXT,
+  sku TEXT,
+  estoque INTEGER,
+  vendidas INTEGER,
+  retrato JSONB NOT NULL,
+  resultado TEXT NOT NULL,
+  erro TEXT,
+  usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+  usuario_nome TEXT,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Trocas de fotos feitas pelo módulo "Editor de fotos" (API oficial do Mercado
 -- Livre). "antes" e "depois" guardam as fotos (id e endereço) e, em anúncio
 -- com variações, quais fotos cada variação mostrava: é o que a tela usa pra

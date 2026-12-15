@@ -31,6 +31,9 @@ export interface VariacaoEditavel {
   nome: string;
   sku: string | null;
   custo: number | null;
+  // Pra tela avisar antes de tirar uma cor (aba SKU, "Tirar cores").
+  estoque: number | null;
+  vendidas: number | null;
 }
 
 export interface AnuncioEditavel {
@@ -117,7 +120,14 @@ export async function buscarAnuncio(lojaId: number, entrada: string): Promise<An
 
   const variacoes = (item.variations ?? []).map((v) => {
     const sku = extrairSkuDoItem(v) ?? null;
-    return { id: v.id, nome: nomeDaVariacao(v), sku, custo: custoDe(sku) };
+    return {
+      id: v.id,
+      nome: nomeDaVariacao(v),
+      sku,
+      custo: custoDe(sku),
+      estoque: v.available_quantity ?? null,
+      vendidas: v.sold_quantity ?? null,
+    };
   });
   const sku = variacoes.length > 0 ? null : extrairSkuDoItem(item) ?? null;
 
