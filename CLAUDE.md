@@ -51,7 +51,7 @@ Em vigor desde 15/12/2026, por ordem do dono ("nas minhas 4 contas apenas eu pos
 
 - **Como funciona:** `middleware/lojasDoDono.ts` (`somenteDonoMudaNasLojasDele`), ligado em `index.ts` nas telas que alteram anúncio: Editar anúncio (SKU, peso, cores, título, preço), Editor de fotos, Excluir anúncios, Revisar anúncios, Central de Promoções, Promoções, Repricing e Clonar anúncio. `GET` passa sempre; `PUT`, `PATCH` e `DELETE` são barrados; `POST` é barrado, menos os que só leem (lista de cada tela no `index.ts`: conferir, margens, procurar, detalhes, moderados, preview).
 - **Vale pra todo mundo menos o `pedroca`,** admin incluído. Nem trocar SKU passa: o dono pediu leitura e mais nada.
-- **Pedido sem loja clara** (`lojaId` ausente, "todas" ou "minhas") é barrado pra quem tem acesso a alguma das 4 lojas. Melhor negar do que deixar passar uma mudança.
+- **Só as 4 lojas são travadas.** Em todas as outras lojas e telas quem tem acesso (o Hudson tem acesso a tudo, menos às 4 do dono) segue mexendo normalmente. Pedido sem loja clara ("todas", "minhas" ou só o id da campanha, como em Promoções) passa pelo middleware, e `resolverLojaFiltro` de `routes/promocoes.ts` tira as 4 lojas do alcance de quem muda: campanha ou oportunidade delas responde "sem acesso".
 - **Não cobre** Perguntas (responder e apagar), Controle de Ads, Contas e o resto que não mexe em anúncio. Se uma tela nova mexer em anúncio, ligue o middleware no `index.ts`.
 - Pra liberar algo de novo, tire a tela do `index.ts` ou acrescente o caminho na lista de leituras dela.
 

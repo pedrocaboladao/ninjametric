@@ -25,6 +25,8 @@ import {
   sairDaPromocao,
 } from "../services/promocoesOportunidadesService";
 import { temAcessoLoja, lojasEfetivas } from "../services/usuariosService";
+import { listLojas } from "../services/tokenStore";
+import { DONO_DAS_LOJAS, LOJAS_DO_DONO } from "../middleware/lojasDoDono";
 
 export const promocoesRouter = Router();
 
@@ -35,7 +37,24 @@ function erro(res: Response, err: unknown, fallback: string) {
 }
 
 // Mesmo padrão duplicado por arquivo do resto do sistema.
-function resolverLojaFiltro(req: Request, res: Response): { lojaId?: number; lojasPermitidas?: number[] } | null {
+async function resolverLojaFiltro(
+  req: Request,
+  res: Response
+): Promise<{ lojaId?: number; lojasPermitidas?: number[] } | null> {
+  const filtro = resolverLojaFiltroBase(req, res);
+  if (!filtro) return null;
+
+  // Regra do dono (middleware/lojasDoDono.ts): nas 4 lojas dele só ele muda.
+  // Os pedidos daqui nem sempre dizem a loja ("todas", "minhas" ou só o id da
+  // campanha), então quem muda (tudo que não é GET, fora as buscas que só leem)
+  // tem as lojas do dono tiradas do alcance: uma campanha delas dá "sem acesso".
+  const soLeitura = req.method === "GET" || /^\/(descobrir|oportunidades\/buscar)$/.test(req.path);
+  if (soLeitura || req.usuario!.username === DONO_DAS_LOJAS) return filtro;
+  const alcance = filtro.lojasPermitidas ?? (await listLojas()).map((l) => l.id);
+  return { ...filtro, lojasPermitidas: alcance.filter((id) => !LOJAS_DO_DONO.includes(id)) };
+}
+
+function resolverLojaFiltroBase(req: Request, res: Response): { lojaId?: number; lojasPermitidas?: number[] } | null {
   const lojaIdParam = req.query.lojaId;
   const usuario = req.usuario!;
 
@@ -59,7 +78,7 @@ function resolverLojaFiltro(req: Request, res: Response): { lojaId?: number; loj
 // lenta de propósito (concorrência baixa), por isso roda em segundo plano;
 // a rota só dispara e devolve na hora, o front consulta o progresso à parte.
 promocoesRouter.post("/descobrir", async (req, res) => {
-  const filtro = resolverLojaFiltro(req, res);
+  const filtro = await resolverLojaFiltro(req, res);
   if (!filtro) return;
   try {
     await iniciarDescobertaCampanhas(filtro.lojaId, filtro.lojasPermitidas);
@@ -74,7 +93,7 @@ promocoesRouter.get("/descobrir/status", async (_req, res) => {
 });
 
 promocoesRouter.get("/", async (req, res) => {
-  const filtro = resolverLojaFiltro(req, res);
+  const filtro = await resolverLojaFiltro(req, res);
   if (!filtro) return;
   try {
     res.json({ campanhas: await listarCampanhas(filtro.lojaId, filtro.lojasPermitidas) });
@@ -86,7 +105,7 @@ promocoesRouter.get("/", async (req, res) => {
 // Só apaga o rastreamento no painel — não mexe em nada real no Mercado
 // Livre. Usado pra limpar registros de teste/bugs já corrigidos.
 promocoesRouter.delete("/", async (req, res) => {
-  const filtro = resolverLojaFiltro(req, res);
+  const filtro = await resolverLojaFiltro(req, res);
   if (!filtro) return;
   try {
     const apagadas = await limparCampanhas(filtro.lojaId, filtro.lojasPermitidas);
@@ -99,7 +118,7 @@ promocoesRouter.delete("/", async (req, res) => {
 // Precisa vir ANTES de "/:id" abaixo — senão Express casa "/oportunidades"
 // com aquela rota primeiro (id="oportunidades", 400 antes de chegar aqui).
 promocoesRouter.delete("/oportunidades", async (req, res) => {
-  const filtro = resolverLojaFiltro(req, res);
+  const filtro = await resolverLojaFiltro(req, res);
   if (!filtro) return;
   try {
     const apagadas = await limparOportunidades(filtro.lojaId, filtro.lojasPermitidas);
@@ -115,7 +134,7 @@ promocoesRouter.delete("/:id", async (req, res) => {
     res.status(400).json({ error: "Parâmetros inválidos." });
     return;
   }
-  const filtro = resolverLojaFiltro(req, res);
+  const filtro = await resolverLojaFiltro(req, res);
   if (!filtro) return;
   try {
     await excluirCampanha(id, filtro.lojaId, filtro.lojasPermitidas);
@@ -289,7 +308,7 @@ promocoesRouter.post("/:id/recriar", async (req, res) => {
 // ver promocoesOportunidadesService. Nunca entra sozinho: "aprovar" é a
 // única rota que chama o Mercado Livre de verdade.
 promocoesRouter.post("/oportunidades/buscar", async (req, res) => {
-  const filtro = resolverLojaFiltro(req, res);
+  const filtro = await resolverLojaFiltro(req, res);
   if (!filtro) return;
   try {
     await iniciarBuscaOportunidades(filtro.lojaId, filtro.lojasPermitidas);
@@ -307,7 +326,7 @@ promocoesRouter.get("/oportunidades/buscar/status", async (_req, res) => {
 // "/oportunidades" com aquela rota primeiro (id="oportunidades", 400 antes
 // de chegar aqui).
 promocoesRouter.get("/oportunidades", async (req, res) => {
-  const filtro = resolverLojaFiltro(req, res);
+  const filtro = await resolverLojaFiltro(req, res);
   if (!filtro) return;
   try {
     res.json({ oportunidades: await listarOportunidades(filtro.lojaId, filtro.lojasPermitidas) });
@@ -322,7 +341,7 @@ promocoesRouter.post("/oportunidades/aprovar-varias", async (req, res) => {
     res.status(400).json({ error: "Lista de ids inválida." });
     return;
   }
-  const filtro = resolverLojaFiltro(req, res);
+  const filtro = await resolverLojaFiltro(req, res);
   if (!filtro) return;
   try {
     const resultados = await aprovarVariasOportunidades(ids, filtro.lojaId, filtro.lojasPermitidas);
@@ -344,7 +363,7 @@ promocoesRouter.post("/oportunidades/:id/aprovar", async (req, res) => {
     res.status(400).json({ error: "Preço inválido." });
     return;
   }
-  const filtro = resolverLojaFiltro(req, res);
+  const filtro = await resolverLojaFiltro(req, res);
   if (!filtro) return;
   try {
     await aprovarOportunidade(id, filtro.lojaId, filtro.lojasPermitidas, precoNum);
@@ -364,7 +383,7 @@ promocoesRouter.get("/oportunidades/:id/simular", async (req, res) => {
     res.status(400).json({ error: "Informe um preço válido." });
     return;
   }
-  const filtro = resolverLojaFiltro(req, res);
+  const filtro = await resolverLojaFiltro(req, res);
   if (!filtro) return;
   try {
     res.json(await simularMargem(id, preco, filtro.lojaId, filtro.lojasPermitidas));
@@ -379,7 +398,7 @@ promocoesRouter.post("/oportunidades/:id/sair", async (req, res) => {
     res.status(400).json({ error: "Parâmetros inválidos." });
     return;
   }
-  const filtro = resolverLojaFiltro(req, res);
+  const filtro = await resolverLojaFiltro(req, res);
   if (!filtro) return;
   try {
     await sairDaPromocao(id, filtro.lojaId, filtro.lojasPermitidas);
@@ -395,7 +414,7 @@ promocoesRouter.get("/oportunidades/:id/comparar", async (req, res) => {
     res.status(400).json({ error: "Parâmetros inválidos." });
     return;
   }
-  const filtro = resolverLojaFiltro(req, res);
+  const filtro = await resolverLojaFiltro(req, res);
   if (!filtro) return;
   try {
     res.json(await compararComVendaReal(id, filtro.lojaId, filtro.lojasPermitidas));
@@ -410,7 +429,7 @@ promocoesRouter.post("/oportunidades/:id/rejeitar", async (req, res) => {
     res.status(400).json({ error: "Parâmetros inválidos." });
     return;
   }
-  const filtro = resolverLojaFiltro(req, res);
+  const filtro = await resolverLojaFiltro(req, res);
   if (!filtro) return;
   try {
     await rejeitarOportunidade(id, filtro.lojaId, filtro.lojasPermitidas);

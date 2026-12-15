@@ -1,5 +1,4 @@
 import { Request, Response, NextFunction } from "express";
-import { temAcessoLoja } from "../services/usuariosService";
 
 // Regra do dono (15/12/2026): nas 4 lojas dele só ele muda alguma coisa. Pra
 // qualquer outro login (inclusive o Hudson e outros admins) fica liberada só a
@@ -8,9 +7,8 @@ import { temAcessoLoja } from "../services/usuariosService";
 // Vale por método: GET e HEAD passam sempre; PUT, PATCH e DELETE são sempre
 // barrados nessas lojas; POST é barrado, a não ser que o caminho esteja na lista
 // de POSTs que só leem (conferir, margens, procurar...) que cada tela informa.
-// Quando o pedido não diz de que loja é (ou diz "todas"/"minhas"), quem tem acesso
-// a alguma das 4 lojas é barrado também, por precaução: melhor negar do que deixar
-// passar uma mudança numa loja do dono.
+// Só as 4 lojas do dono são travadas: em todas as outras lojas e telas quem tem
+// acesso (o Hudson, por exemplo) segue mexendo normalmente.
 //
 // Pra liberar de novo alguma coisa, é só tirar a tela daqui (index.ts) ou
 // acrescentar o caminho na lista de leituras dela.
@@ -57,11 +55,11 @@ export function somenteDonoMudaNasLojasDele(leituras: RegExp[] = []) {
     }
 
     const { achou, ids } = numerosDeLoja(req);
-    const mexeNasDoDono = achou
-      ? ids.some((id) => LOJAS_DO_DONO.includes(id))
-      : LOJAS_DO_DONO.some((id) => temAcessoLoja(usuario, id));
-
-    if (mexeNasDoDono) {
+    // Pedido sem loja clara passa: as rotas já recusam quando falta a loja, e a de
+    // Promoções (que aceita "todas" e id de campanha) tira as lojas do dono do
+    // alcance dentro dela. Assim quem tem acesso a tudo, como o Hudson, continua
+    // mexendo normalmente em todas as outras lojas.
+    if (achou && ids.some((id) => LOJAS_DO_DONO.includes(id))) {
       res.status(403).json({
         error: "Nas lojas do dono só ele pode alterar. Para os outros fica liberada apenas a consulta.",
       });
