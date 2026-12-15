@@ -23,6 +23,7 @@ import {
   criarPedidoVenda,
   ajustarPrecoDoPedido,
   trocarContatoDoPedido,
+  removerItemDoPedido,
 } from "../services/blingPedidosService";
 import {
   puxarContatos,
@@ -1283,6 +1284,16 @@ fabricaBlingRouter.post("/pedidos/:id/contato", async (req, res) => {
 });
 
 // Lanca ou estorna a saida de estoque de um pedido. E dessa saida que sai o CMV.
+// Tira uma quantidade de um item do pedido (venda duplicada). Simula por padrao.
+// O id e o do Bling. Estoque a parte: estornar antes, lancar depois.
+fabricaBlingRouter.post("/pedidos/:id/remover-item", async (req, res) => {
+  const id = Number(req.params.id);
+  const b = req.body ?? {};
+  try {
+    res.json(await removerItemDoPedido(id, String(b.codigo ?? ""), Number(b.quantidade), b.simular !== false));
+  } catch (err) { erro(res, err, "Falha ao tirar o item do pedido."); }
+});
+
 fabricaBlingRouter.post("/pedidos/:id/estoque", async (req, res) => {
   const id = Number(req.params.id);
   const acao = (req.body ?? {}).acao === "estornar" ? "estornar" : "lancar";

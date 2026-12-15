@@ -637,3 +637,102 @@ export async function trocarContatoDoPedido(
   if (falhas.length) resposta.motivo = falhas.join("; ");
   return resposta;
 }
+
+export interface ItemDoPedidoRemovido {
+  simulacao: boolean;
+  pedidoId: number;
+  numero: string;
+  codigo: string;
+  quantidadeAntes: number;
+  quantidadeDepois: number;
+  totalAntes: number;
+  totalDepois: number;
+  conferido: boolean;
+  motivo?: string;
+}
+
+// Tira uma quantidade de um item de um pedido de venda do Bling.
+//
+// Existe pela venda duplicada de 14/12/2026: a PEDRARESIFLEX-20KG-OUROPRETO
+// do papel da Catedral Ferramentas de 30/10 ja estava no pedido 6915 (outubro,
+// mes fechado) e foi lancada de novo no 8558. Corrige-se no pedido do mes
+// aberto. O PUT reescreve o pedido inteiro, entao os outros itens vao com o
+// id e o produto originais (sem isso o Bling refaz estoque e zera o CMV).
+// O estoque NAO e tratado aqui: estornar antes e lancar depois, pela rota
+// /pedidos/:id/estoque.
+export async function removerItemDoPedido(
+  id: number,
+  codigo: string,
+  quantidade: number,
+  simulacao = true
+): Promise<ItemDoPedidoRemovido> {
+  if (!Number.isInteger(id) || id <= 0) throw new Error("Id do pedido invalido.");
+  const cod = codigo.trim();
+  if (!cod) throw new Error("Informe o codigo do item.");
+  if (!Number.isFinite(quantidade) || quantidade <= 0) throw new Error("Quantidade invalida.");
+
+  const { data: p } = await get<{ data: Record<string, unknown> }>(`/pedidos/vendas/${id}`);
+  const itens = (p.itens as Array<Record<string, unknown>> | undefined) ?? [];
+  const somar = (xs: Array<Record<string, unknown>>) =>
+    Number(xs.reduce((s, i) => s + Number(i.quantidade ?? 0) * Number(i.valor ?? 0), 0).toFixed(2));
+  const alvo = itens.filter((i) => String(i.codigo ?? "") === cod);
+  if (alvo.length !== 1) throw new Error(`O pedido tem ${alvo.length} linhas com o codigo ${cod}; mexer na tela.`);
+  const qAntes = Number(alvo[0].quantidade ?? 0);
+  if (quantidade > qAntes + 0.0005) throw new Error(`O pedido so tem ${qAntes} de ${cod}.`);
+  const qDepois = Number((qAntes - quantidade).toFixed(4));
+  const novos = itens
+    .map((i) => (i === alvo[0] ? { ...i, quantidade: qDepois } : i))
+    .filter((i) => Number(i.quantidade ?? 0) > 0);
+  if (!novos.length) throw new Error("O pedido ficaria sem item nenhum; apagar o pedido na tela.");
+
+  const totalAntes = somar(itens);
+  const totalEsperado = somar(novos);
+  const resposta: ItemDoPedidoRemovido = {
+    simulacao,
+    pedidoId: id,
+    numero: String(p.numero ?? ""),
+    codigo: cod,
+    quantidadeAntes: qAntes,
+    quantidadeDepois: qDepois,
+    totalAntes,
+    totalDepois: totalEsperado,
+    conferido: false,
+  };
+  if (simulacao) return resposta;
+
+  await escreverPedido(
+    `/pedidos/vendas/${id}`,
+    {
+      data: p.data,
+      numeroLoja: p.numeroLoja,
+      observacoes: p.observacoes,
+      contato: p.contato,
+      situacao: p.situacao,
+      categoria: p.categoria,
+      itens: novos.map((i) => ({
+        id: i.id,
+        produto: i.produto,
+        codigo: i.codigo,
+        descricao: i.descricao,
+        unidade: i.unidade,
+        quantidade: Number(i.quantidade ?? 0),
+        valor: Number(i.valor ?? 0),
+        desconto: i.desconto ?? 0,
+      })),
+    },
+    "put"
+  );
+
+  const { data: d } = await get<{ data: Record<string, unknown> }>(`/pedidos/vendas/${id}`);
+  const depois = (d.itens as Array<Record<string, unknown>> | undefined) ?? [];
+  resposta.totalDepois = somar(depois);
+  const falhas: string[] = [];
+  if (String(d.numero ?? "") !== resposta.numero) falhas.push(`o numero virou ${String(d.numero ?? "")}`);
+  if (String(d.data ?? "") !== String(p.data ?? "")) falhas.push(`a data virou ${String(d.data ?? "")}`);
+  if (depois.length !== novos.length) falhas.push(`${depois.length} itens em vez de ${novos.length}`);
+  if (Math.abs(resposta.totalDepois - totalEsperado) > 0.02)
+    falhas.push(`total ${resposta.totalDepois} em vez de ${totalEsperado}`);
+  resposta.conferido = falhas.length === 0;
+  if (falhas.length) resposta.motivo = falhas.join("; ");
+  return resposta;
+}
