@@ -45,6 +45,16 @@ Em vigor desde 10/12/2026, depois da queda do servidor nesse dia. Vale pra qualq
 - **Os comandos que já existem** (`/conteudo`, `/preco-promocao`, `/preco`, `/desconto` e `/retrato`, em `routes/editarAnuncio.ts`) continuam funcionando por enquanto, mas não são o caminho indicado e não devem ganhar irmãos. O que já tem tela: título, descrição, ficha, SKU e preço cheio, inclusive em lote e tirar desconto individual (Editar anúncio), fotos (Editor de fotos), campanha própria e preço promocional (Central de Promoções).
 - **Publicação.** Junte as mudanças e publique poucas vezes. Não publique enquanto outra publicação está rodando, e evite o horário de uso pesado do painel.
 
+## Regra do dono: nas 4 lojas dele só ele muda, os outros só leem
+
+Em vigor desde 15/12/2026, por ordem do dono ("nas minhas 4 contas apenas eu posso alterar, nem mesmo o hudson"; depois: "deixe apenas leitura liberada 100%"). As 4 lojas são os ids 1 a 4 (`LOJAS_DO_DONO`) e quem muda é o login `pedroca`.
+
+- **Como funciona:** `middleware/lojasDoDono.ts` (`somenteDonoMudaNasLojasDele`), ligado em `index.ts` nas telas que alteram anúncio: Editar anúncio (SKU, peso, cores, título, preço), Editor de fotos, Excluir anúncios, Revisar anúncios, Central de Promoções, Promoções, Repricing e Clonar anúncio. `GET` passa sempre; `PUT`, `PATCH` e `DELETE` são barrados; `POST` é barrado, menos os que só leem (lista de cada tela no `index.ts`: conferir, margens, procurar, detalhes, moderados, preview).
+- **Vale pra todo mundo menos o `pedroca`,** admin incluído. Nem trocar SKU passa: o dono pediu leitura e mais nada.
+- **Pedido sem loja clara** (`lojaId` ausente, "todas" ou "minhas") é barrado pra quem tem acesso a alguma das 4 lojas. Melhor negar do que deixar passar uma mudança.
+- **Não cobre** Perguntas (responder e apagar), Controle de Ads, Contas e o resto que não mexe em anúncio. Se uma tela nova mexer em anúncio, ligue o middleware no `index.ts`.
+- Pra liberar algo de novo, tire a tela do `index.ts` ou acrescente o caminho na lista de leituras dela.
+
 ## Architecture
 
 ### Module pattern (backend)

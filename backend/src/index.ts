@@ -59,6 +59,7 @@ import { whatsappRouter } from "./routes/whatsapp";
 import { marketIntelligenceRouter } from "./routes/marketIntelligence";
 import { internalRouter } from "./routes/internal";
 import { requireAuth, requirePermissao, requireAdmin } from "./middleware/requireAuth";
+import { somenteDonoMudaNasLojasDele } from "./middleware/lojasDoDono";
 import { iniciarPrewarmPromocoes } from "./services/promoPrewarm";
 import { iniciarSnapshotAds } from "./services/adsService";
 import { iniciarEstimativaAfiliadoShopee } from "./services/shopeeAfiliadoEstimativaService";
@@ -99,7 +100,7 @@ app.use("/api/session", sessionRouter);
 
 app.use("/api/dashboard", requireAuth, requirePermissao("dashboard"), dashboardRouter);
 app.use("/api/perguntas", requireAuth, requirePermissao("perguntas"), perguntasRouter);
-app.use("/api/clonar-anuncio", requireAuth, requirePermissao("clonar"), clonarAnuncioRouter);
+app.use("/api/clonar-anuncio", requireAuth, requirePermissao("clonar"), somenteDonoMudaNasLojasDele([/^\/preview$/]), clonarAnuncioRouter);
 app.use("/api/lojas", requireAuth, lojasRouter);
 app.use("/api/tarefas", requireAuth, requirePermissao("tarefas"), tarefasRouter);
 app.use("/api/empacotadores", requireAuth, requirePermissao("funcionarios"), empacotadoresRouter);
@@ -157,23 +158,47 @@ app.use(
   fabricaCreditosRouter
 );
 app.use("/api/fabrica-ordem", requireAuth, requirePermissao("fabricacao"), fabricaOrdemRouter);
-app.use("/api/promocoes", requireAuth, requirePermissao("promocoes"), promocoesRouter);
+app.use(
+  "/api/promocoes",
+  requireAuth,
+  requirePermissao("promocoes"),
+  somenteDonoMudaNasLojasDele([/^\/descobrir$/, /^\/oportunidades\/buscar$/]),
+  promocoesRouter
+);
 // Central de Promoções: mesma permissão do módulo Promoções.
 // Aberta a todo usuário logado (pedido do dono, 12/2026): quem manda é a loja.
 // Cada rota confere temAcessoLoja, então cada um só mexe nas lojas que tem
 // marcadas no cadastro. A tela "Promoções" continua pedindo a permissão dela.
-app.use("/api/central-promocoes", requireAuth, centralPromocoesRouter);
+app.use("/api/central-promocoes", requireAuth, somenteDonoMudaNasLojasDele([/^\/procurar$/, /^\/margens$/]), centralPromocoesRouter);
 app.use("/api/pesquisa", requireAuth, requirePermissao("pesquisa"), pesquisaRouter);
-app.use("/api/repricing", requireAuth, requirePermissao("repricing"), repricingRouter);
+app.use(
+  "/api/repricing",
+  requireAuth,
+  requirePermissao("repricing"),
+  somenteDonoMudaNasLojasDele([/^\/sincronizar$/, /^\/promocoes\/buscar$/]),
+  repricingRouter
+);
 app.use("/api/curva-abc", requireAuth, requirePermissao("curva_abc"), curvaAbcRouter);
 // A tela (SKU, título, descrição, ficha) é aberta a todo usuário logado, pela
 // loja; os comandos de script ficam só pra quem o dono liberou (ver a rota).
-app.use("/api/editar-anuncio", requireAuth, editarAnuncioRouter);
+// Nas 4 lojas do dono só ele grava: pros outros fica só a leitura (middleware/lojasDoDono.ts).
+app.use(
+  "/api/editar-anuncio",
+  requireAuth,
+  somenteDonoMudaNasLojasDele([
+    /^\/sku\/lote\/conferir$/,
+    /^\/peso\/conferir$/,
+    /^\/precos\/espaco\/conferir$/,
+    /^\/precos\/margens$/,
+    /^\/precos\/conferir$/,
+  ]),
+  editarAnuncioRouter
+);
 // Editor de fotos: aberto a todo usuário logado (pedido do dono), sem
 // permissão de módulo. A rota confere a loja de cada pedido.
-app.use("/api/editor-fotos", requireAuth, editorFotosRouter);
-app.use("/api/excluir-anuncios", requireAuth, excluirAnunciosRouter); // cada um só nas lojas marcadas (ver a rota)
-app.use("/api/revisar-anuncios", requireAuth, revisarAnunciosRouter); // quem tem loja; a rota confere a loja de cada pedido
+app.use("/api/editor-fotos", requireAuth, somenteDonoMudaNasLojasDele(), editorFotosRouter);
+app.use("/api/excluir-anuncios", requireAuth, somenteDonoMudaNasLojasDele([/^\/detalhes$/]), excluirAnunciosRouter); // cada um só nas lojas marcadas (ver a rota)
+app.use("/api/revisar-anuncios", requireAuth, somenteDonoMudaNasLojasDele([/^\/moderados$/]), revisarAnunciosRouter); // quem tem loja; a rota confere a loja de cada pedido
 app.use("/api/raio-x", requireAuth, raioXRouter); // só leitura; por enquanto só o login do dono (conferido na rota)
 app.use("/api/catalogos", requireAuth, catalogosRouter); // entrar em página de catálogo com anúncio novo; só o login do dono (conferido na rota)
 // Admin-only (mesmo padrão de /api/usuarios) — não é módulo comum, não
