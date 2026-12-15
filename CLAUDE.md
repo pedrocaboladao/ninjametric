@@ -137,6 +137,15 @@ A tela Editar anúncio (`EditarAnuncio.tsx`) tem seis abas: SKU (a original), tr
 - **Modo "Peso da embalagem"** (mesma aba, `editarPesoService.ts` + `EditarAnuncioPesoLote.tsx`, 15/12/2026, pedido do dono pra acabar com a margem negativa por frete): a regra do peso pelo SKU do módulo Catálogos (`pesoDoSkuEmGramas`, `embalagemDoAnuncio`, `acharEmbalagemNoGrupo`, exportadas de `catalogosService.ts`) em qualquer anúncio. Histórico em `catalogo_pesos_historico`. Medido nas 4 lojas nesse dia: 10.640 anúncios com peso fora do SKU, **9.177 abaixo** (ex.: RESIFLEX-45KG com ~20 kg; corrigir sobe o frete, então só com caixinha própria) e 1.292 acima. Em SKU de litro, até 2x acima conta como "pode ser o peso de verdade" e não é corrigido: tinta pesa mais que água (RECICLADA-18L com 23 a 26,7 kg cadastrados).
 - **RESIFLEXSTANDARD virou RESIFLEXSELADOR** (dito pelo dono em 15/12/2026): `RESIFLEXSELADOR-<peso>KG-<cor>`, com 3.6KG, 18KG, 36KG e 45KG e 19 cores na planilha; `CINZAELEFANTE` é `ELEFANTE`, e o kit `/2UN-36L` (ou `-32L`) é o 36KG. Havia 38 anúncios com SKU de 18L e "45l" no título: vale o título.
 
+### Editar anúncio — aba SKU, "Tirar cores deste anúncio"
+
+`editarVariacoesService.ts` + `EditarAnuncioTirarCores.tsx` (15/12/2026, pedido do Hudson: anúncios da Lumiere vendendo cor que não existe na Tabela de Preços, como Brilhacor 3,6L Platina, Branco, Gelo e Laranja). Aparece embaixo do cartão do anúncio na aba SKU, quando ele tem duas cores ou mais dentro. Antes disso o painel não tinha como tirar uma cor; só dava pra excluir o anúncio inteiro.
+
+- Tirar é `PUT /items/{id}` com a lista de variações **sem** as que saem, as que ficam só com o `id` (o mesmo pedido da troca de SKU por cor). **Não tem volta**: a cor posta de novo nasce como variação nova, com outro id e sem as vendas dela.
+- Travas: a palavra TIRAR (na tela e na rota `PUT /api/editar-anuncio/variacoes/tirar`); a tela manda a lista de cores que via (`base`) e o servidor recusa se o anúncio mudou; o anúncio não pode ficar sem cor; a confirmação mostra estoque e vendidas de cada cor marcada. "Marcar as fora da Tabela" só marca, não tira.
+- A variação inteira vai pra `anuncio_variacoes_historico.retrato` **antes** do pedido. Depois o anúncio é relido e só conta como tirada a cor que sumiu de verdade (`resultado`: tirada, recusado, nao_saiu). A aba mostra as últimas 50.
+- **Só testado com o Mercado Livre e o banco simulados** (7 casos: tirar 2 de 4, lista mudou, tirar todas, cor que não existe, lista vazia, recusa do ML, ML aceita e não tira). Não se sabe se o Mercado Livre recusa tirar variação que já vendeu ou que está em promoção.
+
 ### Editar anúncio — aba Preço
 
 `editarPrecoService.ts` + `routes/editarPreco.ts` + `EditarAnuncioPreco.tsx`. Troca o preço cheio de um anúncio, ou de vários de uma vez (colar código e preço), e tira o desconto individual. Existe pra troca de preço sair dos comandos de script (`/preco`, `/desconto`, `/preco-promocao`), que continuam lá mas sem histórico. O que não é óbvio:

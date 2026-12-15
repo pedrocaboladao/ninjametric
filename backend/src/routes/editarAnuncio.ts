@@ -14,6 +14,7 @@ import {
 } from "../services/editarAnuncioService";
 import { conferirSkusEmLote, trocarSkusEmLote } from "../services/editarSkuLoteService";
 import { conferirPesos, corrigirPesos } from "../services/editarPesoService";
+import { tirarVariacoes, listarHistoricoVariacoes } from "../services/editarVariacoesService";
 import { editarTextosRouter } from "./editarTextos";
 import { editarPrecoRouter } from "./editarPreco";
 
@@ -164,6 +165,33 @@ editarAnuncioRouter.put("/peso", async (req, res) => {
 editarAnuncioRouter.get("/historico", async (req, res) => {
   try {
     res.json(await listarHistoricoSku(lojasEfetivas(req.usuario!)));
+  } catch (err) {
+    falhou(res, err, "Falha ao carregar o histórico.");
+  }
+});
+
+// Aba SKU: tirar cores de dentro de um anúncio (editarVariacoesService.ts).
+// Não tem volta, por isso pede a palavra TIRAR e a lista de cores que a tela via.
+editarAnuncioRouter.put("/variacoes/tirar", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  if (req.body?.confirmacao !== "TIRAR") {
+    res.status(400).json({ error: "Falta a confirmação." });
+    return;
+  }
+  const itemId = typeof req.body?.itemId === "string" ? req.body.itemId : "";
+  try {
+    res.json(
+      await tirarVariacoes(req.usuario!, lojaId, itemId, { variacaoIds: req.body?.variacaoIds, base: req.body?.base })
+    );
+  } catch (err) {
+    falhou(res, err, "Falha ao tirar as cores.");
+  }
+});
+
+editarAnuncioRouter.get("/variacoes/historico", async (req, res) => {
+  try {
+    res.json(await listarHistoricoVariacoes(lojasEfetivas(req.usuario!)));
   } catch (err) {
     falhou(res, err, "Falha ao carregar o histórico.");
   }
