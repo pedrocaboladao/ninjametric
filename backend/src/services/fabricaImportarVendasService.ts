@@ -398,3 +398,88 @@ export async function moverVendaImportada(
     db.release();
   }
 }
+
+export interface VendaRemovida {
+  simulacao: boolean;
+  documento: string;
+  sku: string;
+  quantidade: number;
+  valor: number;
+  pedidoId: number | null;
+  itemApagado: number | null;
+  pedidoApagado: boolean;
+  motivo?: string;
+}
+
+/**
+ * Tira do site uma linha de venda espelhada do Bling, quando ela saiu do
+ * pedido do Bling (venda duplicada). So a linha inteira, nunca parte dela: a
+ * linha importada e o item do pedido do site somem juntos, na mesma
+ * transacao. Se o pedido do site ficar vazio, e apagado.
+ */
+export async function removerVendaImportada(
+  documento: string,
+  sku: string,
+  simulacao = true,
+  origem = "BLING"
+): Promise<VendaRemovida> {
+  const doc = documento.trim();
+  const norm = (s: string | null) => (s ?? "").toUpperCase().replace(/[^A-Z0-9.]/g, "");
+  if (!doc || !sku.trim()) throw new Error("Informe o pedido e o SKU.");
+
+  const db = await pool.connect();
+  try {
+    await db.query("BEGIN");
+    const { rows } = await db.query<{
+      id: number; pedido_id: number | null; sku: string | null; quantidade: string; valor: string;
+    }>(
+      `SELECT id, pedido_id, sku, quantidade, valor FROM fabrica_venda_importada
+        WHERE origem = $1 AND documento = $2 FOR UPDATE`,
+      [origem, doc]
+    );
+    const linhas = rows.filter((r) => norm(r.sku) === norm(sku));
+    if (linhas.length !== 1)
+      throw new Error(`A venda ${doc} tem ${linhas.length} linhas do SKU ${sku} no site; mexer a mao.`);
+    const v = linhas[0];
+    const q = Number(v.quantidade);
+    const val = Number(v.valor);
+    const resposta: VendaRemovida = {
+      simulacao, documento: doc, sku, quantidade: q, valor: val,
+      pedidoId: v.pedido_id, itemApagado: null, pedidoApagado: false,
+    };
+    if (v.pedido_id === null) throw new Error("A linha nao esta ligada a pedido do site.");
+
+    const { rows: itens } = await db.query<{ id: number; quantidade: string; preco_unitario: string; sku: string }>(
+      `SELECT i.id, i.quantidade, i.preco_unitario, p.sku
+         FROM fabrica_pedido_itens i JOIN fabrica_produtos p ON p.id = i.produto_id
+        WHERE i.pedido_id = $1 ORDER BY i.id`,
+      [v.pedido_id]
+    );
+    const achado = itens.find(
+      (i) => norm(i.sku) === norm(sku) &&
+        Math.abs(Number(i.quantidade) - q) < 0.0005 &&
+        Math.abs(Number(i.preco_unitario) * q - val) <= 0.05
+    );
+    if (!achado) throw new Error(`Nao achei no pedido ${v.pedido_id} do site o item ${sku} x${q}.`);
+    resposta.itemApagado = achado.id;
+    resposta.pedidoApagado = itens.length === 1;
+    if (simulacao) {
+      await db.query("ROLLBACK");
+      return resposta;
+    }
+    await db.query("DELETE FROM fabrica_pedido_itens WHERE id = $1", [achado.id]);
+    await db.query("DELETE FROM fabrica_venda_importada WHERE id = $1", [v.id]);
+    if (resposta.pedidoApagado) {
+      const resto = await db.query("SELECT 1 FROM fabrica_venda_importada WHERE pedido_id = $1 LIMIT 1", [v.pedido_id]);
+      if (!resto.rowCount) await db.query("DELETE FROM fabrica_pedidos WHERE id = $1", [v.pedido_id]);
+      else resposta.pedidoApagado = false;
+    }
+    await db.query("COMMIT");
+    return resposta;
+  } catch (err) {
+    await db.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    db.release();
+  }
+}

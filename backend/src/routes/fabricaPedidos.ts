@@ -27,6 +27,7 @@ import {
 import {
   importarPlanilhaVendas,
   moverVendaImportada,
+  removerVendaImportada,
   skusFaltando,
   clientesFaltando,
 } from "../services/fabricaImportarVendasService";
@@ -1168,6 +1169,16 @@ fabricaPedidosRouter.post("/vendas-planilha", async (req, res) => {
 // Passa a venda de um pedido do Bling (pelo numero) para outro cliente do site,
 // levando os itens com o custo gravado. Par de POST /fabrica-bling/pedidos/:id/contato.
 // Nasce em simulacao; grava com `simular: false`.
+// Tira do site uma linha de venda espelhada que saiu do pedido do Bling. Simula por padrao.
+fabricaPedidosRouter.post("/vendas-importadas/:documento/remover", async (req, res) => {
+  const b = req.body ?? {};
+  try {
+    res.json(await removerVendaImportada(String(req.params.documento), String(b.sku ?? ""), b.simular !== false));
+  } catch (err) {
+    erro(res, err, "Falha ao tirar a venda do site.");
+  }
+});
+
 fabricaPedidosRouter.post("/vendas-importadas/:documento/cliente", async (req, res) => {
   const clienteId = Number((req.body ?? {}).clienteId);
   if (!Number.isInteger(clienteId) || clienteId <= 0) {
