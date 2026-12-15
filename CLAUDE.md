@@ -130,6 +130,12 @@ A tela Editar anúncio (`EditarAnuncio.tsx`) tem seis abas: SKU (a original), tr
 - **Nunca foi gravado de verdade pela tela antes do deploy**: todos os testes de gravação foram com o Mercado Livre simulado. Em aberto: se o Mercado Livre aceita trocar `family_name` de anúncio que já vendeu, e se campo de vários valores entra por `PUT` no formato `values: [{ name }]` (é o formato que a criação aceita).
 - Pra testar localmente sem risco: interceptar o axios pra responder toda chamada que não seja GET. O interceptor precisa de `import axios from "axios"` **estático**; com `await import("axios")` o Node carrega outra cópia e a trava não pega nada (medido: 0 de 4 gravações seguradas).
 
+### Editar anúncio — aba SKU, "Vários de uma vez"
+
+`editarSkuLoteService.ts` + `EditarAnuncioSkuLote.tsx` (15/12/2026). Cola código e SKU novo (até 2.000), confere em levas de 50 (só leitura, mostra o preço de tabela do SKU novo) e grava em levas de 10, com confirmação e uma linha por anúncio em `anuncio_sku_historico`. O pedido leva o SKU visto na conferência; quem mudou no meio é recusado. SKU novo fora da Tabela de Preços só entra se a pessoa marcar a caixinha (serve também pra desfazer, colando o SKU antigo). Anúncio com as cores dentro fica de fora.
+
+- **RESIFLEXSTANDARD virou RESIFLEXSELADOR** (dito pelo dono em 15/12/2026): `RESIFLEXSELADOR-<peso>KG-<cor>`, com 3.6KG, 18KG, 36KG e 45KG e 19 cores na planilha; `CINZAELEFANTE` é `ELEFANTE`, e o kit `/2UN-36L` (ou `-32L`) é o 36KG. Havia 38 anúncios com SKU de 18L e "45l" no título: vale o título.
+
 ### Editar anúncio — aba Preço
 
 `editarPrecoService.ts` + `routes/editarPreco.ts` + `EditarAnuncioPreco.tsx`. Troca o preço cheio de um anúncio, ou de vários de uma vez (colar código e preço), e tira o desconto individual. Existe pra troca de preço sair dos comandos de script (`/preco`, `/desconto`, `/preco-promocao`), que continuam lá mas sem histórico. O que não é óbvio:

@@ -13,6 +13,7 @@ import { fetchHistoricoDePrecos, type HistoricoDePreco } from "../api/editarAnun
 import { fetchHistoricoFotos, type EstadoDasFotos, type HistoricoFotos } from "../api/editorFotos";
 import { EditarAnuncioTextos } from "./EditarAnuncioTextos";
 import { EditarAnuncioPreco } from "./EditarAnuncioPreco";
+import { EditarAnuncioSkuLote } from "./EditarAnuncioSkuLote";
 import { EditarAnuncioFotos } from "./EditarAnuncioFotos";
 import "./Repricing.css";
 import "./EditarAnuncio.css";
@@ -78,6 +79,7 @@ export function EditarAnuncio() {
   const [historico, setHistorico] = useState<HistoricoSku[]>([]);
 
   const [aba, setAba] = useState<Aba>("sku");
+  const [skuEmLote, setSkuEmLote] = useState(false);
   // As três abas de texto dividem um componente só, que fica montado (escondido)
   // enquanto a aba SKU está aberta: assim o que foi digitado não se perde na
   // troca de aba. "abaDeTexto" lembra qual delas mostrar.
@@ -377,7 +379,31 @@ export function EditarAnuncio() {
       )}
       {aviso && aba === "sku" && <div className="rp-faixa rp-faixa-ok">{aviso}</div>}
       {ocupado && <div className="rp-vazio">Aguarde…</div>}
-      {!anuncio && !ocupado && !erro && aba !== "preco" && <div className="rp-vazio">Escolha a loja e busque um anúncio para começar.</div>}
+      {!anuncio && !ocupado && !erro && aba !== "preco" && !(aba === "sku" && skuEmLote) && <div className="rp-vazio">Escolha a loja e busque um anúncio para começar.</div>}
+
+      {aba === "sku" && (
+        <div className="rp-filtros" role="tablist" aria-label="Quantos anúncios">
+          <button type="button" role="tab" aria-selected={!skuEmLote} className={skuEmLote ? "rp-chip" : "rp-chip rp-chip-ativo"} onClick={() => setSkuEmLote(false)}>
+            Este anúncio
+          </button>
+          <button type="button" role="tab" aria-selected={skuEmLote} className={skuEmLote ? "rp-chip rp-chip-ativo" : "rp-chip"} onClick={() => setSkuEmLote(true)}>
+            Vários de uma vez
+          </button>
+        </div>
+      )}
+      {/* Fica montado (só some) pra lista colada e o andamento não se perderem na troca de aba. */}
+      <div style={aba === "sku" && skuEmLote ? undefined : { display: "none" }}>
+        {lojaId === "" ? (
+          <div className="rp-vazio">Escolha a loja ali em cima para trocar vários SKUs de uma vez.</div>
+        ) : (
+          <EditarAnuncioSkuLote
+            key={lojaId}
+            lojaId={lojaId}
+            lojaNome={lojas.find((l) => l.id === lojaId)?.nome ?? ""}
+            aoGravar={recarregarHistorico}
+          />
+        )}
+      </div>
 
       {precoAberto && (
         <div className="ea-textos" style={aba === "preco" ? undefined : { display: "none" }}>
@@ -421,7 +447,7 @@ export function EditarAnuncio() {
         </div>
       )}
 
-      {anuncio && aba === "sku" && (
+      {anuncio && aba === "sku" && !skuEmLote && (
         <div className="rp-cartao">
           <div className="ea-anuncio">
             {anuncio.foto && <img src={anuncio.foto} alt="" />}

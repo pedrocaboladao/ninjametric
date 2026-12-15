@@ -67,6 +67,51 @@ export async function alterarSku(corpo: {
   );
 }
 
+export interface SkuConferido {
+  itemId: string;
+  titulo: string | null;
+  tipo: string | null;
+  preco: number | null;
+  skuHoje: string | null;
+  skuNovo: string;
+  precoTabela: number | null;
+  custo: number | null;
+  foraDaPlanilha: boolean;
+  semMudanca: boolean;
+  problema: string | null;
+}
+
+export interface SkuTrocado {
+  itemId: string;
+  ok: boolean;
+  erro: string | null;
+}
+
+export async function conferirSkus(lojaId: number, linhas: { itemId: string; skuNovo: string }[]): Promise<SkuConferido[]> {
+  return tratar(
+    await fetch(`${API_BASE}/api/editar-anuncio/sku/lote/conferir`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lojaId, linhas }),
+    })
+  );
+}
+
+export async function trocarSkus(
+  lojaId: number,
+  linhas: { itemId: string; skuHoje: string | null; skuNovo: string }[]
+): Promise<SkuTrocado[]> {
+  return tratar(
+    await fetch(`${API_BASE}/api/editar-anuncio/sku/lote`, {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lojaId, linhas, confirmacao: "TROCAR" }),
+    })
+  );
+}
+
 export async function fetchHistoricoSku(): Promise<HistoricoSku[]> {
   return tratar(await fetch(`${API_BASE}/api/editar-anuncio/historico`, { credentials: "include" }));
 }

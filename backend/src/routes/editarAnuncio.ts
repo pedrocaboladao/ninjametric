@@ -12,6 +12,7 @@ import {
   tirarDescontoProprio,
   retratoDePrecos,
 } from "../services/editarAnuncioService";
+import { conferirSkusEmLote, trocarSkusEmLote } from "../services/editarSkuLoteService";
 import { editarTextosRouter } from "./editarTextos";
 import { editarPrecoRouter } from "./editarPreco";
 
@@ -106,6 +107,31 @@ editarAnuncioRouter.put("/sku", async (req, res) => {
     );
   } catch (err) {
     falhou(res, err, "Falha ao alterar o SKU.");
+  }
+});
+
+// Aba SKU, modo "Vários de uma vez". Conferir é só leitura.
+editarAnuncioRouter.post("/sku/lote/conferir", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  try {
+    res.json(await conferirSkusEmLote(lojaId, req.body?.linhas));
+  } catch (err) {
+    falhou(res, err, "Falha ao conferir os SKUs.");
+  }
+});
+
+editarAnuncioRouter.put("/sku/lote", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  if (req.body?.confirmacao !== "TROCAR") {
+    res.status(400).json({ error: "Falta a confirmação." });
+    return;
+  }
+  try {
+    res.json(await trocarSkusEmLote(req.usuario!, lojaId, req.body?.linhas));
+  } catch (err) {
+    falhou(res, err, "Falha ao trocar os SKUs.");
   }
 });
 
