@@ -7,6 +7,7 @@ export interface VariacaoEditavel {
   custo: number | null;
   estoque: number | null;
   vendidas: number | null;
+  combinacao: { id: string; nome: string; valor: string }[];
 }
 
 export interface HistoricoVariacao {
@@ -183,6 +184,25 @@ export async function tirarCores(corpo: {
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...corpo, confirmacao: "TIRAR" }),
+    })
+  );
+}
+
+// Põe uma cor nova no anúncio, copiando preço, estoque e fotos da cor "modelo".
+export async function adicionarCor(corpo: {
+  lojaId: number;
+  itemId: string;
+  modeloId: number;
+  combinacao: Record<string, string>;
+  sku: string;
+  base: number[];
+}): Promise<{ anuncio: AnuncioEditavel; adicionada: { id: number; nome: string; sku: string } }> {
+  return tratar(
+    await fetch(`${API_BASE}/api/editar-anuncio/variacoes/adicionar`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...corpo, confirmacao: "ADICIONAR" }),
     })
   );
 }

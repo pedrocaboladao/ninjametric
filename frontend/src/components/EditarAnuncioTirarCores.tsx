@@ -12,6 +12,9 @@ const RESULTADO: Record<string, string> = {
   pedido: "Pedido sem resposta",
   recusado: "Recusado pelo ML",
   nao_saiu: "ML aceitou, mas não saiu",
+  adicionar: "Adição sem resposta",
+  adicionada: "Adicionada",
+  nao_entrou: "ML aceitou, mas não entrou",
 };
 
 export function EditarAnuncioTirarCores({
@@ -33,9 +36,12 @@ export function EditarAnuncioTirarCores({
     fetchHistoricoVariacoes().then(setHistorico).catch(() => undefined);
   }, []);
 
+  // Relê também quando o número de cores muda (cor tirada aqui ou adicionada
+  // no quadro "Adicionar cor").
+  const quantasCores = anuncio.variacoes.length;
   useEffect(() => {
     recarregarHistorico();
-  }, [recarregarHistorico]);
+  }, [recarregarHistorico, quantasCores]);
 
   const cores = anuncio.variacoes;
   const foraDaTabela = cores.filter((v) => v.custo === null);
@@ -167,7 +173,7 @@ export function EditarAnuncioTirarCores({
 
       {historico.length > 0 && (
         <div className="rp-cartao ea-rolagem">
-          <strong>Últimas cores tiradas</strong>
+          <strong>Últimas cores tiradas e adicionadas</strong>
           <table className="ea-historico">
             <thead>
               <tr>

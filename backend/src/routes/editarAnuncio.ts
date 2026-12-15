@@ -14,7 +14,7 @@ import {
 } from "../services/editarAnuncioService";
 import { conferirSkusEmLote, trocarSkusEmLote } from "../services/editarSkuLoteService";
 import { conferirPesos, corrigirPesos } from "../services/editarPesoService";
-import { tirarVariacoes, listarHistoricoVariacoes } from "../services/editarVariacoesService";
+import { tirarVariacoes, adicionarVariacao, listarHistoricoVariacoes } from "../services/editarVariacoesService";
 import { editarTextosRouter } from "./editarTextos";
 import { editarPrecoRouter } from "./editarPreco";
 
@@ -186,6 +186,29 @@ editarAnuncioRouter.put("/variacoes/tirar", async (req, res) => {
     );
   } catch (err) {
     falhou(res, err, "Falha ao tirar as cores.");
+  }
+});
+
+// Aba SKU: adicionar uma cor copiando preço, estoque e fotos de outra.
+editarAnuncioRouter.post("/variacoes/adicionar", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  if (req.body?.confirmacao !== "ADICIONAR") {
+    res.status(400).json({ error: "Falta a confirmação." });
+    return;
+  }
+  const itemId = typeof req.body?.itemId === "string" ? req.body.itemId : "";
+  try {
+    res.json(
+      await adicionarVariacao(req.usuario!, lojaId, itemId, {
+        modeloId: req.body?.modeloId,
+        combinacao: req.body?.combinacao,
+        sku: req.body?.sku,
+        base: req.body?.base,
+      })
+    );
+  } catch (err) {
+    falhou(res, err, "Falha ao adicionar a cor.");
   }
 });
 

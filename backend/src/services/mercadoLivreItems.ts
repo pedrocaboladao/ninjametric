@@ -796,6 +796,33 @@ export async function definirSkusDasVariacoes(
   }
 }
 
+// Põe uma variação nova num anúncio que já tem variações (aba SKU do Editar
+// anúncio, "Adicionar cor"). As que existem vão só com o id e ficam intactas:
+// o Mercado Livre apaga a variação que não é enviada.
+export async function adicionarVariacaoNoItem(
+  lojaId: number,
+  itemId: string,
+  existentes: number[],
+  nova: {
+    attribute_combinations: { id: string; value_name: string }[];
+    price: number;
+    available_quantity: number;
+    picture_ids: string[];
+    attributes: { id: string; value_name: string }[];
+  }
+): Promise<void> {
+  const accessToken = await getValidAccessToken(lojaId);
+  try {
+    await axios.put(
+      `${ML_API_BASE}/items/${itemId}`,
+      { variations: [...existentes.map((id) => ({ id })), nova] },
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+  } catch (err) {
+    throw mensagemErroMl(err, "O Mercado Livre não aceitou a cor nova");
+  }
+}
+
 // Lê o SKU de um item OU de uma variação (as duas formas têm o mesmo
 // formato: atributos + campo legado). O atributo SELLER_SKU é o que vale
 // (é o que aparece na tela e nas buscas); o seller_custom_field entra só

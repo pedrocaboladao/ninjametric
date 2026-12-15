@@ -17,6 +17,7 @@ import { EditarAnuncioSkuLote } from "./EditarAnuncioSkuLote";
 import { EditarAnuncioPesoLote } from "./EditarAnuncioPesoLote";
 import { EditarAnuncioFotos } from "./EditarAnuncioFotos";
 import { EditarAnuncioTirarCores } from "./EditarAnuncioTirarCores";
+import { EditarAnuncioAdicionarCor } from "./EditarAnuncioAdicionarCor";
 import "./Repricing.css";
 import "./EditarAnuncio.css";
 import "./EditorFotos.css";
@@ -527,6 +528,17 @@ export function EditarAnuncio() {
             </div>
           )}
         </div>
+      )}
+
+      {aba === "sku" && !skuEmLote && !pesoEmLote && anuncio && anuncio.variacoes.length > 0 && (
+        <EditarAnuncioAdicionarCor
+          key={`add-${anuncio.lojaId}-${anuncio.itemId}-${busca}-${anuncio.variacoes.length}`}
+          anuncio={anuncio}
+          aoAdicionar={(novo) => {
+            setAnuncio(novo);
+            limparEdicao();
+          }}
+        />
       )}
 
       {aba === "sku" && !skuEmLote && !pesoEmLote && anuncio && (

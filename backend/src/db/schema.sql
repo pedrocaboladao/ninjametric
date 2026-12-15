@@ -2461,7 +2461,9 @@ CREATE TABLE IF NOT EXISTS anuncio_sku_historico (
 -- anúncio" (editarVariacoesService.ts). "retrato" é a variação inteira como o
 -- Mercado Livre devolveu, gravada ANTES do pedido: tirar não tem volta (a cor
 -- posta de novo nasce com outro id). resultado: pedido | tirada | recusado |
--- nao_saiu.
+-- nao_saiu. Também guarda as cores ADICIONADAS ("Adicionar cor"): aí retrato
+-- é a cor como foi pedida e resultado: adicionar | adicionada | recusado |
+-- nao_entrou (variacao_id fica 0 até o Mercado Livre devolver o id).
 CREATE TABLE IF NOT EXISTS anuncio_variacoes_historico (
   id SERIAL PRIMARY KEY,
   loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,

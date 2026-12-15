@@ -1,6 +1,7 @@
 import { pool } from "../db/pool";
-import { definirSkusDasVariacoes, extrairSkuDoItem, MlItemFull } from "./mercadoLivreItems";
-import { lojaDoMercadoLivre, lerItem, nomeDaVariacao, buscarAnuncio, AnuncioEditavel } from "./editarAnuncioService";
+import { definirSkusDasVariacoes, adicionarVariacaoNoItem, extrairSkuDoItem, MlItemFull } from "./mercadoLivreItems";
+import { lojaDoMercadoLivre, lerItem, nomeDaVariacao, buscarAnuncio, custoDoSku, AnuncioEditavel } from "./editarAnuncioService";
+import { normalizarSku } from "./financeiroService";
 
 // Aba SKU do Editar anúncio: tirar cores (variações) de dentro de um anúncio.
 // Nasceu em 15/12/2026, a pedido do Hudson: anúncio da Lumiere vendendo cor
@@ -139,6 +140,103 @@ export async function tirarVariacoes(
     anuncio: await buscarAnuncio(lojaId, itemId),
     tiradas: tiradas.map((v) => ({ id: v.id, nome: nomeDaVariacao(v), sku: extrairSkuDoItem(v) ?? null })),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Adicionar uma cor (15/12/2026, pedido do Hudson: o Brilhacor 3,6L da Lumiere
+// ficou sem o Vermelho óxido, que está na Tabela). A cor nova copia de uma
+// cor que já existe no anúncio (o "modelo"): preço, estoque e fotos. Só muda
+// a combinação (ex.: Acabamento · Cor) e o SKU. Regras:
+// - o SKU novo tem que estar na Tabela de Preços (custo conhecido);
+// - a combinação não pode repetir a de outra cor, nem o SKU;
+// - como no tirar, a tela manda a lista de cores que via (base);
+// - o pedido leva as cores que já existem só com o id (ficam intactas) e a
+//   nova inteira; depois o anúncio é relido e só conta se a cor apareceu.
+
+export interface ResultadoAdicionarVariacao {
+  anuncio: AnuncioEditavel;
+  adicionada: { id: number; nome: string; sku: string };
+}
+
+export async function adicionarVariacao(
+  usuario: { id: number; nome: string },
+  lojaId: number,
+  itemId: string,
+  corpo: { modeloId?: unknown; combinacao?: unknown; sku?: unknown; base?: unknown }
+): Promise<ResultadoAdicionarVariacao> {
+  await lojaDoMercadoLivre(lojaId);
+  if (!/^MLB\d+$/.test(itemId)) throw new Error("Código de anúncio inválido.");
+  const base = lerIds(corpo.base, "a lista de cores que a tela mostrava");
+  const sku = typeof corpo.sku === "string" ? corpo.sku.trim() : "";
+  if (!sku || sku.length > 100 || /[\r\n\t]/.test(sku)) throw new Error("Informe o SKU da cor nova.");
+  if ((await custoDoSku(sku)) === null) throw new Error(`O SKU ${sku} não está na Tabela de Preços.`);
+  const pedida = (typeof corpo.combinacao === "object" && corpo.combinacao !== null ? corpo.combinacao : {}) as Record<string, unknown>;
+
+  const item = await lerItem(lojaId, itemId);
+  const variacoes: Variacao[] = item.variations ?? [];
+  if (variacoes.length === 0) throw new Error("Esse anúncio não tem cores dentro.");
+  if (!mesmaLista(variacoes.map((v) => v.id), base)) {
+    throw new Error("As cores desse anúncio mudaram desde que a tela abriu. Busque o anúncio de novo.");
+  }
+  const modelo = variacoes.find((v) => v.id === Number(corpo.modeloId));
+  if (!modelo) throw new Error("Escolha de qual cor copiar preço, estoque e fotos.");
+
+  const combinacao = (modelo.attribute_combinations ?? []).map((a) => {
+    const valor = typeof pedida[a.id] === "string" ? (pedida[a.id] as string).trim() : "";
+    if (!valor) throw new Error(`Preencha ${a.name ?? a.id}.`);
+    return { id: a.id, name: a.name, value_name: valor };
+  });
+  const chave = (c: { id: string; value_name?: string | null }[]) =>
+    c.map((a) => `${a.id}=${(a.value_name ?? "").trim().toLowerCase()}`).sort().join("|");
+  if (variacoes.some((v) => chave(v.attribute_combinations ?? []) === chave(combinacao))) {
+    throw new Error("Já existe uma cor com essa combinação nesse anúncio.");
+  }
+  if (variacoes.some((v) => normalizarSku(extrairSkuDoItem(v) ?? "") === normalizarSku(sku))) {
+    throw new Error(`Já existe uma cor com o SKU ${sku} nesse anúncio.`);
+  }
+
+  const nova = {
+    attribute_combinations: combinacao.map((a) => ({ id: a.id, value_name: a.value_name })),
+    price: modelo.price,
+    available_quantity: modelo.available_quantity,
+    picture_ids: modelo.picture_ids ?? [],
+    attributes: [{ id: "SELLER_SKU", value_name: sku }],
+  };
+  const nome = combinacao.map((a) => a.value_name).join(" · ");
+  const { rows } = await pool.query<{ id: number }>(
+    `INSERT INTO anuncio_variacoes_historico
+       (loja_id, item_id, titulo, variacao_id, nome, sku, estoque, vendidas, retrato, resultado, usuario_id, usuario_nome)
+     VALUES ($1, $2, $3, 0, $4, $5, $6, 0, $7, 'adicionar', $8, $9)
+     RETURNING id`,
+    [lojaId, itemId, item.title, nome, sku, nova.available_quantity, JSON.stringify({ ...nova, copiadaDe: modelo.id }), usuario.id, usuario.nome]
+  );
+  const linha = rows[0].id;
+  const marcar = (resultado: string, erro: string | null, variacaoId = 0) =>
+    pool.query(`UPDATE anuncio_variacoes_historico SET resultado = $1, erro = $2, variacao_id = $3 WHERE id = $4`, [
+      resultado,
+      erro,
+      variacaoId,
+      linha,
+    ]);
+
+  try {
+    await adicionarVariacaoNoItem(lojaId, itemId, variacoes.map((v) => v.id), nova);
+  } catch (err) {
+    await marcar("recusado", err instanceof Error ? err.message : String(err));
+    throw err;
+  }
+
+  const depois = await lerItem(lojaId, itemId);
+  const criada = (depois.variations ?? []).find(
+    (v) => !variacoes.some((x) => x.id === v.id) && normalizarSku(extrairSkuDoItem(v) ?? "") === normalizarSku(sku)
+  );
+  if (!criada) {
+    const msg = "O Mercado Livre recebeu o pedido, mas a cor nova não apareceu no anúncio.";
+    await marcar("nao_entrou", msg);
+    throw new Error(`${msg} Confira em alguns minutos.`);
+  }
+  await marcar("adicionada", null, criada.id);
+  return { anuncio: await buscarAnuncio(lojaId, itemId), adicionada: { id: criada.id, nome: nomeDaVariacao(criada), sku } };
 }
 
 export async function listarHistoricoVariacoes(lojasPermitidas?: number[]): Promise<HistoricoVariacao[]> {
