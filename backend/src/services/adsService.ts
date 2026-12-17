@@ -23,6 +23,8 @@ export interface CampanhaAds {
   vendasDiretas: number;
   vendasIndiretas: number;
   vendasTotais: number;
+  // Pedidos que o Mercado Livre credita à campanha (diretos + indiretos).
+  pedidos: number;
   acos: number;
 }
 
@@ -48,6 +50,7 @@ function mapearCampanha(
     vendasDiretas: c.metrics.direct_amount,
     vendasIndiretas: c.metrics.indirect_amount,
     vendasTotais: c.metrics.total_amount,
+    pedidos: (c.metrics.direct_items_quantity ?? 0) + (c.metrics.indirect_items_quantity ?? 0),
     acos: c.metrics.acos,
   };
 }
@@ -370,22 +373,33 @@ export async function diagnosticarEsgotamentoOrcamento(
 // guarda no banco — chamado periodicamente (ver iniciarSnapshotAds). O
 // Mercado Livre "esquece" o gasto de campanhas excluídas na API de
 // campanhas; guardando aqui antes disso acontecer, o histórico sobrevive.
+//
+// Captura também o dia de ontem: a última captura do dia é às 20h, então o que
+// era gasto das 20h à meia-noite nunca entrava no retrato. Medido em 17/12/2026,
+// faltavam de 20% a 35% do gasto de cada loja (na Hangar, R$ 16,6 mil guardados
+// contra R$ 23,2 mil de verdade em 7 dias).
 export async function capturarGastoAdsDoDia(): Promise<void> {
   const hoje = janelaHoje().agora.slice(0, 10);
+  const ontem = new Date(Date.parse(`${hoje}T00:00:00Z`) - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const lojas = (await listLojas()).filter((l) => l.ml_user_id !== null);
 
   for (const loja of lojas) {
     try {
       const advertiserId = await getAdvertiserId(loja.id);
       if (advertiserId === null) continue;
-      const campanhas = await getCampanhasAds(loja.id, advertiserId, hoje, hoje);
-      for (const c of campanhas) {
-        await pool.query(
-          `INSERT INTO ads_gasto_diario (loja_id, campanha_id, data, nome, custo, acos_meta, atualizado_em)
-           VALUES ($1, $2, $3, $4, $5, $6, now())
-           ON CONFLICT (loja_id, campanha_id, data) DO UPDATE SET custo = $5, nome = $4, acos_meta = $6, atualizado_em = now()`,
-          [loja.id, c.id, hoje, c.name, c.metrics.cost, c.acos_target]
-        );
+      // Em ontem a meta guardada não muda: a API só devolve a meta de agora.
+      for (const dia of [ontem, hoje]) {
+        const campanhas = await getCampanhasAds(loja.id, advertiserId, dia, dia);
+        for (const c of campanhas) {
+          await pool.query(
+            `INSERT INTO ads_gasto_diario (loja_id, campanha_id, data, nome, custo, acos_meta, atualizado_em)
+             VALUES ($1, $2, $3, $4, $5, $6, now())
+             ON CONFLICT (loja_id, campanha_id, data) DO UPDATE
+               SET custo = $5, nome = $4, atualizado_em = now(),
+                   acos_meta = CASE WHEN $7 THEN $6 ELSE ads_gasto_diario.acos_meta END`,
+            [loja.id, c.id, dia, c.name, c.metrics.cost, c.acos_target, dia === hoje]
+          );
+        }
       }
     } catch (err) {
       console.error(`Erro ao capturar snapshot de ads da loja ${loja.id}:`, err);

@@ -8,13 +8,16 @@ export interface MetaControleAds {
 export interface DiaControleAds {
   data: string;
   gasto: number;
+  receitaAds: number;
   faturamento: number;
 }
 
 export interface IndicadoresControleAds {
   gasto: number;
   faturamento: number;
+  receitaAtribuida: number;
   roas: number | null;
+  lucroAposAds: number | null;
   margemPosAds: number | null;
 }
 
@@ -24,16 +27,21 @@ export interface ContaControleAds extends IndicadoresControleAds {
   nivel: NivelControleAds;
   meta: MetaControleAds;
   metaPadrao: boolean;
-  receitaAtribuida: number;
-  gastoAtribuido: number;
   gastoSemVenda: number;
   vendasSemCusto: number;
   skusSemCusto: string[];
-  lucroAposAds: number | null;
+  coberturaCusto: number;
   roasEquilibrio: number | null;
-  roasEquilibrioAproximado: boolean;
-  anterior: IndicadoresControleAds;
+  anterior: IndicadoresControleAds | null;
   diario: DiaControleAds[];
+}
+
+export type TipoAcaoAds = "pausar" | "corrigir" | "crescer" | "manter" | "aguardar" | "parada";
+
+export interface AcaoSugeridaAds {
+  tipo: TipoAcaoAds;
+  titulo: string;
+  motivo: string;
 }
 
 export interface CampanhaControleAds {
@@ -44,11 +52,45 @@ export interface CampanhaControleAds {
   status: string;
   gasto: number;
   receita: number;
+  cliques: number;
+  pedidos: number | null;
   roas: number | null;
+  roasObjetivo: number | null;
+  orcamento: number | null;
+  roasMinimo: number | null;
   lucroAposAds: number | null;
   margemPosAds: number | null;
-  itensSemCusto: number;
+  margemEstimada: boolean;
   nivel: NivelControleAds;
+  acao: AcaoSugeridaAds;
+  anterior: { gasto: number; receita: number; roas: number | null } | null;
+}
+
+export interface AnuncioDaCampanhaAds {
+  itemId: string;
+  titulo: string;
+  status: string;
+  thumbnail: string | null;
+  link: string | null;
+  cliques: number;
+  unidades: number;
+  gasto: number;
+  receita: number;
+  roas: number | null;
+  roasMinimo: number | null;
+  lucroAposAds: number | null;
+  margemEstimada: boolean;
+}
+
+export interface DetalheCampanhaControleAds {
+  anuncios: AnuncioDaCampanhaAds[];
+  totalAnuncios: number;
+  disputa: {
+    aparece: number;
+    perdePorOrcamento: number;
+    perdePorPosicao: number;
+    roasDoMercado: number | null;
+  } | null;
 }
 
 export interface LinhaAcaoCampanha {
@@ -85,7 +127,9 @@ export interface PainelControleAds {
   inicio: string;
   fim: string;
   anterior: { inicio: string; fim: string };
+  emAndamento: boolean;
   metaPadrao: MetaControleAds;
   contas: ContaControleAds[];
   campanhas: CampanhaControleAds[];
+  lojasSemLeitura: { lojaId: number; lojaNome: string; motivo: string }[];
 }

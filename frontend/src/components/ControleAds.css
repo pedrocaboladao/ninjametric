@@ -31,13 +31,6 @@
   color: var(--pbi-texto);
 }
 
-.pbi-eyebrow {
-  font-size: 0.75rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--pbi-azul);
-}
-
 .pbi-muted {
   color: var(--pbi-muted);
   font-size: 0.78rem;
@@ -97,21 +90,6 @@
   color-scheme: dark;
 }
 
-.pbi-filtros button {
-  background: var(--pbi-azul);
-  color: #06121f;
-  border: none;
-  border-radius: 10px;
-  padding: 8px 14px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.pbi-filtros button:disabled {
-  opacity: 0.6;
-  cursor: wait;
-}
-
 .pbi-filtros span {
   color: var(--pbi-muted);
 }
@@ -169,8 +147,12 @@
   right: 0;
   bottom: 0;
   width: 100%;
-  height: 46px;
+  height: 32px;
   pointer-events: none;
+}
+
+.pbi-kpi-grafico {
+  padding-bottom: 42px;
 }
 
 /* Cards */
@@ -273,18 +255,6 @@
   font-weight: 700;
 }
 
-.pbi-alerta {
-  font-size: 0.74rem;
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: rgba(255, 93, 115, 0.12);
-  color: var(--pbi-texto);
-}
-
-.pbi-alerta b {
-  color: var(--pbi-vermelho);
-}
-
 .pbi-loja-rodape {
   display: flex;
   justify-content: space-between;
@@ -349,42 +319,6 @@
   gap: 8px;
 }
 
-/* Velocímetro e rosca */
-.pbi-rosca {
-  display: flex;
-  align-items: center;
-  gap: 24px;
-  flex-wrap: wrap;
-  justify-content: center;
-}
-
-.pbi-rosca-centro {
-  font-size: 15px;
-  font-weight: 800;
-  fill: var(--pbi-texto);
-}
-
-.pbi-rosca-legenda {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  font-size: 0.85rem;
-}
-
-.pbi-rosca-legenda li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.pbi-rosca-legenda b {
-  margin-left: auto;
-  padding-left: 16px;
-}
-
 .pbi-bolinha {
   display: inline-block;
   width: 10px;
@@ -442,50 +376,6 @@
   font-size: 11px;
 }
 
-/* Ranking */
-.pbi-ranking {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.pbi-rank-linha {
-  display: grid;
-  grid-template-columns: minmax(160px, 1.1fr) 2fr minmax(130px, auto);
-  align-items: center;
-  gap: 12px;
-  font-size: 0.82rem;
-}
-
-.pbi-rank-texto {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.pbi-rank-texto span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pbi-rank-barra {
-  height: 14px;
-  background: var(--pbi-trilho);
-  border-radius: 999px;
-  overflow: hidden;
-}
-
-.pbi-rank-barra > div {
-  height: 100%;
-  border-radius: 999px;
-}
-
-.pbi-rank-valor {
-  white-space: nowrap;
-  text-align: right;
-}
-
 .pbi-tag {
   font-size: 0.66rem;
   font-weight: 700;
@@ -495,33 +385,6 @@
   color: var(--pbi-muted);
   white-space: nowrap;
   align-self: flex-start;
-}
-
-/* Colunas de campanhas */
-.pbi-colunas {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.pbi-coluna {
-  background: var(--pbi-card-alt);
-  border: 1px solid var(--pbi-borda);
-  border-top: 3px solid var(--pbi-borda);
-  border-radius: 12px;
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  max-height: 520px;
-  overflow-y: auto;
-}
-
-.pbi-coluna-titulo {
-  font-weight: 800;
-  font-size: 0.85rem;
-  letter-spacing: 0.04em;
 }
 
 .pbi-contagem {
@@ -534,44 +397,6 @@
   color: var(--pbi-texto);
   font-size: 0.72rem;
   text-align: center;
-}
-
-.pbi-item {
-  background: var(--pbi-card);
-  border: 1px solid var(--pbi-borda);
-  border-radius: 10px;
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 0.78rem;
-}
-
-.pbi-item-topo {
-  display: flex;
-  justify-content: space-between;
-  gap: 6px;
-  align-items: flex-start;
-}
-
-.pbi-item-nome {
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-.pbi-item-linha {
-  display: flex;
-  justify-content: space-between;
-  gap: 6px;
-  flex-wrap: wrap;
-  color: var(--pbi-muted);
-}
-
-.pbi-item-linha b {
-  font-weight: 800;
 }
 
 .pbi-plano-topo {
@@ -707,21 +532,387 @@
   padding: 4px 4px 0;
 }
 
+/* Conteúdo e avisos */
+.pbi-conteudo {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  transition: opacity 0.2s;
+}
+
+.pbi-carregando {
+  opacity: 0.45;
+}
+
+.pbi-aviso {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(255, 181, 71, 0.1);
+  border: 1px solid rgba(255, 181, 71, 0.25);
+  font-size: 0.82rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.pbi-aviso summary {
+  cursor: pointer;
+}
+
+/* Período */
+.pbi-segmentos {
+  display: flex;
+  background: var(--pbi-card);
+  border: 1px solid var(--pbi-borda);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.pbi-segmentos button {
+  background: transparent;
+  color: var(--pbi-texto);
+  border: none;
+  padding: 8px 12px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pbi-segmentos button:hover {
+  background: var(--pbi-card-alt);
+}
+
+.pbi-segmentos .pbi-segmento-ativo,
+.pbi-segmentos .pbi-segmento-ativo:hover {
+  background: var(--pbi-azul);
+  color: #06121f;
+}
+
+/* O que fazer agora */
+.pbi-acoes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pbi-acao {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  background: var(--pbi-card-alt);
+  color: var(--pbi-texto);
+  border: 1px solid var(--pbi-borda);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.pbi-acao:hover {
+  border-color: var(--pbi-azul);
+}
+
+.pbi-acao-texto {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pbi-acao-titulo {
+  font-weight: 700;
+}
+
+.pbi-acao-nome {
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.pbi-acao-valor {
+  white-space: nowrap;
+}
+
+.pbi-mais {
+  align-self: center;
+}
+
+/* De cada R$ 100 */
+.pbi-cem {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 36px;
+}
+
+.pbi-cem div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pbi-cem span {
+  font-size: 0.8rem;
+  color: var(--pbi-muted);
+}
+
+.pbi-cem b {
+  font-size: 1.15rem;
+}
+
+/* Régua de empate: o risco no meio é o ROAS em que a campanha empata */
+.pbi-regua {
+  position: relative;
+  width: 84px;
+  height: 6px;
+  margin: 4px 0 3px auto;
+  border-radius: 999px;
+  background: var(--pbi-trilho);
+}
+
+.pbi-regua > div {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.pbi-regua::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -3px;
+  width: 2px;
+  height: 12px;
+  background: var(--pbi-texto);
+}
+
+/* Tabela de campanhas */
+.pbi-tabela-topo {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.pbi-busca {
+  background: var(--pbi-bg);
+  color: var(--pbi-texto);
+  border: 1px solid var(--pbi-borda);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font: inherit;
+  min-width: 220px;
+  color-scheme: dark;
+}
+
+.pbi-distribuicao {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.pbi-distribuicao-alta {
+  height: 22px;
+  border-radius: 8px;
+}
+
+.pbi-distribuicao > div {
+  min-width: 3px;
+  flex-basis: 0;
+}
+
+.pbi-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pbi-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--pbi-card-alt);
+  color: var(--pbi-texto);
+  border: 1px solid var(--pbi-borda);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.pbi-chip-ativo {
+  border-color: var(--pbi-azul);
+  background: rgba(76, 201, 240, 0.14);
+}
+
+.pbi-num {
+  text-align: right !important;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.pbi-ordenar {
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+.pbi-ordenar:hover {
+  color: var(--pbi-texto);
+}
+
+.pbi-tabela-campanhas {
+  min-width: 860px;
+}
+
+.pbi-linha-campanha {
+  cursor: pointer;
+  scroll-margin-top: 80px;
+}
+
+.pbi-linha-campanha:hover,
+.pbi-linha-aberta {
+  background: var(--pbi-card-alt);
+}
+
+.pbi-nome-campanha {
+  background: none;
+  border: none;
+  color: var(--pbi-texto);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+}
+
+.pbi-nome-campanha + .pbi-muted {
+  padding-left: 14px;
+}
+
+.pbi-celula-acao {
+  min-width: 190px;
+}
+
+.pbi-linha-detalhe > td {
+  background: var(--pbi-bg);
+  padding: 14px;
+}
+
+/* Dentro da campanha */
+.pbi-detalhe {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pbi-detalhe-motivo {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.pbi-detalhe-resumo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+}
+
+.pbi-detalhe-resumo div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pbi-detalhe-resumo span {
+  font-size: 0.72rem;
+  color: var(--pbi-muted);
+}
+
+.pbi-detalhe-resumo b {
+  font-size: 0.95rem;
+}
+
+.pbi-detalhe-aviso {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-weight: 600;
+  color: var(--pbi-ambar);
+}
+
+.pbi-tabela-anuncios {
+  min-width: 720px;
+}
+
+.pbi-anuncio {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 260px;
+}
+
+.pbi-anuncio img,
+.pbi-sem-foto {
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  object-fit: contain;
+  background: #fff;
+  flex-shrink: 0;
+}
+
+.pbi-sem-foto {
+  background: var(--pbi-trilho);
+}
+
+.pbi-anuncio a {
+  color: var(--pbi-texto);
+}
+
+.pbi-copiar {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--pbi-azul);
+  cursor: pointer;
+}
+
+.pbi-legenda {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 0.78rem;
+  color: var(--pbi-muted);
+}
+
+.pbi-legenda i {
+  display: inline-block;
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+
 @media (max-width: 900px) {
+  .pbi {
+    padding: 14px;
+  }
+
   .pbi-grade-2 {
     grid-template-columns: 1fr;
   }
 
-  .pbi-colunas {
-    grid-template-columns: 1fr;
-  }
-
-  .pbi-rank-linha {
-    grid-template-columns: 1fr;
-    gap: 4px;
-  }
-
-  .pbi-rank-valor {
-    text-align: left;
+  .pbi-segmentos {
+    flex-wrap: wrap;
   }
 }

@@ -36,7 +36,7 @@ function construirContexto(contas: ContaAds[], campanhas: CampanhaRanking[]): st
         `roas_equilibrio=${
           c.roasEquilibrio === null
             ? "sem dado"
-            : `${c.roasEquilibrio.toFixed(2)}x${c.roasEquilibrioAproximado ? " (aproximado — loja com venda sem custo cadastrado)" : ""}`
+            : `${c.roasEquilibrio.toFixed(2)}x`
         }`,
         `gasto=${formatCurrency(c.gasto)}`,
         `lucro_apos_ads=${c.lucroAposAds === null ? "sem dado (falta custo cadastrado)" : formatCurrency(c.lucroAposAds)}`,
@@ -60,10 +60,14 @@ function construirContexto(contas: ContaAds[], campanhas: CampanhaRanking[]): st
               `status=${c.status}`,
               `gasto=${formatCurrency(c.gasto)}`,
               `receita=${formatCurrency(c.receita)}`,
-              `roas=${c.roas === null ? "sem venda" : `${c.roas.toFixed(2)}x`}`,
+              `cliques=${c.cliques}`,
+              `roas=${c.receita === 0 || c.roas === null ? "sem venda" : `${c.roas.toFixed(2)}x`}`,
+              `roas_minimo=${c.roasMinimo === null ? "sem dado" : `${c.roasMinimo.toFixed(2)}x`}`,
+              `roas_objetivo_configurado=${c.roasObjetivo === null ? "sem dado" : `${c.roasObjetivo.toFixed(1)}x`}`,
+              `orcamento_diario=${c.orcamento === null ? "sem dado" : formatCurrency(c.orcamento)}`,
               `margem_pos_ads=${c.margemPosAds === null ? "sem dado" : `${c.margemPosAds.toFixed(1)}%`}`,
               `lucro_apos_ads=${c.lucroAposAds === null ? "sem dado (falta custo cadastrado)" : formatCurrency(c.lucroAposAds)}`,
-              `itens_sem_custo=${c.itensSemCusto}`,
+              `sugestao_do_painel="${c.acao.titulo}"`,
             ].join(", ")
           )
           .join("\n");
@@ -83,23 +87,26 @@ Responda SOMENTE com um JSON válido, sem markdown, sem \`\`\`, sem nenhum texto
 }
 
 CRITÉRIO DE CADA TABELA:
-- "cortar": campanhas com ROAS abaixo do ROAS mínimo da loja (roas_equilibrio), ou sem nenhuma venda no período. Toda campanha nessa situação entra, uma linha por campanha — não resuma nem agrupe.
+- O "roasMinimo" de cada linha é o roas_minimo DA CAMPANHA (calculado pela margem dos produtos dela), não o da loja.
+- Campanha com status diferente de "active" não entra em tabela nenhuma: já não gasta.
+- "cortar": campanhas com ROAS abaixo do roas_minimo, ou sem nenhuma venda no período. Toda campanha nessa situação entra, uma linha por campanha — não resuma nem agrupe.
 - "escalar": campanhas com ROAS igual ou acima do mínimo E lucro_apos_ads positivo ou sem dado de custo. Toda campanha saudável entra.
-- "margem": campanhas com ROAS igual ou acima do mínimo MAS lucro_apos_ads negativo — o ROAS parece bom mas o produto está dando prejuízo depois do custo real. Essas NÃO entram em "escalar".
+- "margem": campanhas que venderam, com lucro_apos_ads negativo e roas_minimo "sem dado": os produtos já dão prejuízo antes do Ads, então nenhum ROAS resolve. Essas NÃO entram em "cortar" nem em "escalar".
+
+O PRODUCT ADS DO MERCADO LIVRE NÃO TEM LANCE. Só existem dois botões numa campanha: o ROAS objetivo (subir = gasta menos e mais seletivo; baixar = aparece mais) e o orçamento diário. Além deles, dá pra pausar a campanha ou tirar anúncios dela. Nunca escreva "lance": toda ação é em cima do roas_objetivo_configurado e do orcamento_diario informados, dizendo de quanto para quanto.
 
 REGRA PRA ESCREVER O CAMPO "acao" (sempre uma instrução curta e quantificada, no padrão abaixo — nunca "revisar" ou "ajustar" sozinho, sempre com o número):
 - Em "cortar": calcule a razão = roas ÷ roasMinimo (quando os dois existirem).
-  - Sem venda nenhuma (roas null) → "PAUSAR".
-  - razão ≤ 0,3 → "PAUSAR" (ou "Cortar lance 70%" se o usuário parecer estar testando algo novo).
-  - razão entre 0,3 e 0,55 → "Cortar lance 60%" ou "Cortar 50%".
-  - razão entre 0,55 e 0,75 → "Cortar 40%" ou "Cortar 45%".
-  - razão entre 0,75 e 1,0 → "Cortar 25%" ou "Cortar 30%".
+  - Sem venda nenhuma (roas null) → "PAUSAR" (com menos de 40 cliques e menos de R$ 50 gastos → "Esperar: poucos dados").
+  - razão ≤ 0,4 → "PAUSAR".
+  - razão entre 0,4 e 1,0, com roas_objetivo_configurado abaixo de 1,15x o mínimo → "Subir ROAS objetivo de A para B" (B = 1,15x o mínimo, arredondado pra cima de 0,5 em 0,5).
+  - razão entre 0,4 e 1,0, com o objetivo já acima disso → "Objetivo certo, não está batendo: tirar os anúncios que gastam sem vender e cortar o orçamento de R$ A para R$ B".
   - roasMinimo sem dado (loja sem custo cadastrado) → "PAUSAR — sem custo cadastrado, ROAS mínimo desconhecido".
 - Em "escalar": calcule a razão = roas ÷ roasMinimo.
-  - razão entre 1x e 2x → "Lance +20%" ou "Lance +30%".
-  - razão entre 2x e 5x → "Lance +30% agora; repetir +30% a cada 48h se ROAS continuar acima de 2x o mínimo".
-  - razão acima de 5x com gasto baixo (ROAS gigante, pouco volume) → "Lance +50%; alvo de gasto R$X/semana" (X = algo entre 3x e 6x o gasto atual) — explique que ROAS deve CAIR ao escalar, o que importa é o lucro em reais, não manter o ROAS alto.
-- Em "margem": "Congelar gasto. Revisar preço/custo/frete antes de mexer no lance" quando o prejuízo for grande; "Subir preço 3%-5%. Não escalar até corrigir a margem" quando for pequeno e perto de zero.
+  - razão entre 1x e 1,3x → "Manter": não tem folga pra crescer.
+  - razão acima de 1,3x gastando quase todo o orçamento diário → "Subir orçamento de R$ A para R$ B/dia" (+30%).
+  - razão acima de 1,3x sobrando orçamento → "Baixar ROAS objetivo de A para B" (15% por vez, nunca abaixo de 1,3x o mínimo; repetir depois de 7 dias se continuar dando lucro) — explique que ROAS deve CAIR ao escalar, o que importa é o lucro em reais, não manter o ROAS alto.
+- Em "margem": "Congelar orçamento. Revisar preço/custo/frete antes de mexer na campanha" quando o prejuízo for grande; "Subir preço 3%-5%. Não escalar até corrigir a margem" quando for pequeno e perto de zero.
 
 O usuário pensa em ROAS, não ACOS — nunca cite ACOS. Seja honesto: se uma tabela ficar vazia, devolva array vazio nela, não invente linha.`;
 

@@ -210,6 +210,21 @@ Pergunta do dono: anúncio novo nasce com experiência ruim "por causa da catego
 - **Se apagar anúncio ou variação limpa a nota não foi testado** (exclusão não tem volta). O que se sabe aponta que não: a conta é feita sobre vendas e reclamações, que ficam na conta. A janela de tempo dessa conta não está em nenhuma resposta da API, e a página da documentação recusou a leitura automática (403).
 - O filtro `category=` de `/users/{id}/items/search` é ignorado (devolve a loja inteira).
 
+### Controle de Ads
+
+`adsPainelService.ts` + `routes/adsPainel.ts` + `ControleAds.tsx` / `ControleAdsCampanhas.tsx` / `ControleAdsGraficos.tsx`. Só leitura: não mexe em campanha. Refeito em 17/12/2026, quando o dono desconfiou que não funcionava direito. O que se achou, medido nas 4 lojas dele, e como ficou:
+
+- **Uma venda sem custo apagava a margem da loja inteira**: em 7 e em 30 dias as 4 lojas apareciam "sem custo" por causa de 2 a 13 vendas (em 7 dias, 97% ou mais do faturamento de cada uma tinha custo). Hoje a margem dessas vendas é estimada pela média da loja, com aviso; só fica em branco com menos de 70% do faturamento com custo.
+- **Um terço do gasto ficava em campanha "sem custo" que tinha custo.** O Mercado Livre credita ao anúncio venda que não tem pedido no período. A margem do anúncio vem do período, senão dos últimos 90 dias (`curva_abc_vendas_dia`), senão da média da loja (aí aparece com "≈").
+- **O gasto vinha incompleto.** `campaigns/search` não traz o que gastaram os anúncios que já saíram de campanha (ficam num `campaign_id` que a lista não mostra e que dá 404). Na Catedral, 30 dias: R$ 23,5 mil pela lista, R$ 33,7 mil de verdade. O painel soma os anúncios (`ads/search`). **O Financeiro, o DRE e o resto que usa `obterGastoAdsHistorico*` continuam pela lista de campanhas + retrato** e mostram menos (R$ 30,0 mil nesse caso).
+- **O gasto por dia vinha do retrato (`ads_gasto_diario`), 20% a 35% menor**: a última captura é às 20h e ninguém pegava o resto da noite. O retrato agora captura ontem também, e o painel usa `getDiarioAds` (`aggregation_type=DAILY`), que bate centavo a centavo.
+- **Um 429 de uma loja derrubava a tela.** `ads/search` aceita `limit=500` (era 50: 147 pedidos numa loja de 7 mil anúncios), os dois períodos são lidos um depois do outro, `comRetentativa` espera de verdade no 429, e loja que não respondeu sai avisada em `lojasSemLeitura`. Não ordenar por custo pra parar no primeiro zero: os anúncios fora de campanha vêm depois dos zerados.
+- As vendas de dia fechado saem de `curva_abc_vendas_dia` (dia só vale se foi lido depois da meia-noite dele); só hoje vem ao vivo.
+- **A tela abre nos 7 dias que já fecharam**, não em "hoje": o gasto aparece na hora e a venda demora a ser creditada. Período que inclui hoje não tem comparação com o anterior.
+- O Mercado Livre só devolve métrica de Ads dos **últimos 90 dias** (pedido mais antigo é recusado inteiro com 400).
+- **"O que fazer" (`sugerirAcao`) é regra fixa, sem IA**, em cima do ROAS de empate **da campanha** (receita ÷ margem dos produtos dela), do objetivo e do orçamento configurados. O Product Ads não tem lance: só ROAS objetivo e orçamento diário. O plano por IA dizia "cortar lance 60%", que não existe; o texto dele foi corrigido, mas **não foi gerado de novo depois disso** (custa dinheiro).
+- `impression_share`, `lost_impression_share_by_budget`, `lost_impression_share_by_ad_rank` e `acos_benchmark` só existem em `/marketplace/advertising/MLB/product_ads/campaigns/{id}`, uma campanha por vez; a busca recusa. Por isso só aparecem ao abrir a campanha.
+
 ### Financeiro vs Contas a pagar/receber
 
 These are deliberately separate and non-overlapping:
