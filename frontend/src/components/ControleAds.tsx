@@ -159,7 +159,7 @@ function LojaTile({
     setEditando(false);
   }
 
-  const comp = variacaoEmPontos(conta.margemPosAds, conta.anterior?.margemPosAds ?? null);
+  const comp = variacaoEmPontos(conta.margemPosAds, conta.anterior.margemPosAds);
 
   return (
     <div className="pbi-loja" style={{ borderTopColor: COR_NIVEL[conta.nivel] }}>
@@ -490,9 +490,9 @@ export function ControleAds() {
   const somar = (valor: (c: ContaControleAds) => number) => contas.reduce((s, c) => s + valor(c), 0);
   // Só compara quando todas as lojas têm o período anterior: senão a soma de
   // antes sairia menor e pareceria que tudo subiu.
-  const temAnterior = contas.length > 0 && contas.every((c) => c.anterior !== null);
+  const temAnterior = contas.length > 0 && contas.every((c) => c.anterior.gasto > 0 || c.anterior.faturamento > 0);
   const somarAnterior = (valor: (a: IndicadoresControleAds) => number) =>
-    temAnterior ? contas.reduce((s, c) => s + valor(c.anterior!), 0) : null;
+    temAnterior ? contas.reduce((s, c) => s + valor(c.anterior), 0) : null;
 
   const gasto = somar((c) => c.gasto);
   const venda = somar((c) => c.faturamento);
@@ -506,7 +506,7 @@ export function ControleAds() {
   const gastoAntes = somarAnterior((a) => a.gasto);
   const vendaAntes = somarAnterior((a) => a.faturamento);
   const vendaAdsAntes = somarAnterior((a) => a.receitaAtribuida);
-  const lucroAntes = temAnterior && contas.every((c) => c.anterior!.lucroAposAds !== null) ? somarAnterior((a) => a.lucroAposAds ?? 0) : null;
+  const lucroAntes = temAnterior && contas.every((c) => c.anterior.lucroAposAds !== null) ? somarAnterior((a) => a.lucroAposAds ?? 0) : null;
   const margemAntes = lucroAntes !== null && vendaAntes ? (lucroAntes / vendaAntes) * 100 : null;
   const roasAntes = gastoAntes && vendaAdsAntes !== null ? vendaAdsAntes / gastoAntes : null;
 

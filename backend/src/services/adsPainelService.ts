@@ -88,9 +88,10 @@ export interface ContaAds extends Indicadores {
   coberturaCusto: number;
   // ROAS mínimo pra não dar prejuízo, a partir da margem bruta da loja.
   roasEquilibrio: number | null;
-  // Null quando não há comparação (período em andamento, fora dos 90 dias ou
-  // leitura que falhou).
-  anterior: Indicadores | null;
+  // Tudo zerado quando não há comparação (período em andamento, fora dos 90 dias
+  // ou leitura que falhou). Não vira null: a tela antiga, ainda guardada em
+  // algum navegador, lê direto daqui e ficava em branco.
+  anterior: Indicadores;
   diario: DiaAds[];
 }
 
@@ -637,7 +638,7 @@ async function calcularPeriodo(
       skusSemCusto: [...v.skusSemCusto].slice(0, 30),
       coberturaCusto: arred1(cobertura),
       roasEquilibrio: fracaoLoja !== null && fracaoLoja > 0 ? arred2(1 / fracaoLoja) : null,
-      anterior: null,
+      anterior: { gasto: 0, faturamento: 0, receitaAtribuida: 0, roas: null, lucroAposAds: null, margemPosAds: null },
       diario: dias.map((d) => ({
         data: d,
         gasto: arred2(adsPorDia.get(d)?.cost ?? 0),

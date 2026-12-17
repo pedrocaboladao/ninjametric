@@ -223,6 +223,7 @@ Pergunta do dono: anúncio novo nasce com experiência ruim "por causa da catego
 - **A tela abre nos 7 dias que já fecharam**, não em "hoje": o gasto aparece na hora e a venda demora a ser creditada. Período que inclui hoje não tem comparação com o anterior.
 - O Mercado Livre só devolve métrica de Ads dos **últimos 90 dias** (pedido mais antigo é recusado inteiro com 400).
 - **"O que fazer" (`sugerirAcao`) é regra fixa, sem IA**, em cima do ROAS de empate **da campanha** (receita ÷ margem dos produtos dela), do objetivo e do orçamento configurados. O Product Ads não tem lance: só ROAS objetivo e orçamento diário. O plano por IA dizia "cortar lance 60%", que não existe; o texto dele foi corrigido, mas **não foi gerado de novo depois disso** (custa dinheiro).
+- **Publicar mudando o formato de uma resposta quebra quem está com a tela antiga.** Aconteceu nessa publicação: o navegador guardava o `index.html` por horas e abriu a tela velha com o servidor novo, tudo em branco. Desde então o `frontend/nginx.conf` manda `no-cache` no `index.html` (os arquivos de `/assets` mudam de nome e ficam guardados), e `anterior` vem zerado em vez de null.
 - `impression_share`, `lost_impression_share_by_budget`, `lost_impression_share_by_ad_rank` e `acos_benchmark` só existem em `/marketplace/advertising/MLB/product_ads/campaigns/{id}`, uma campanha por vez; a busca recusa. Por isso só aparecem ao abrir a campanha.
 
 ### Financeiro vs Contas a pagar/receber

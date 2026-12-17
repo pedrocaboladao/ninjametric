@@ -32,7 +32,8 @@ export interface ContaControleAds extends IndicadoresControleAds {
   skusSemCusto: string[];
   coberturaCusto: number;
   roasEquilibrio: number | null;
-  anterior: IndicadoresControleAds | null;
+  // Zerado quando não há comparação.
+  anterior: IndicadoresControleAds;
   diario: DiaControleAds[];
 }
 
