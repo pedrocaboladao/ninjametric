@@ -773,6 +773,14 @@
   min-width: 860px;
 }
 
+/* As duas colunas de lucro têm título comprido: quebram em duas linhas pra
+   tabela caber sem rolar de lado num notebook. */
+.pbi-tabela-campanhas th:nth-last-child(-n + 2) {
+  white-space: normal;
+  max-width: 112px;
+  line-height: 1.25;
+}
+
 .pbi-linha-campanha {
   cursor: pointer;
   scroll-margin-top: 80px;

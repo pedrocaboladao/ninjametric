@@ -257,6 +257,18 @@ function DetalheDaCampanha({ campanha, inicio, fim }: { campanha: CampanhaContro
           <span>Cliques</span>
           <b>{campanha.cliques.toLocaleString("pt-BR")}</b>
         </div>
+        {(campanha.vendaTotal ?? 0) > 0 && (
+          <>
+            <div title="Tudo que os produtos da campanha venderam no período, com e sem anúncio.">
+              <span>Venda total dos produtos</span>
+              <b>{reais(campanha.vendaTotal ?? 0)}</b>
+            </div>
+            <div title="Quanto dessa venda o Mercado Livre credita ao anúncio. Quanto maior, mais a venda do produto depende do anúncio.">
+              <span>Veio do anúncio</span>
+              <b>{campanha.parteDoAnuncio == null ? "—" : `${campanha.parteDoAnuncio}%`}</b>
+            </div>
+          </>
+        )}
         {d && (
           <>
             <div title="De todas as vezes em que a campanha podia aparecer, em quantas ela apareceu.">
@@ -359,13 +371,14 @@ function DetalheDaCampanha({ campanha, inicio, fim }: { campanha: CampanhaContro
 
 // ---------- Tabela de campanhas ----------
 
-type Coluna = "gasto" | "receita" | "roas" | "lucro";
+type Coluna = "gasto" | "receita" | "roas" | "lucro" | "lucroTotal";
 const valorDaColuna: Record<Coluna, (c: CampanhaControleAds) => number | null> = {
   gasto: (c) => c.gasto,
   receita: (c) => c.receita,
   roas: (c) => c.roas,
   // Sem venda, o lucro é o próprio gasto perdido.
   lucro: (c) => c.lucroAposAds,
+  lucroTotal: (c) => c.lucroTotal ?? null,
 };
 
 const LINHAS_INICIAIS = 25;
@@ -483,13 +496,14 @@ export function TabelaDeCampanhas({
               {cabecalho("gasto", "Gasto")}
               {cabecalho("receita", "Venda dos anúncios")}
               {cabecalho("roas", "ROAS")}
-              {cabecalho("lucro", "Lucro após Ads")}
+              {cabecalho("lucro", "Lucro só do anúncio")}
+              {cabecalho("lucroTotal", "Com venda sem anúncio")}
             </tr>
           </thead>
           <tbody>
             {visiveis.length === 0 && (
               <tr>
-                <td colSpan={6} className="pbi-muted">Nenhuma campanha com esse filtro.</td>
+                <td colSpan={7} className="pbi-muted">Nenhuma campanha com esse filtro.</td>
               </tr>
             )}
             {visiveis.map((c) => {
@@ -536,10 +550,19 @@ export function TabelaDeCampanhas({
                       </b>
                       {c.margemPosAds !== null && <div className="pbi-muted">{porcento(c.margemPosAds)}</div>}
                     </td>
+                    <td
+                      className={`pbi-num ${c.lucroTotal == null ? "" : c.lucroTotal < 0 ? "pbi-ruim" : "pbi-bom"}`}
+                      title="O lucro da campanha contando tudo que os produtos dela venderam no período, veio ou não do anúncio. Serve pra conferir antes de pausar."
+                    >
+                      {c.lucroTotal == null ? "—" : reais(c.lucroTotal)}
+                      {c.parteDoAnuncio != null && (c.vendaTotal ?? 0) > 0 && (
+                        <div className="pbi-muted">{c.parteDoAnuncio}% veio do anúncio</div>
+                      )}
+                    </td>
                   </tr>
                   {estaAberta && (
                     <tr className="pbi-linha-detalhe">
-                      <td colSpan={6}>
+                      <td colSpan={7}>
                         <DetalheDaCampanha campanha={c} inicio={inicio} fim={fim} />
                       </td>
                     </tr>

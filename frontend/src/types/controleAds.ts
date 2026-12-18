@@ -62,6 +62,11 @@ export interface CampanhaControleAds {
   lucroAposAds: number | null;
   margemPosAds: number | null;
   margemEstimada: boolean;
+  // Contando tudo que os produtos da campanha venderam, com e sem anúncio.
+  // Opcionais: uma tela nova pode abrir antes de o servidor novo subir.
+  vendaTotal?: number;
+  lucroTotal?: number | null;
+  parteDoAnuncio?: number | null;
   nivel: NivelControleAds;
   acao: AcaoSugeridaAds;
   anterior: { gasto: number; receita: number; roas: number | null } | null;

@@ -126,6 +126,15 @@ export interface CampanhaRanking {
   // true quando mais de 30% da receita usa a margem média da loja, por falta da
   // margem do próprio anúncio.
   margemEstimada: boolean;
+  // O mesmo lucro contando TUDO que os produtos da campanha venderam no período,
+  // com e sem anúncio (é a conta da Gestão de Ads). O Mercado Livre entrega as
+  // duas vendas separadas e o ROAS objetivo só enxerga a do anúncio; por isso
+  // lucroAposAds é o número principal e este é a conferência antes de pausar.
+  // Anúncio que trocou de campanha no período conta nas duas.
+  vendaTotal: number;
+  lucroTotal: number | null;
+  // Quanto da venda total veio do anúncio, em %.
+  parteDoAnuncio: number | null;
   nivel: NivelAds;
   acao: AcaoSugerida;
   anterior: { gasto: number; receita: number; roas: number | null } | null;
@@ -282,6 +291,8 @@ async function adsDaLoja(lojaId: number, inicio: string, fim: string, forcar: bo
 // ===== Vendas e margem =====
 
 interface SomaItem {
+  // Tudo que o anúncio vendeu no período, veio ou não de Ads.
+  faturamento: number;
   margem: number;
   comCusto: number;
 }
@@ -310,7 +321,8 @@ function somarVenda(
   v: VendasDaLoja,
   venda: { dia: string; itemId: string; sku: string; faturamento: number; margem: number; comCusto: number; semCusto: number }
 ): void {
-  const item = v.porItem.get(venda.itemId) ?? { margem: 0, comCusto: 0 };
+  const item = v.porItem.get(venda.itemId) ?? { faturamento: 0, margem: 0, comCusto: 0 };
+  item.faturamento += venda.faturamento;
   item.margem += venda.margem;
   item.comCusto += venda.comCusto;
   v.porItem.set(venda.itemId, item);
@@ -462,7 +474,9 @@ export function sugerirAcao(c: Omit<CampanhaRanking, "acao" | "anterior">, meta:
   const seguro = Math.ceil(minimo * 1.15 * 2) / 2;
   if (c.margemPosAds < 0) {
     if (gasto < 50) return { tipo: "aguardar", titulo: "Esperar", motivo: `Gastou só ${reais(gasto)}: cedo pra decidir.` };
-    if (roas < minimo * 0.4) {
+    // Se os produtos dão lucro contando a venda sem anúncio, aperta antes de pausar.
+    const produtosDaoLucro = c.lucroTotal !== null && c.lucroTotal > 0;
+    if (roas < minimo * 0.4 && !produtosDaoLucro) {
       return { tipo: "pausar", titulo: "Pausar", motivo: `ROAS ${vezes(roas)}, muito longe dos ${vezes(minimo)} que empatam.` };
     }
     if (objetivo === null || objetivo < seguro) {
@@ -574,10 +588,49 @@ async function calcularPeriodo(
 
     const porCampanha = new Map<
       number,
-      { gasto: number; receita: number; cliques: number; margem: number; estimada: number; semMargem: boolean }
+      {
+        gasto: number;
+        receita: number;
+        cliques: number;
+        margem: number;
+        estimada: number;
+        semMargem: boolean;
+        itens: Set<string>;
+        vendaProdutos: number;
+        margemProdutos: number;
+        semMargemTotal: boolean;
+      }
     >();
     for (const a of anuncios) {
-      const c = porCampanha.get(a.campanhaId) ?? { gasto: 0, receita: 0, cliques: 0, margem: 0, estimada: 0, semMargem: false };
+      const c = porCampanha.get(a.campanhaId) ?? {
+        gasto: 0,
+        receita: 0,
+        cliques: 0,
+        margem: 0,
+        estimada: 0,
+        semMargem: false,
+        itens: new Set<string>(),
+        vendaProdutos: 0,
+        margemProdutos: 0,
+        semMargemTotal: false,
+      };
+      // Venda total do produto (com e sem anúncio), uma vez por anúncio: a API de
+      // Ads pode trazer mais de uma linha pro mesmo anúncio na mesma campanha.
+      if (!c.itens.has(a.itemId)) {
+        c.itens.add(a.itemId);
+        const doItem = v.porItem.get(a.itemId);
+        if (doItem && doItem.faturamento > 0) {
+          c.vendaProdutos += doItem.faturamento;
+          c.margemProdutos += doItem.margem;
+          // Venda sem custo cadastrado entra pela margem do próprio anúncio (ou da loja).
+          const semCusto = doItem.faturamento - doItem.comCusto;
+          if (semCusto > 0.01) {
+            const { fracao } = margemDoAnuncio(loja.id, a.itemId, v, historico, fracaoLoja);
+            if (fracao === null) c.semMargemTotal = true;
+            else c.margemProdutos += semCusto * fracao;
+          }
+        }
+      }
       c.gasto += a.gasto;
       c.receita += a.receita;
       c.cliques += a.cliques;
@@ -594,6 +647,11 @@ async function calcularPeriodo(
       const config = configCampanha.get(`${loja.id}|${campanhaId}`);
       const lucro = c.semMargem ? null : c.margem - c.gasto;
       const margem = lucro === null || c.receita <= 0 ? null : (lucro / c.receita) * 100;
+      // O Mercado Livre credita ao anúncio venda que não está no período (clicou
+      // num dia, comprou depois) ou de outro produto: o total nunca fica abaixo
+      // do que veio do anúncio.
+      const vendaTotal = Math.max(c.vendaProdutos, c.receita);
+      const lucroTotal = c.semMargem || c.semMargemTotal ? null : Math.max(c.margemProdutos, c.margem) - c.gasto;
       // Sem venda não há margem da campanha: o empate é estimado pela loja.
       let roasMinimo: number | null = null;
       if (c.receita === 0) roasMinimo = fracaoLoja !== null && fracaoLoja > 0 ? arred2(1 / fracaoLoja) : null;
@@ -615,6 +673,9 @@ async function calcularPeriodo(
         lucroAposAds: lucro === null ? null : arred2(lucro),
         margemPosAds: margem === null ? null : arred1(margem),
         margemEstimada: c.receita > 0 && c.estimada / c.receita > 0.3,
+        vendaTotal: arred2(vendaTotal),
+        lucroTotal: lucroTotal === null ? null : arred2(lucroTotal),
+        parteDoAnuncio: vendaTotal > 0 ? Math.round((c.receita / vendaTotal) * 100) : null,
         nivel: nivelDaMargem(c.gasto, c.receita, margem, meta),
       };
       campanhas.push({ ...base, acao: sugerirAcao(base, meta, dias.length), anterior: null });
