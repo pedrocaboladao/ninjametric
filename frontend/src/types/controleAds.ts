@@ -28,6 +28,11 @@ export interface ContaControleAds extends IndicadoresControleAds {
   meta: MetaControleAds;
   metaPadrao: boolean;
   gastoSemVenda: number;
+  // As três vendas dos produtos anunciados. Opcionais: uma tela nova pode abrir
+  // antes de o servidor novo subir.
+  vendaDireta?: number;
+  vendaIndireta?: number;
+  vendaOrganica?: number;
   vendasSemCusto: number;
   skusSemCusto: string[];
   coberturaCusto: number;
@@ -67,6 +72,9 @@ export interface CampanhaControleAds {
   vendaTotal?: number;
   lucroTotal?: number | null;
   parteDoAnuncio?: number | null;
+  vendaDireta?: number;
+  vendaIndireta?: number;
+  vendaOrganica?: number;
   nivel: NivelControleAds;
   acao: AcaoSugeridaAds;
   anterior: { gasto: number; receita: number; roas: number | null } | null;

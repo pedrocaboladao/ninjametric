@@ -31,6 +31,126 @@ const GRUPOS: { chave: Grupo; rotulo: string; cor: string }[] = [
   { chave: "parada", rotulo: "Paradas", cor: "#4a5a78" },
 ];
 
+// ---------- As três vendas ----------
+
+// Direta e indireta são as duas partes da venda pelo anúncio (é a soma delas que
+// o Mercado Livre usa no ROAS); a orgânica é a venda dos mesmos produtos sem
+// clique em anúncio. Tons de azul e roxo pro que veio do Ads e cinza pro que não
+// veio; verde, vermelho e âmbar ficam reservados pra lucro e prejuízo.
+const VENDAS = [
+  { chave: "direta", rotulo: "Direta", cor: "#4cc9f0", explica: "clicou no anúncio e comprou esse produto" },
+  { chave: "indireta", rotulo: "Indireta", cor: "#9b7bea", explica: "clicou no anúncio e comprou outro produto da loja" },
+  { chave: "organica", rotulo: "Orgânica", cor: "#64748f", explica: "comprou o produto sem clicar em anúncio" },
+] as const;
+
+interface TresVendas {
+  direta: number;
+  indireta: number;
+  organica: number;
+}
+
+// Null quando o servidor ainda não manda a separação.
+function tresVendasDe(c: { vendaDireta?: number; vendaIndireta?: number; vendaOrganica?: number }): TresVendas | null {
+  if (c.vendaDireta === undefined || c.vendaIndireta === undefined || c.vendaOrganica === undefined) return null;
+  return { direta: c.vendaDireta, indireta: c.vendaIndireta, organica: c.vendaOrganica };
+}
+
+function BarraDasVendas({ vendas, alta }: { vendas: TresVendas; alta?: boolean }) {
+  const total = vendas.direta + vendas.indireta + vendas.organica;
+  if (total <= 0) return null;
+  return (
+    <div className={`pbi-distribuicao pbi-vendas-barra ${alta ? "pbi-distribuicao-alta" : ""}`}>
+      {VENDAS.filter((t) => vendas[t.chave] > 0).map((t) => (
+        <div
+          key={t.chave}
+          style={{ flexGrow: vendas[t.chave], background: t.cor }}
+          title={`${t.rotulo}: ${reais(vendas[t.chave])} (${Math.round((vendas[t.chave] / total) * 100)}%) — ${t.explica}`}
+        />
+      ))}
+    </div>
+  );
+}
+
+function LegendaDasVendas() {
+  return (
+    <div className="pbi-vendas-legenda">
+      {VENDAS.map((t) => (
+        <span key={t.chave} title={t.explica}>
+          <i className="pbi-bolinha" style={{ background: t.cor }} /> {t.rotulo}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+// Os três valores por extenso, cada um com o que significa.
+function QuadroDasVendas({ vendas }: { vendas: TresVendas }) {
+  const total = vendas.direta + vendas.indireta + vendas.organica;
+  return (
+    <div className="pbi-vendas-quadro">
+      {VENDAS.map((t) => (
+        <div key={t.chave}>
+          <span><i className="pbi-bolinha" style={{ background: t.cor }} /> {t.rotulo}</span>
+          <b>{reais(vendas[t.chave])}</b>
+          <span>{total > 0 ? `${Math.round((vendas[t.chave] / total) * 100)}% · ` : ""}{t.explica}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// O quadro geral: as três vendas dos produtos anunciados e por qual número se guiar.
+export function DeOndeVeioAVenda({ contas }: { contas: { vendaDireta?: number; vendaIndireta?: number; vendaOrganica?: number }[] }) {
+  const partes = contas.map(tresVendasDe);
+  if (partes.length === 0 || partes.some((p) => p === null)) return null;
+  const vendas = (partes as TresVendas[]).reduce(
+    (s, p) => ({ direta: s.direta + p.direta, indireta: s.indireta + p.indireta, organica: s.organica + p.organica }),
+    { direta: 0, indireta: 0, organica: 0 }
+  );
+  const total = vendas.direta + vendas.indireta + vendas.organica;
+  if (total <= 0) return null;
+  return (
+    <section className="pbi-card">
+      <div className="pbi-card-titulo">De onde veio a venda dos produtos anunciados</div>
+      <BarraDasVendas vendas={vendas} alta />
+      <QuadroDasVendas vendas={vendas} />
+      <div className="pbi-vendas-guia">
+        <b>Por qual número se guiar</b>
+        <ol>
+          <li>
+            <b>Pra regular a campanha</b> (ROAS objetivo e orçamento): a venda pelo anúncio, direta + indireta. É a mesma conta que o
+            Mercado Livre faz no ROAS, então é nela que o ajuste aparece.
+          </li>
+          <li>
+            <b>Antes de pausar</b>: olhe a orgânica. Campanha no prejuízo só pelo anúncio, mas com muita venda orgânica dos mesmos
+            produtos, pode estar segurando essa venda. Aperte o ROAS objetivo em vez de desligar.
+          </li>
+          <li>
+            <b>Pra saber se o negócio dá dinheiro</b>: o lucro com as três vendas juntas, a coluna "Com venda sem anúncio".
+          </li>
+        </ol>
+      </div>
+    </section>
+  );
+}
+
+// Uma frase sobre o que a divisão das vendas diz desta campanha.
+function leituraDasVendas(v: TresVendas, lucroSoAnuncio: number | null): string | null {
+  const ads = v.direta + v.indireta;
+  const total = ads + v.organica;
+  if (total <= 0) return null;
+  if (ads === 0) return "Nenhuma venda veio do anúncio: tudo que esses produtos venderam foi sem clique nele.";
+  if (v.indireta > v.direta) return "O anúncio vende mais os outros produtos da loja do que o próprio produto anunciado.";
+  const organica = v.organica / total;
+  if (organica >= 0.4) {
+    return lucroSoAnuncio !== null && lucroSoAnuncio < 0
+      ? "Boa parte da venda desses produtos vem sem anúncio. Antes de pausar, aperte o ROAS objetivo e veja se a venda total cai."
+      : "Boa parte da venda desses produtos vem sem anúncio: eles vendem bem mesmo fora do Ads.";
+  }
+  if (organica <= 0.15) return "Quase toda a venda desses produtos depende do anúncio: aqui o lucro só do anúncio é o que vale.";
+  return null;
+}
+
 // ---------- O que fazer agora ----------
 
 const ITENS_POR_LISTA = 5;
@@ -235,11 +355,21 @@ function DetalheDaCampanha({ campanha, inicio, fim }: { campanha: CampanhaContro
 
   const semVenda = detalhe.anuncios.filter((a) => a.receita === 0);
   const d = detalhe.disputa;
+  const vendas = tresVendasDe(campanha);
+  const leitura = vendas ? leituraDasVendas(vendas, campanha.lucroAposAds) : null;
   return (
     <div className="pbi-detalhe">
       <p className="pbi-detalhe-motivo">
         <b style={{ color: COR_ACAO[campanha.acao.tipo] }}>{campanha.acao.titulo}.</b> {campanha.acao.motivo}
       </p>
+      {vendas && vendas.direta + vendas.indireta + vendas.organica > 0 && (
+        <div className="pbi-vendas-detalhe">
+          <div className="pbi-muted">De onde veio a venda dos produtos desta campanha</div>
+          <BarraDasVendas vendas={vendas} alta />
+          <QuadroDasVendas vendas={vendas} />
+          {leitura && <p className="pbi-detalhe-motivo">{leitura}</p>}
+        </div>
+      )}
       <div className="pbi-detalhe-resumo">
         <div>
           <span>ROAS objetivo</span>
@@ -257,18 +387,7 @@ function DetalheDaCampanha({ campanha, inicio, fim }: { campanha: CampanhaContro
           <span>Cliques</span>
           <b>{campanha.cliques.toLocaleString("pt-BR")}</b>
         </div>
-        {(campanha.vendaTotal ?? 0) > 0 && (
-          <>
-            <div title="Tudo que os produtos da campanha venderam no período, com e sem anúncio.">
-              <span>Venda total dos produtos</span>
-              <b>{reais(campanha.vendaTotal ?? 0)}</b>
-            </div>
-            <div title="Quanto dessa venda o Mercado Livre credita ao anúncio. Quanto maior, mais a venda do produto depende do anúncio.">
-              <span>Veio do anúncio</span>
-              <b>{campanha.parteDoAnuncio == null ? "—" : `${campanha.parteDoAnuncio}%`}</b>
-            </div>
-          </>
-        )}
+
         {d && (
           <>
             <div title="De todas as vezes em que a campanha podia aparecer, em quantas ela apareceu.">
@@ -487,6 +606,7 @@ export function TabelaDeCampanhas({
         ))}
       </div>
 
+      <LegendaDasVendas />
       <div className="pbi-plano-tabela-wrap">
         <table className="pbi-plano-tabela pbi-tabela-campanhas">
           <thead>
@@ -538,6 +658,8 @@ export function TabelaDeCampanhas({
                     <td className="pbi-num">
                       {c.receita === 0 ? "—" : reais(c.receita)}
                       {!!c.pedidos && <div className="pbi-muted">{c.pedidos} {c.pedidos === 1 ? "venda" : "vendas"}</div>}
+                      {tresVendasDe(c) && <BarraDasVendas vendas={tresVendasDe(c)!} />}
+                      {(c.vendaOrganica ?? 0) > 0 && <div className="pbi-muted">+ {reais(c.vendaOrganica ?? 0)} orgânica</div>}
                     </td>
                     <td className="pbi-num">
                       {c.receita === 0 ? "—" : vezes(c.roas)}

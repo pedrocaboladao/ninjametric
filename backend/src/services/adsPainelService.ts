@@ -78,6 +78,13 @@ export interface ContaAds extends Indicadores {
   metaPadrao: boolean;
   // Gasto de anúncios que não gerou nenhuma venda atribuída.
   gastoSemVenda: number;
+  // As três vendas dos produtos anunciados: direta (clicou no anúncio e comprou
+  // o produto), indireta (clicou e comprou outro produto da loja) e orgânica
+  // (comprou o produto sem clicar em anúncio). Direta + indireta = receitaAtribuida.
+  // A orgânica sai dos pedidos da loja, cada anúncio contado uma vez.
+  vendaDireta: number;
+  vendaIndireta: number;
+  vendaOrganica: number;
   // Vendas do período sem custo de produto cadastrado, e os SKUs delas.
   vendasSemCusto: number;
   skusSemCusto: string[];
@@ -135,6 +142,10 @@ export interface CampanhaRanking {
   lucroTotal: number | null;
   // Quanto da venda total veio do anúncio, em %.
   parteDoAnuncio: number | null;
+  // vendaDireta + vendaIndireta = receita; + vendaOrganica = vendaTotal.
+  vendaDireta: number;
+  vendaIndireta: number;
+  vendaOrganica: number;
   nivel: NivelAds;
   acao: AcaoSugerida;
   anterior: { gasto: number; receita: number; roas: number | null } | null;
@@ -237,6 +248,9 @@ interface AnuncioLido {
   cliques: number;
   gasto: number;
   receita: number;
+  // A parte da receita de quem clicou no anúncio e comprou ESTE produto. O resto
+  // (receita - direta) é a indireta: clicou e comprou outro produto da loja.
+  direta: number;
   unidades: number;
 }
 
@@ -276,6 +290,7 @@ async function adsDaLoja(lojaId: number, inicio: string, fim: string, forcar: bo
           cliques: a.metrics.clicks,
           gasto: a.metrics.cost,
           receita: a.metrics.total_amount,
+          direta: Math.min(a.metrics.direct_amount ?? 0, a.metrics.total_amount),
           unidades: a.metrics.units_quantity ?? 0,
         })),
       diario,
@@ -591,6 +606,7 @@ async function calcularPeriodo(
       {
         gasto: number;
         receita: number;
+        direta: number;
         cliques: number;
         margem: number;
         estimada: number;
@@ -605,6 +621,7 @@ async function calcularPeriodo(
       const c = porCampanha.get(a.campanhaId) ?? {
         gasto: 0,
         receita: 0,
+        direta: 0,
         cliques: 0,
         margem: 0,
         estimada: 0,
@@ -633,6 +650,7 @@ async function calcularPeriodo(
       }
       c.gasto += a.gasto;
       c.receita += a.receita;
+      c.direta += a.direta;
       c.cliques += a.cliques;
       if (a.receita > 0) {
         const { fracao, estimada } = margemDoAnuncio(loja.id, a.itemId, v, historico, fracaoLoja);
@@ -676,10 +694,19 @@ async function calcularPeriodo(
         vendaTotal: arred2(vendaTotal),
         lucroTotal: lucroTotal === null ? null : arred2(lucroTotal),
         parteDoAnuncio: vendaTotal > 0 ? Math.round((c.receita / vendaTotal) * 100) : null,
+        vendaDireta: arred2(c.direta),
+        vendaIndireta: arred2(c.receita - c.direta),
+        vendaOrganica: arred2(vendaTotal - c.receita),
         nivel: nivelDaMargem(c.gasto, c.receita, margem, meta),
       };
       campanhas.push({ ...base, acao: sugerirAcao(base, meta, dias.length), anterior: null });
     }
+
+    // As três vendas da loja. Cada anúncio conta uma vez, mesmo que tenha passado
+    // por duas campanhas no período (somar as campanhas contaria em dobro).
+    const diretaDaLoja = anuncios.reduce((s, a) => s + a.direta, 0);
+    let vendaDosAnunciados = 0;
+    for (const itemId of new Set(anuncios.map((a) => a.itemId))) vendaDosAnunciados += v.porItem.get(itemId)?.faturamento ?? 0;
 
     const adsPorDia = new Map(diario.map((d) => [d.date, d]));
     contas.push({
@@ -695,6 +722,9 @@ async function calcularPeriodo(
       meta,
       metaPadrao: !metas.has(loja.id),
       gastoSemVenda: arred2(anuncios.reduce((s, a) => s + (a.receita === 0 ? a.gasto : 0), 0)),
+      vendaDireta: arred2(diretaDaLoja),
+      vendaIndireta: arred2(receitaAtribuida - diretaDaLoja),
+      vendaOrganica: arred2(Math.max(0, vendaDosAnunciados - receitaAtribuida)),
       vendasSemCusto: v.vendasSemCusto,
       skusSemCusto: [...v.skusSemCusto].slice(0, 30),
       coberturaCusto: arred1(cobertura),

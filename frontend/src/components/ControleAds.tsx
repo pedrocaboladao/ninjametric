@@ -17,7 +17,7 @@ import {
   fetchStatusPlanoControleAds,
 } from "../api/controleAds";
 import { Dispersao, LinhaDiaria, MiniArea, Velocimetro, COR_NIVEL, type PontoDispersao } from "./ControleAdsGraficos";
-import { OQueFazerAgora, ParaOndeFoi, TabelaDeCampanhas, chaveDaCampanha } from "./ControleAdsCampanhas";
+import { DeOndeVeioAVenda, OQueFazerAgora, ParaOndeFoi, TabelaDeCampanhas, chaveDaCampanha } from "./ControleAdsCampanhas";
 import "./ControleAds.css";
 
 const INTERVALO_ATUALIZACAO_MS = 5 * 60 * 1000;
@@ -646,6 +646,8 @@ export function ControleAds() {
           </div>
 
           {lucro !== null && <ParaOndeFoi venda={venda} gasto={gasto} lucro={lucro} campanhas={campanhas} />}
+
+          <DeOndeVeioAVenda contas={contas} />
 
           <OQueFazerAgora key={lojaFiltro} campanhas={campanhas} onAbrir={abrirCampanha} />
 
