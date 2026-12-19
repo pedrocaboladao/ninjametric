@@ -864,7 +864,7 @@ async function atualizarPrecoVariacoes(
       { headers: { Authorization: `Bearer ${accessToken}` } }
     );
   } catch (err) {
-    const corpo = axios.isAxiosError(err) ? JSON.stringify(err.response?.data ?? null) : mensagem(err); console.error("PUT /items variations falhou:", corpo); throw new Error(`Falha ao atualizar o preco das cores: ${mensagem(err)} | Mercado Livre: ${corpo}`);
+    throw new Error(`Falha ao atualizar o preco das cores: ${mensagem(err)}`);
   }
 }
 
