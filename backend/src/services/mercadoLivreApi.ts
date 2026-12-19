@@ -1192,17 +1192,27 @@ function esperarMs(ms: number): Promise<void> {
 // falha de 1 chamada vira silenciosamente "essa loja está zerada". Uma
 // retentativa rápida resolve a maioria dos casos sem esperar o usuário
 // perceber e pedir de novo manualmente.
+//
+// 429 ("pedidos demais") é outro caso: repetir 600 ms depois só leva outro 429.
+// Aí espera de verdade, e tenta mais vezes.
+const ESPERAS_429_MS = [2000, 5000, 10000];
 export async function comRetentativa<T>(fn: () => Promise<T>, tentativas = 2, esperaMs = 600): Promise<T> {
-  let ultimoErro: unknown;
-  for (let i = 0; i < tentativas; i++) {
+  let falhas = 0;
+  let recusas429 = 0;
+  while (true) {
     try {
       return await fn();
     } catch (err) {
-      ultimoErro = err;
-      if (i < tentativas - 1) await esperarMs(esperaMs * (i + 1));
+      if (axios.isAxiosError(err) && err.response?.status === 429) {
+        if (recusas429 >= ESPERAS_429_MS.length) throw err;
+        await esperarMs(ESPERAS_429_MS[recusas429++]);
+        continue;
+      }
+      falhas++;
+      if (falhas >= tentativas) throw err;
+      await esperarMs(esperaMs * falhas);
     }
   }
-  throw ultimoErro;
 }
 
 // Igual a getAdvertiserId, mas separa as duas situações que ela mistura:
@@ -1289,7 +1299,12 @@ export interface MlAnuncioAds {
     indirect_amount: number;
     total_amount: number;
     acos: number;
+    // Unidades vendidas que o Mercado Livre credita ao anúncio.
+    units_quantity?: number;
   };
+  thumbnail?: string;
+  permalink?: string;
+  price?: number;
 }
 
 // Anúncio individual dentro de uma campanha — diferente de MlCampanhaAds
@@ -1305,11 +1320,16 @@ export async function getAnunciosAds(
 ): Promise<MlAnuncioAds[]> {
   const accessToken = await getValidAccessToken(lojaId);
   const headers = { Authorization: `Bearer ${accessToken}`, "api-version": "2" };
-  const metrics = "clicks,prints,cost,cpc,acos,direct_amount,indirect_amount,total_amount";
+  const metrics = "clicks,prints,cost,cpc,acos,direct_amount,indirect_amount,total_amount,units_quantity";
 
   const anuncios: MlAnuncioAds[] = [];
   let offset = 0;
-  const limit = 50;
+  // 500 é aceito e devolve a lista inteira (medido em 17/12/2026). Com 50 por
+  // página, uma loja de 7 mil anúncios eram 147 pedidos por leitura, e telas que
+  // leem dois períodos de 4 lojas batiam no limite do Mercado Livre (429). Não
+  // ordenar por custo pra parar no primeiro zero: os anúncios fora de campanha
+  // vêm depois dos zerados e o gasto deles se perderia.
+  const limit = 500;
   while (true) {
     const { data } = await axios.get<{ paging: { total: number }; results: MlAnuncioAds[] }>(
       `${ML_API_BASE}/marketplace/advertising/MLB/advertisers/${advertiserId}/product_ads/ads/search`,
@@ -1320,6 +1340,58 @@ export async function getAnunciosAds(
     if (offset >= data.paging.total || data.results.length === 0) break;
   }
   return anuncios;
+}
+
+export interface MlDiaAds {
+  date: string;
+  cost: number;
+  total_amount: number;
+}
+
+// Gasto e receita de TODOS os anúncios da loja, um total por dia, num pedido só.
+// Bate centavo a centavo com a soma de getAnunciosAds (medido). A mesma consulta
+// em campaigns/search deixa de fora o que gastaram os anúncios que já saíram de
+// campanha. O Mercado Livre só guarda 90 dias.
+export async function getDiarioAds(lojaId: number, advertiserId: number, dateFrom: string, dateTo: string): Promise<MlDiaAds[]> {
+  const accessToken = await getValidAccessToken(lojaId);
+  const { data } = await axios.get<{ results: MlDiaAds[] }>(
+    `${ML_API_BASE}/marketplace/advertising/MLB/advertisers/${advertiserId}/product_ads/ads/search`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}`, "api-version": "2" },
+      params: { limit: 50, offset: 0, date_from: dateFrom, date_to: dateTo, metrics: "cost,total_amount", aggregation_type: "DAILY" },
+    }
+  );
+  return data.results ?? [];
+}
+
+export interface MlDisputaCampanhaAds {
+  impression_share?: number;
+  lost_impression_share_by_budget?: number;
+  lost_impression_share_by_ad_rank?: number;
+  acos_benchmark?: number;
+}
+
+// Quanto do leilão a campanha está pegando e por que perde o resto (frações de
+// 0 a 1). Só existe campanha por campanha: a busca de campanhas recusa esses campos.
+export async function getDisputaCampanhaAds(
+  lojaId: number,
+  campanhaId: number,
+  dateFrom: string,
+  dateTo: string
+): Promise<MlDisputaCampanhaAds> {
+  const accessToken = await getValidAccessToken(lojaId);
+  const { data } = await axios.get<{ metrics: MlDisputaCampanhaAds }>(
+    `${ML_API_BASE}/marketplace/advertising/MLB/product_ads/campaigns/${campanhaId}`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}`, "api-version": "2" },
+      params: {
+        date_from: dateFrom,
+        date_to: dateTo,
+        metrics: "impression_share,lost_impression_share_by_budget,lost_impression_share_by_ad_rank,acos_benchmark",
+      },
+    }
+  );
+  return data.metrics;
 }
 
 export interface MlEstadoDoItem {

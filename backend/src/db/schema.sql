@@ -250,6 +250,19 @@ CREATE INDEX IF NOT EXISTS idx_ads_gasto_diario_loja_data ON ads_gasto_diario (l
 -- passado (ver acosMetaAnterior em listarCampanhasAds).
 ALTER TABLE ads_gasto_diario ADD COLUMN IF NOT EXISTS acos_meta NUMERIC(6, 2);
 
+-- Total gasto em Ads por loja e por dia, pela soma dos anúncios (inclui o que
+-- gastaram os anúncios que já saíram de campanha, que a lista de campanhas
+-- deixa de fora). É a fonte do gasto de Ads do Financeiro e do DRE de
+-- 17/12/2026 em diante (INICIO_GASTO_PELOS_ANUNCIOS em adsService.ts). Fica
+-- guardado porque o Mercado Livre só devolve métrica dos últimos 90 dias.
+CREATE TABLE IF NOT EXISTS ads_gasto_loja_dia (
+  loja_id INTEGER NOT NULL REFERENCES lojas(id),
+  data DATE NOT NULL,
+  custo NUMERIC(12, 2) NOT NULL,
+  atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (loja_id, data)
+);
+
 -- Contas a pagar e receber: lançamentos manuais de despesas/receitas que não
 -- vêm de pedidos do Mercado Livre (essas já são rastreadas automaticamente
 -- no Financeiro) — fornecedores, aluguel, salários, impostos etc. Por loja,
@@ -2461,7 +2474,9 @@ CREATE TABLE IF NOT EXISTS anuncio_sku_historico (
 -- anúncio" (editarVariacoesService.ts). "retrato" é a variação inteira como o
 -- Mercado Livre devolveu, gravada ANTES do pedido: tirar não tem volta (a cor
 -- posta de novo nasce com outro id). resultado: pedido | tirada | recusado |
--- nao_saiu.
+-- nao_saiu. Também guarda as cores ADICIONADAS ("Adicionar cor"): aí retrato
+-- é a cor como foi pedida e resultado: adicionar | adicionada | recusado |
+-- nao_entrou (variacao_id fica 0 até o Mercado Livre devolver o id).
 CREATE TABLE IF NOT EXISTS anuncio_variacoes_historico (
   id SERIAL PRIMARY KEY,
   loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,

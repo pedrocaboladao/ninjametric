@@ -34,6 +34,9 @@ export interface VariacaoEditavel {
   // Pra tela avisar antes de tirar uma cor (aba SKU, "Tirar cores").
   estoque: number | null;
   vendidas: number | null;
+  // Os campos que formam a cor (ex.: Acabamento e Cor), pra "Adicionar cor"
+  // abrir preenchido com os de uma cor que já existe.
+  combinacao: { id: string; nome: string; valor: string }[];
 }
 
 export interface AnuncioEditavel {
@@ -127,6 +130,7 @@ export async function buscarAnuncio(lojaId: number, entrada: string): Promise<An
       custo: custoDe(sku),
       estoque: v.available_quantity ?? null,
       vendidas: v.sold_quantity ?? null,
+      combinacao: (v.attribute_combinations ?? []).map((a) => ({ id: a.id, nome: a.name ?? a.id, valor: a.value_name ?? "" })),
     };
   });
   const sku = variacoes.length > 0 ? null : extrairSkuDoItem(item) ?? null;
