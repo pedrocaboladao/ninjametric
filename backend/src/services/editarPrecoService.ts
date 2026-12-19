@@ -345,8 +345,8 @@ export async function lerPreco(lojaId: number, entrada: string): Promise<PrecoDo
     temDescontoIndividual,
     precoTabela: tabela.precoDe(sku, tipo),
     cores: (item.variations ?? []).map((v) => {
-      const vs = v as unknown as { id: number; price: number; seller_custom_field?: string | null; attributes?: MlAttribute[]; attribute_combinations?: Array<{ value_name?: string | null }> };
-      const skuCor = vs.seller_custom_field || vs.attributes?.find((a) => a.id === "SELLER_SKU")?.value_name || null;
+      const vs = v as unknown as { id: number; price: number; seller_custom_field?: string | null; attribute_combinations?: Array<{ value_name?: string | null }> };
+      const skuCor = vs.seller_custom_field || null;
       return { variationId: vs.id, cor: vs.attribute_combinations?.map((a) => a.value_name).filter(Boolean).join(' ') || ('Cor ' + vs.id), sku: skuCor, precoCheio: vs.price, precoTabela: tabela.precoDe(skuCor, tipo) };
     }),
     margem: await margemNoPreco(lojaId, itemId, precoFinal),
