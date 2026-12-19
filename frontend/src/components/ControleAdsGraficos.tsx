@@ -31,7 +31,7 @@ export function Velocimetro({
   motor: number;
 }) {
   const W = 200;
-  const H = 118;
+  const H = 136;
   const cx = 100;
   const cy = 104;
   const r = 84;
@@ -62,14 +62,14 @@ export function Velocimetro({
           <circle cx={cx} cy={cy} r={6} fill="var(--pbi-texto)" />
         </>
       )}
-      <text x={cx} y={cy - 22} textAnchor="middle" className="pbi-velocimetro-valor">
+      <text x={cx} y={H - 4} textAnchor="middle" className="pbi-velocimetro-valor">
         {valor === null ? "—" : `${valor.toFixed(1)}%`}
       </text>
     </svg>
   );
 }
 
-// ---------- Linha diária: venda (área) x gasto (linha), com cursor ----------
+// ---------- Linha diária: venda total (área), venda dos anúncios e gasto ----------
 export function LinhaDiaria({ diario }: { diario: DiaControleAds[] }) {
   const [indice, setIndice] = useState<number | null>(null);
   const W = 640;
@@ -117,17 +117,23 @@ export function LinhaDiaria({ diario }: { diario: DiaControleAds[] }) {
       )}
       <path d={areaVenda} fill="var(--pbi-verde)" opacity={0.16} />
       <path d={linha((d) => d.faturamento)} fill="none" stroke="var(--pbi-verde)" strokeWidth={2.5} strokeLinejoin="round" />
+      <path d={linha((d) => d.receitaAds)} fill="none" stroke="var(--pbi-azul)" strokeWidth={2.5} strokeLinejoin="round" />
       <path d={linha((d) => d.gasto)} fill="none" stroke="var(--pbi-vermelho)" strokeWidth={2.5} strokeLinejoin="round" strokeDasharray="0" />
       {atual && indice !== null && (
         <g>
           <line x1={x(indice)} x2={x(indice)} y1={pad.t} y2={pad.t + h} className="pbi-cursor" />
           <circle cx={x(indice)} cy={y(atual.faturamento)} r={4.5} fill="var(--pbi-verde)" />
+          <circle cx={x(indice)} cy={y(atual.receitaAds)} r={4.5} fill="var(--pbi-azul)" />
           <circle cx={x(indice)} cy={y(atual.gasto)} r={4.5} fill="var(--pbi-vermelho)" />
-          <g transform={`translate(${clamp(x(indice) + 10, pad.l, W - 170)}, ${pad.t + 4})`}>
-            <rect width={160} height={62} rx={8} className="pbi-tooltip" />
+          <g transform={`translate(${x(indice) + 200 > W ? x(indice) - 200 : x(indice) + 10}, ${pad.t + 4})`}>
+            <rect width={190} height={98} rx={8} className="pbi-tooltip" />
             <text x={10} y={18} className="pbi-tooltip-titulo">{dataCurta(atual.data)}</text>
-            <text x={10} y={36} className="pbi-tooltip-linha" fill="var(--pbi-verde)">Venda {moeda.format(atual.faturamento)}</text>
-            <text x={10} y={54} className="pbi-tooltip-linha" fill="var(--pbi-vermelho)">Gasto {moeda.format(atual.gasto)}</text>
+            <text x={10} y={36} className="pbi-tooltip-linha" fill="var(--pbi-verde)">Venda total {moeda.format(atual.faturamento)}</text>
+            <text x={10} y={54} className="pbi-tooltip-linha" fill="var(--pbi-azul)">Dos anúncios {moeda.format(atual.receitaAds)}</text>
+            <text x={10} y={72} className="pbi-tooltip-linha" fill="var(--pbi-vermelho)">Gasto {moeda.format(atual.gasto)}</text>
+            <text x={10} y={90} className="pbi-tooltip-linha" fill="var(--pbi-texto)">
+              ROAS {atual.gasto > 0 ? `${(atual.receitaAds / atual.gasto).toFixed(1).replace(".", ",")}x` : "—"}
+            </text>
           </g>
         </g>
       )}
@@ -145,23 +151,28 @@ export interface PontoDispersao {
   nivel: NivelControleAds;
 }
 
-export function Dispersao({ pontos }: { pontos: PontoDispersao[] }) {
+// Campanha que gastou R$ 8 e vendeu uma vez tem ROAS de 80x e espremia todas as
+// outras num canto. Quem passa do teto fica encostado na borda direita.
+const ROAS_TETO = 15;
+const MARGEM_PISO = -60;
+
+export function Dispersao({ pontos, onAbrir }: { pontos: PontoDispersao[]; onAbrir?: (chave: string) => void }) {
   const W = 640;
   const H = 280;
   const pad = { l: 52, r: 16, t: 16, b: 34 };
   const w = W - pad.l - pad.r;
   const h = H - pad.t - pad.b;
   if (pontos.length === 0) return <div className="pbi-vazio">Nenhuma campanha com ROAS e margem calculados.</div>;
-  const xmax = Math.max(4, ...pontos.map((p) => p.x)) * 1.1;
-  const ymin = Math.min(-20, ...pontos.map((p) => p.y)) - 5;
+  const xmax = Math.max(4, ...pontos.map((p) => Math.min(p.x, ROAS_TETO))) * 1.06;
+  const ymin = Math.max(MARGEM_PISO, Math.min(-20, ...pontos.map((p) => p.y))) - 5;
   const ymax = Math.max(40, ...pontos.map((p) => p.y)) + 5;
-  const px = (v: number) => pad.l + (v / xmax) * w;
-  const py = (v: number) => pad.t + (1 - (v - ymin) / (ymax - ymin)) * h;
+  const px = (v: number) => pad.l + (Math.min(v, ROAS_TETO) / xmax) * w;
+  const py = (v: number) => pad.t + (1 - (Math.max(v, MARGEM_PISO) - ymin) / (ymax - ymin)) * h;
   const gastoMax = Math.max(1, ...pontos.map((p) => p.gasto));
-  const ticksX = [0, 0.25, 0.5, 0.75, 1].map((f) => f * xmax);
-  const ticksY = [ymin, 0, 20, 40, ymax].map((v) => Math.round(v));
+  const ticksX = [0, 3, 6, 9, 12, 15].filter((t) => t <= xmax);
+  const ticksY = [-60, -40, -20, 0, 20, 40].filter((t) => t >= ymin && t <= ymax);
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="pbi-dispersao" role="img" aria-label="ROAS por margem pós Ads">
+    <svg viewBox={`0 0 ${W} ${H + 8}`} className="pbi-dispersao" role="img" aria-label="ROAS por margem pós Ads">
       {ticksY.map((t) => (
         <g key={`y${t}`}>
           <line x1={pad.l} x2={W - pad.r} y1={py(t)} y2={py(t)} className={t === 0 ? "pbi-zero" : "pbi-grade"} />
@@ -169,9 +180,9 @@ export function Dispersao({ pontos }: { pontos: PontoDispersao[] }) {
         </g>
       ))}
       {ticksX.map((t) => (
-        <text key={`x${t}`} x={px(t)} y={H - 10} textAnchor="middle" className="pbi-eixo">{t.toFixed(1)}x</text>
+        <text key={`x${t}`} x={px(t)} y={H - 10} textAnchor="middle" className="pbi-eixo">{t}x</text>
       ))}
-      <text x={W / 2} y={H - 0} textAnchor="middle" className="pbi-eixo-titulo">ROAS →</text>
+      <text x={W / 2} y={H + 4} textAnchor="middle" className="pbi-eixo-titulo">ROAS</text>
       {pontos.map((p) => {
         const raio = clamp(Math.sqrt(p.gasto / gastoMax) * 22, 5, 22);
         return (
@@ -184,59 +195,14 @@ export function Dispersao({ pontos }: { pontos: PontoDispersao[] }) {
             fillOpacity={0.55}
             stroke={COR_NIVEL[p.nivel]}
             strokeWidth={1.5}
+            style={onAbrir ? { cursor: "pointer" } : undefined}
+            onClick={onAbrir ? () => onAbrir(p.chave) : undefined}
           >
             <title>{`${p.titulo}\nROAS ${p.x.toFixed(2)}x · margem ${p.y.toFixed(1)}% · gasto ${moeda.format(p.gasto)}`}</title>
           </circle>
         );
       })}
     </svg>
-  );
-}
-
-// ---------- Rosca: distribuição do gasto por faixa ----------
-export function Rosca({ fatias, centro }: { fatias: { label: string; valor: number; cor: string }[]; centro: string }) {
-  const total = fatias.reduce((s, f) => s + f.valor, 0);
-  const r = 70;
-  const C = 2 * Math.PI * r;
-  let acumulado = 0;
-  return (
-    <div className="pbi-rosca">
-      <svg viewBox="0 0 180 180" width={180} height={180} role="img" aria-label="Distribuição do gasto">
-        <circle cx={90} cy={90} r={r} fill="none" stroke="var(--pbi-trilho)" strokeWidth={22} />
-        {total > 0 &&
-          fatias.map((f) => {
-            const frac = f.valor / total;
-            const tamanho = frac * C;
-            const deslocamento = -acumulado * C;
-            acumulado += frac;
-            return (
-              <circle
-                key={f.label}
-                cx={90}
-                cy={90}
-                r={r}
-                fill="none"
-                stroke={f.cor}
-                strokeWidth={22}
-                strokeDasharray={`${tamanho} ${C - tamanho}`}
-                strokeDashoffset={deslocamento}
-                transform="rotate(-90 90 90)"
-              />
-            );
-          })}
-        <text x={90} y={88} textAnchor="middle" className="pbi-rosca-centro">{centro}</text>
-        <text x={90} y={108} textAnchor="middle" className="pbi-eixo">gasto no período</text>
-      </svg>
-      <ul className="pbi-rosca-legenda">
-        {fatias.map((f) => (
-          <li key={f.label}>
-            <span className="pbi-bolinha" style={{ background: f.cor }} />
-            {f.label}
-            <b>{total > 0 ? `${Math.round((f.valor / total) * 100)}%` : "—"}</b>
-          </li>
-        ))}
-      </ul>
-    </div>
   );
 }
 

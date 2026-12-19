@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
-  CampanhaControleAds,
   ContaControleAds,
   DiaControleAds,
+  IndicadoresControleAds,
   LinhaAcaoCampanha,
   MetaControleAds,
   NivelControleAds,
@@ -16,7 +16,8 @@ import {
   gerarPlanoDeAcaoControleAds,
   fetchStatusPlanoControleAds,
 } from "../api/controleAds";
-import { Dispersao, LinhaDiaria, MiniArea, Rosca, Velocimetro, COR_NIVEL, type PontoDispersao } from "./ControleAdsGraficos";
+import { Dispersao, LinhaDiaria, MiniArea, Velocimetro, COR_NIVEL, type PontoDispersao } from "./ControleAdsGraficos";
+import { DeOndeVeioAVenda, OQueFazerAgora, ParaOndeFoi, TabelaDeCampanhas, chaveDaCampanha } from "./ControleAdsCampanhas";
 import "./ControleAds.css";
 
 const INTERVALO_ATUALIZACAO_MS = 5 * 60 * 1000;
@@ -27,7 +28,7 @@ const ROTULOS: Record<NivelControleAds, string> = {
   motor: "MOTOR",
   atencao: "ATENÇÃO",
   sangria: "SANGRIA",
-  sem_dados: "SEM CUSTO",
+  sem_dados: "SEM DADOS",
 };
 
 const moedaCompacta = new Intl.NumberFormat("pt-BR", { notation: "compact", style: "currency", currency: "BRL" });
@@ -42,27 +43,53 @@ function hojeISO(): string {
   return formatarData(new Date());
 }
 
-// Mesmo critério do resto dos painéis: "7 dias" são 7 dias contando hoje.
+// O Mercado Livre só devolve número de Ads dos últimos 90 dias.
+const DIAS_MAXIMOS = 90;
+
 function diasAtrasISO(n: number): string {
   const d = new Date();
   d.setDate(d.getDate() - n);
   return formatarData(d);
 }
 
-const formatarMargem = (m: number | null) => (m === null ? "—" : `${m.toFixed(1)}%`);
-const formatarRoas = (r: number | null) => (r === null ? "—" : `${r.toFixed(2)}x`);
-const formatarMoeda = (v: number | null) => (v === null ? "— (falta custo)" : moeda.format(v));
+// Períodos prontos. Fora "Hoje", todos terminam ontem: o gasto do dia aparece na
+// hora e a venda do anúncio demora a ser creditada, então o dia de hoje sempre
+// puxa o resultado pra baixo.
+const PERIODOS = [
+  { rotulo: "7 dias", inicio: () => diasAtrasISO(7), fim: () => diasAtrasISO(1) },
+  { rotulo: "15 dias", inicio: () => diasAtrasISO(15), fim: () => diasAtrasISO(1) },
+  { rotulo: "30 dias", inicio: () => diasAtrasISO(30), fim: () => diasAtrasISO(1) },
+  { rotulo: "Ontem", inicio: () => diasAtrasISO(1), fim: () => diasAtrasISO(1) },
+  { rotulo: "Hoje", inicio: hojeISO, fim: hojeISO },
+];
 
-// Variação percentual contra o período anterior. Subir é "bom" só quando
-// `subirEhBom` for verdadeiro (venda sobe = bom; gasto sobe = ruim).
-function variacao(atual: number, anterior: number, subirEhBom: boolean): { texto: string; classe: string } | null {
-  if (anterior <= 0) return null;
+const numero1 = (n: number) => n.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const dataBR = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+const formatarRoas = (r: number | null) => (r === null ? "—" : `${numero1(r)}x`);
+const formatarMoeda = (v: number | null) => (v === null ? "—" : moeda.format(v));
+
+interface Delta {
+  texto: string;
+  classe: string;
+}
+
+// Variação contra o período anterior. `subirEhBom` null = só informa, sem cor:
+// gastar mais em Ads não é bom nem ruim por si só.
+function variacao(atual: number, anterior: number | null, subirEhBom: boolean | null): Delta | null {
+  if (anterior === null || anterior <= 0) return null;
   const pct = ((atual - anterior) / anterior) * 100;
-  const subiu = pct > 0;
-  const bom = subiu === subirEhBom;
+  const classe = subirEhBom === null ? "pbi-muted" : pct > 0 === subirEhBom ? "pbi-bom" : "pbi-ruim";
+  return { texto: `${pct > 0 ? "▲" : "▼"} ${numero1(Math.abs(pct))}%`, classe };
+}
+
+// Margem se compara em pontos: de 2% pra 4% são 2 pontos a mais, não "100%".
+function variacaoEmPontos(atual: number | null, anterior: number | null): Delta | null {
+  if (atual === null || anterior === null) return null;
+  const pontos = atual - anterior;
+  if (Math.abs(pontos) < 0.05) return { texto: "igual ao período anterior", classe: "pbi-muted" };
   return {
-    texto: `${subiu ? "▲" : "▼"} ${Math.abs(pct).toFixed(1)}% vs anterior`,
-    classe: bom ? "pbi-bom" : "pbi-ruim",
+    texto: `${pontos > 0 ? "▲" : "▼"} ${numero1(Math.abs(pontos))} ${Math.abs(pontos) < 2 ? "ponto" : "pontos"}`,
+    classe: pontos > 0 ? "pbi-bom" : "pbi-ruim",
   };
 }
 
@@ -78,13 +105,13 @@ function KpiTile({
   titulo: string;
   valor: string;
   sub: string;
-  delta?: { texto: string; classe: string } | null;
+  delta?: Delta | null;
   serie?: number[];
   cor: string;
   corValor?: string;
 }) {
   return (
-    <div className="pbi-kpi" style={{ borderTopColor: cor }}>
+    <div className={`pbi-kpi ${serie && serie.length > 1 ? "pbi-kpi-grafico" : ""}`} style={{ borderTopColor: cor }}>
       <div className="pbi-kpi-titulo">{titulo}</div>
       <div className="pbi-kpi-valor" style={corValor ? { color: corValor } : undefined}>{valor}</div>
       <div className="pbi-kpi-sub">
@@ -132,7 +159,7 @@ function LojaTile({
     setEditando(false);
   }
 
-  const comp = variacao(conta.margemPosAds ?? 0, conta.anterior.margemPosAds ?? 0, true);
+  const comp = variacaoEmPontos(conta.margemPosAds, conta.anterior.margemPosAds);
 
   return (
     <div className="pbi-loja" style={{ borderTopColor: COR_NIVEL[conta.nivel] }}>
@@ -141,22 +168,23 @@ function LojaTile({
         <span className="pbi-pill" style={{ background: COR_NIVEL[conta.nivel] }}>{ROTULOS[conta.nivel]}</span>
       </div>
       <Velocimetro valor={conta.margemPosAds} min={MARGEM_MIN} max={MARGEM_MAX} atencao={conta.meta.atencaoMinimo} motor={conta.meta.motorMinimo} />
-      <div className="pbi-loja-metricas">
-        <div><span>ROAS</span><b>{formatarRoas(conta.roas)}</b></div>
-        <div>
-          <span>Equilíbrio</span>
-          <b title={conta.roasEquilibrioAproximado ? "Estimado só com as vendas que já têm custo cadastrado — a loja tem venda sem custo." : undefined}>
-            {conta.roasEquilibrio === null ? "—" : `${conta.roasEquilibrio.toFixed(2)}x${conta.roasEquilibrioAproximado ? " (aprox.)" : ""}`}
-          </b>
-        </div>
-        <div><span>Lucro após Ads</span><b className={conta.lucroAposAds === null ? "" : conta.lucroAposAds >= 0 ? "pbi-bom" : "pbi-ruim"}>{formatarMoeda(conta.lucroAposAds)}</b></div>
-        <div><span>Sem venda</span><b className="pbi-ruim">{moedaCompacta.format(conta.gastoSemVenda)}</b></div>
+      <div className={`pbi-loja-comp ${comp?.classe ?? "pbi-muted"}`}>
+        {conta.coberturaCusto < 100 && conta.margemPosAds !== null ? "≈ " : ""}margem depois do Ads{comp ? ` · ${comp.texto}` : ""}
       </div>
-      {comp && <div className={`pbi-loja-comp ${comp.classe}`}>margem {comp.texto}</div>}
-      {conta.vendasSemCusto > 0 && (
-        <div className="pbi-alerta">
-          {conta.vendasSemCusto} venda(s) sem custo na Tabela de Preços: <b>{conta.skusSemCusto.join(", ")}</b>
+      <div className="pbi-loja-metricas">
+        <div>
+          <span>Lucro após Ads</span>
+          <b className={conta.lucroAposAds === null ? "" : conta.lucroAposAds >= 0 ? "pbi-bom" : "pbi-ruim"}>{formatarMoeda(conta.lucroAposAds)}</b>
         </div>
+        <div><span>Gasto</span><b>{moeda.format(conta.gasto)}</b></div>
+        <div>
+          <span>ROAS</span>
+          <b className={conta.roas !== null && conta.roasEquilibrio !== null && conta.roas < conta.roasEquilibrio ? "pbi-ruim" : ""}>{formatarRoas(conta.roas)}</b>
+        </div>
+        <div><span>Empata em</span><b>{formatarRoas(conta.roasEquilibrio)}</b></div>
+      </div>
+      {conta.gastoSemVenda > 0 && (
+        <div className="pbi-muted">{moeda.format(conta.gastoSemVenda)} em anúncio que não vendeu nada</div>
       )}
 
       {!editando ? (
@@ -180,43 +208,6 @@ function LojaTile({
           <span className="pbi-muted">Padrão: motor ≥ {metaPadrao.motorMinimo}% · atenção ≥ {metaPadrao.atencaoMinimo}%</span>
         </div>
       )}
-    </div>
-  );
-}
-
-function ListaCampanhas({
-  titulo,
-  nivel,
-  itens,
-  vazio,
-}: {
-  titulo: string;
-  nivel: "sangria" | "atencao" | "motor";
-  itens: CampanhaControleAds[];
-  vazio: string;
-}) {
-  return (
-    <div className="pbi-coluna" style={{ borderTopColor: COR_NIVEL[nivel] }}>
-      <div className="pbi-coluna-titulo" style={{ color: COR_NIVEL[nivel] }}>
-        {titulo} <span className="pbi-contagem">{itens.length}</span>
-      </div>
-      {itens.length === 0 && <div className="pbi-muted">{vazio}</div>}
-      {itens.slice(0, 12).map((c) => (
-        <div key={`${c.lojaId}-${c.campanhaId}`} className="pbi-item">
-          <div className="pbi-item-topo">
-            <span className="pbi-item-nome" title={c.nome}>{c.nome}</span>
-            <span className="pbi-tag">{c.lojaNome}</span>
-          </div>
-          <div className="pbi-item-linha">
-            <span>Gasto {moedaCompacta.format(c.gasto)}</span>
-            <span>ROAS {formatarRoas(c.roas)}</span>
-            <b style={{ color: COR_NIVEL[c.nivel] }}>{formatarMargem(c.margemPosAds)}</b>
-          </div>
-          {c.itensSemCusto > 0 && <div className="pbi-muted">{c.itensSemCusto} item(ns) sem custo</div>}
-          {c.status !== "active" && <div className="pbi-muted">{c.status === "paused" ? "pausada" : c.status}</div>}
-        </div>
-      ))}
-      {itens.length > 12 && <div className="pbi-muted">+ {itens.length - 12} campanhas</div>}
     </div>
   );
 }
@@ -353,7 +344,7 @@ function PlanoDeAcao({
 
           <TabelaAcao
             titulo="CORTAR E PAUSAR"
-            subtitulo="ROAS abaixo do mínimo sustentável da loja"
+            subtitulo="ROAS abaixo do que a campanha precisa pra empatar"
             cor="vermelho"
             linhas={plano.cortar}
             colunaResultado={false}
@@ -367,7 +358,7 @@ function PlanoDeAcao({
           />
           <TabelaAcao
             titulo="PREÇO E MARGEM"
-            subtitulo="ROAS parece bom, mas o lucro real é negativo"
+            subtitulo="O produto já dá prejuízo antes do Ads"
             cor="ambar"
             linhas={plano.margem}
             colunaResultado
@@ -395,29 +386,21 @@ function PlanoDeAcao({
 }
 
 export function ControleAds() {
-  const [dataInicio, setDataInicio] = useState(hojeISO);
-  const [dataFim, setDataFim] = useState(hojeISO);
+  const [dataInicio, setDataInicio] = useState(PERIODOS[0].inicio);
+  const [dataFim, setDataFim] = useState(PERIODOS[0].fim);
   const [lojaFiltro, setLojaFiltro] = useState<"todas" | number>("todas");
   const [recarregar, setRecarregar] = useState(0);
   const [dados, setDados] = useState<PainelControleAds | null>(null);
   const [erro, setErro] = useState<string | null>(null);
-  const [atualizando, setAtualizando] = useState(false);
+  const [carregando, setCarregando] = useState(true);
   const [ultimaAtualizacao, setUltimaAtualizacao] = useState<Date | null>(null);
+  const [campanhaAberta, setCampanhaAberta] = useState<string | null>(null);
+  const [aberturas, setAberturas] = useState(0);
   const forcarAtualizacao = useRef(false);
-  const niveisAnteriores = useRef<Map<number, NivelControleAds> | null>(null);
 
-  // Trocar o período recomeça a comparação de sangria. Atualizações automáticas
-  // no mesmo período NÃO recomeçam, senão a transição nunca seria percebida.
-  useEffect(() => {
-    niveisAnteriores.current = null;
-  }, [dataInicio, dataFim]);
-
-  // Atualização automática a cada 5 min, só com a aba visível. NÃO força o
-  // backend a ignorar o cache (isso ficou só pro botão Atualizar) — forçar
-  // aqui tornava toda atualização automática tão lenta quanto a primeira
-  // carga, a cada 5 minutos, sem necessidade: o cache de 15 min já garante
-  // que os dados nunca ficam velhos por muito tempo, e essa chamada "normal"
-  // é rápida sempre que o cache ainda está quente.
+  // Atualização automática a cada 5 min, só com a aba visível. Não ignora o cache
+  // do servidor (isso é só do botão Atualizar), senão toda atualização seria tão
+  // lenta quanto a primeira.
   useEffect(() => {
     const id = setInterval(() => {
       if (document.visibilityState !== "visible") return;
@@ -427,6 +410,7 @@ export function ControleAds() {
   }, []);
 
   useEffect(() => {
+    if (!dataInicio || !dataFim) return;
     if (dataInicio > dataFim) {
       setErro("A data inicial é maior que a final.");
       return;
@@ -435,7 +419,7 @@ export function ControleAds() {
     const atualizar = forcarAtualizacao.current;
     forcarAtualizacao.current = false;
     setErro(null);
-    setAtualizando(atualizar);
+    setCarregando(true);
     fetchPainelControleAds(dataInicio, dataFim, atualizar)
       .then((d) => {
         if (ativo) {
@@ -447,88 +431,93 @@ export function ControleAds() {
         if (ativo) setErro(err instanceof Error ? err.message : "Falha ao carregar o controle de Ads.");
       })
       .finally(() => {
-        if (ativo) setAtualizando(false);
+        if (ativo) setCarregando(false);
       });
     return () => {
       ativo = false;
     };
   }, [dataInicio, dataFim, recarregar]);
 
-  // Avisa quando uma loja ENTRA em sangria enquanto a tela está aberta.
-  // A primeira carga do período só guarda o estado.
-  useEffect(() => {
-    if (!dados) return;
-    const atuais = new Map(dados.contas.map((c) => [c.lojaId, c.nivel]));
-    const antes = niveisAnteriores.current;
-    if (antes && typeof Notification !== "undefined" && Notification.permission === "granted") {
-      for (const c of dados.contas) {
-        const estavaAntes = antes.get(c.lojaId);
-        if (c.nivel === "sangria" && estavaAntes !== undefined && estavaAntes !== "sangria") {
-          new Notification(`${c.lojaNome} entrou em sangria`, {
-            body: `Margem pós Ads ${formatarMargem(c.margemPosAds)} no período.`,
-          });
-        }
-      }
-    }
-    niveisAnteriores.current = atuais;
-  }, [dados]);
-
   function atualizarAgora() {
     forcarAtualizacao.current = true;
     setRecarregar((n) => n + 1);
   }
 
-  const contasVisiveis = useMemo(
+  function trocarPeriodo(inicio: string, fim: string) {
+    setDataInicio(inicio);
+    setDataFim(fim);
+  }
+
+  function abrirCampanha(chave: string) {
+    setCampanhaAberta(chave);
+    setAberturas((n) => n + 1);
+    // Espera a linha existir (o filtro da tabela pode ter sido desfeito agora).
+    setTimeout(() => document.getElementById(`campanha-${chave}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+  }
+
+  const contas = useMemo(
     () => (dados?.contas ?? []).filter((c) => lojaFiltro === "todas" || c.lojaId === lojaFiltro),
     [dados, lojaFiltro]
   );
-  const campanhasVisiveis = useMemo(
+  const campanhas = useMemo(
     () => (dados?.campanhas ?? []).filter((c) => lojaFiltro === "todas" || c.lojaId === lojaFiltro),
     [dados, lojaFiltro]
   );
+  const lojas = useMemo(
+    () =>
+      [
+        ...(dados?.contas ?? []).map((c) => ({ id: c.lojaId, nome: c.lojaNome })),
+        ...(dados?.lojasSemLeitura ?? []).map((l) => ({ id: l.lojaId, nome: l.lojaNome })),
+      ].sort((a, b) => a.nome.localeCompare(b.nome)),
+    [dados]
+  );
 
   // Série diária somada entre as lojas visíveis (ou de uma loja só).
-  const diarioSomado = useMemo<DiaControleAds[]>(() => {
+  const diario = useMemo<DiaControleAds[]>(() => {
     const mapa = new Map<string, DiaControleAds>();
-    for (const c of contasVisiveis) {
+    for (const c of contas) {
       for (const d of c.diario) {
-        const atual = mapa.get(d.data) ?? { data: d.data, gasto: 0, faturamento: 0 };
+        const atual = mapa.get(d.data) ?? { data: d.data, gasto: 0, receitaAds: 0, faturamento: 0 };
         atual.gasto += d.gasto;
+        atual.receitaAds += d.receitaAds;
         atual.faturamento += d.faturamento;
         mapa.set(d.data, atual);
       }
     }
     return [...mapa.values()].sort((a, b) => (a.data < b.data ? -1 : 1));
-  }, [contasVisiveis]);
+  }, [contas]);
 
-  const totalGasto = contasVisiveis.reduce((s, c) => s + c.gasto, 0);
-  const totalFaturamento = contasVisiveis.reduce((s, c) => s + c.faturamento, 0);
-  const totalAtribuido = contasVisiveis.reduce((s, c) => s + c.receitaAtribuida, 0);
-  const totalGastoAtribuido = contasVisiveis.reduce((s, c) => s + c.gastoAtribuido, 0);
-  const totalSemVenda = contasVisiveis.reduce((s, c) => s + c.gastoSemVenda, 0);
-  const anteriorGasto = contasVisiveis.reduce((s, c) => s + c.anterior.gasto, 0);
-  const anteriorFaturamento = contasVisiveis.reduce((s, c) => s + c.anterior.faturamento, 0);
-  const lucroTotal =
-    contasVisiveis.length > 0 && contasVisiveis.every((c) => c.lucroAposAds !== null)
-      ? contasVisiveis.reduce((s, c) => s + (c.lucroAposAds ?? 0), 0)
-      : null;
-  const roasGeral = totalGastoAtribuido > 0 ? totalAtribuido / totalGastoAtribuido : null;
-  const margemGeral = lucroTotal !== null && totalFaturamento > 0 ? (lucroTotal / totalFaturamento) * 100 : null;
+  const somar = (valor: (c: ContaControleAds) => number) => contas.reduce((s, c) => s + valor(c), 0);
+  // Só compara quando todas as lojas têm o período anterior: senão a soma de
+  // antes sairia menor e pareceria que tudo subiu.
+  const temAnterior = contas.length > 0 && contas.every((c) => c.anterior.gasto > 0 || c.anterior.faturamento > 0);
+  const somarAnterior = (valor: (a: IndicadoresControleAds) => number) =>
+    temAnterior ? contas.reduce((s, c) => s + valor(c.anterior), 0) : null;
 
-  const distribuicao = useMemo(() => {
-    const soma = (n: NivelControleAds) => campanhasVisiveis.filter((c) => c.nivel === n).reduce((s, c) => s + c.gasto, 0);
-    return [
-      { label: "Sangria", valor: soma("sangria"), cor: COR_NIVEL.sangria },
-      { label: "Atenção", valor: soma("atencao"), cor: COR_NIVEL.atencao },
-      { label: "Motor", valor: soma("motor"), cor: COR_NIVEL.motor },
-      { label: "Sem custo", valor: soma("sem_dados"), cor: COR_NIVEL.sem_dados },
-    ];
-  }, [campanhasVisiveis]);
+  const gasto = somar((c) => c.gasto);
+  const venda = somar((c) => c.faturamento);
+  const vendaAds = somar((c) => c.receitaAtribuida);
+  const semVenda = somar((c) => c.gastoSemVenda);
+  const lucro = contas.length > 0 && contas.every((c) => c.lucroAposAds !== null) ? somar((c) => c.lucroAposAds ?? 0) : null;
+  const margem = lucro !== null && venda > 0 ? (lucro / venda) * 100 : null;
+  const roas = gasto > 0 ? vendaAds / gasto : null;
+  const roasMinimo = lucro !== null && lucro + gasto > 0 ? venda / (lucro + gasto) : null;
 
-  const pontosDispersao: PontoDispersao[] = campanhasVisiveis
-    .filter((c) => c.roas !== null && c.margemPosAds !== null)
+  const gastoAntes = somarAnterior((a) => a.gasto);
+  const vendaAntes = somarAnterior((a) => a.faturamento);
+  const vendaAdsAntes = somarAnterior((a) => a.receitaAtribuida);
+  const lucroAntes = temAnterior && contas.every((c) => c.anterior.lucroAposAds !== null) ? somarAnterior((a) => a.lucroAposAds ?? 0) : null;
+  const margemAntes = lucroAntes !== null && vendaAntes ? (lucroAntes / vendaAntes) * 100 : null;
+  const roasAntes = gastoAntes && vendaAdsAntes !== null ? vendaAdsAntes / gastoAntes : null;
+
+  const semCusto = contas.filter((c) => c.vendasSemCusto > 0);
+  const vendasSemCusto = semCusto.reduce((s, c) => s + c.vendasSemCusto, 0);
+  const parteSemCusto = venda > 0 ? contas.reduce((s, c) => s + c.faturamento * (1 - c.coberturaCusto / 100), 0) / venda : 0;
+
+  const pontosDispersao: PontoDispersao[] = campanhas
+    .filter((c) => c.acao.tipo !== "parada" && c.roas !== null && c.margemPosAds !== null)
     .map((c) => ({
-      chave: `${c.lojaId}-${c.campanhaId}`,
+      chave: chaveDaCampanha(c),
       titulo: `${c.nome} (${c.lojaNome})`,
       x: c.roas as number,
       y: c.margemPosAds as number,
@@ -536,173 +525,184 @@ export function ControleAds() {
       nivel: c.nivel,
     }));
 
-  const campanhasDo = (nivel: NivelControleAds) =>
-    campanhasVisiveis.filter((c) => c.nivel === nivel).sort((a, b) => (a.margemPosAds ?? 0) - (b.margemPosAds ?? 0));
-  const topGasto = [...campanhasVisiveis].sort((a, b) => b.gasto - a.gasto).slice(0, 10);
-  const maiorGasto = Math.max(1, ...topGasto.map((c) => c.gasto));
-
-  const deltaGasto = variacao(totalGasto, anteriorGasto, false);
-  const deltaVenda = variacao(totalFaturamento, anteriorFaturamento, true);
+  const corDoResultado = lucro === null ? "var(--pbi-muted)" : lucro < 0 ? COR_NIVEL.sangria : COR_NIVEL.motor;
 
   return (
     <div className="pbi">
       <div className="pbi-topo">
         <div>
-          <span className="pbi-eyebrow">Ads · pessoal</span>
           <h1>Controle de Ads</h1>
+          <span className="pbi-muted">
+            {carregando
+              ? "Buscando os números..."
+              : ultimaAtualizacao &&
+                `Atualizado às ${ultimaAtualizacao.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`}
+          </span>
         </div>
         <div className="pbi-filtros">
-          <input type="date" value={dataInicio} max={dataFim} onChange={(e) => setDataInicio(e.target.value)} />
+          <div className="pbi-segmentos" role="group" aria-label="Período">
+            {PERIODOS.map((p) => {
+              const ativo = p.inicio() === dataInicio && p.fim() === dataFim;
+              return (
+                <button key={p.rotulo} type="button" aria-pressed={ativo} className={ativo ? "pbi-segmento-ativo" : ""} onClick={() => trocarPeriodo(p.inicio(), p.fim())}>
+                  {p.rotulo}
+                </button>
+              );
+            })}
+          </div>
+          <input type="date" aria-label="Data inicial" value={dataInicio} min={diasAtrasISO(DIAS_MAXIMOS - 1)} max={dataFim} onChange={(e) => setDataInicio(e.target.value)} />
           <span>até</span>
-          <input type="date" value={dataFim} min={dataInicio} max={hojeISO()} onChange={(e) => setDataFim(e.target.value)} />
-          <button type="button" onClick={() => { setDataInicio(hojeISO()); setDataFim(hojeISO()); }}>Hoje</button>
-          <button type="button" onClick={() => { setDataInicio(diasAtrasISO(6)); setDataFim(hojeISO()); }}>7 dias</button>
-          <button type="button" onClick={atualizarAgora} disabled={atualizando} title="Buscar dados novos agora, sem esperar o cache">
-            {atualizando ? "Atualizando..." : "Atualizar"}
-          </button>
-          <select value={lojaFiltro} onChange={(e) => setLojaFiltro(e.target.value === "todas" ? "todas" : Number(e.target.value))}>
+          <input type="date" aria-label="Data final" value={dataFim} min={dataInicio} max={hojeISO()} onChange={(e) => setDataFim(e.target.value)} />
+          <select aria-label="Loja" value={lojaFiltro} onChange={(e) => setLojaFiltro(e.target.value === "todas" ? "todas" : Number(e.target.value))}>
             <option value="todas">Todas as lojas</option>
-            {(dados?.contas ?? []).map((c) => (
-              <option key={c.lojaId} value={c.lojaId}>{c.lojaNome}</option>
+            {lojas.map((l) => (
+              <option key={l.id} value={l.id}>{l.nome}</option>
             ))}
           </select>
+          <button type="button" className="pbi-botao" onClick={atualizarAgora} disabled={carregando} title="Buscar de novo no Mercado Livre agora">
+            Atualizar
+          </button>
         </div>
-        {ultimaAtualizacao && (
-          <div className="pbi-muted">
-            Atualizado às {ultimaAtualizacao.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · auto a cada 5 min
-          </div>
-        )}
       </div>
 
-      {erro && <div className="pbi-erro">{erro}</div>}
-      {!dados && !erro && <div className="pbi-vazio">Carregando contas...</div>}
+      {erro && (
+        <div className="pbi-erro">
+          {erro}{" "}
+          <button type="button" className="pbi-botao-ghost" onClick={() => setRecarregar((n) => n + 1)}>Tentar de novo</button>
+        </div>
+      )}
+      {!dados && !erro && <div className="pbi-vazio">Buscando os números das suas lojas...</div>}
 
       {dados && (
-        <>
+        <div className={`pbi-conteudo ${carregando ? "pbi-carregando" : ""}`}>
+          {dados.lojasSemLeitura.map((l) => (
+            <div key={l.lojaId} className="pbi-erro">
+              <b>{l.lojaNome}</b> ficou de fora dos números abaixo: {l.motivo}. A tela tenta de novo sozinha.
+            </div>
+          ))}
+          {dados.emAndamento && (
+            <div className="pbi-aviso">
+              O período inclui hoje, que ainda não fechou. O gasto aparece na hora e a venda do anúncio demora a ser creditada, então o resultado parece pior do que é.
+            </div>
+          )}
+          {vendasSemCusto > 0 && (
+            <details className="pbi-aviso">
+              <summary>
+                {vendasSemCusto} {vendasSemCusto === 1 ? "venda" : "vendas"} sem custo na Tabela de Preços ({numero1(parteSemCusto * 100)}% do faturamento). A margem {vendasSemCusto === 1 ? "dela" : "delas"} foi estimada pela média da loja.
+              </summary>
+              {semCusto.map((c) => (
+                <div key={c.lojaId}><b>{c.lojaNome}:</b> {c.skusSemCusto.join(", ")}</div>
+              ))}
+            </details>
+          )}
+
           <div className="pbi-kpis">
             <KpiTile
-              titulo="Margem pós Ads"
-              valor={formatarMargem(margemGeral)}
-              sub={`Lucro ${formatarMoeda(lucroTotal)}`}
-              cor={margemGeral !== null && margemGeral < 0 ? COR_NIVEL.sangria : COR_NIVEL.motor}
-              corValor={margemGeral !== null && margemGeral < 0 ? COR_NIVEL.sangria : COR_NIVEL.motor}
-            />
-            <KpiTile
-              titulo="ROAS atribuído"
-              valor={formatarRoas(roasGeral)}
-              sub={`Receita ${moedaCompacta.format(totalAtribuido)}`}
-              cor="var(--pbi-azul)"
-            />
-            <KpiTile
               titulo="Lucro após Ads"
-              valor={lucroTotal === null ? "—" : moedaCompacta.format(lucroTotal)}
-              sub="margem de contribuição − Ads"
-              cor={lucroTotal !== null && lucroTotal < 0 ? COR_NIVEL.sangria : COR_NIVEL.motor}
+              valor={lucro === null ? "—" : moedaCompacta.format(lucro)}
+              sub={margem === null ? "falta custo cadastrado" : `${numero1(margem)}% da venda`}
+              delta={variacaoEmPontos(margem, margemAntes)}
+              cor={corDoResultado}
+              corValor={corDoResultado}
             />
             <KpiTile
-              titulo="Gasto Ads"
-              valor={moedaCompacta.format(totalGasto)}
-              sub="no período"
-              delta={deltaGasto}
-              serie={diarioSomado.map((d) => d.gasto)}
+              titulo="Gasto com Ads"
+              valor={moedaCompacta.format(gasto)}
+              sub={venda > 0 ? `${numero1((gasto / venda) * 100)}% da venda` : "no período"}
+              delta={variacao(gasto, gastoAntes, null)}
+              serie={diario.map((d) => d.gasto)}
               cor={COR_NIVEL.sangria}
             />
             <KpiTile
+              titulo="ROAS"
+              valor={formatarRoas(roas)}
+              sub={`empata em ${formatarRoas(roasMinimo)}`}
+              delta={roas === null ? null : variacao(roas, roasAntes, true)}
+              cor="var(--pbi-azul)"
+              corValor={roas !== null && roasMinimo !== null && roas < roasMinimo ? COR_NIVEL.sangria : undefined}
+            />
+            <KpiTile
+              titulo="Venda dos anúncios"
+              valor={moedaCompacta.format(vendaAds)}
+              sub={venda > 0 ? `${numero1((vendaAds / venda) * 100)}% da venda` : "—"}
+              delta={variacao(vendaAds, vendaAdsAntes, true)}
+              serie={diario.map((d) => d.receitaAds)}
+              cor="var(--pbi-azul)"
+            />
+            <KpiTile
               titulo="Venda total"
-              valor={moedaCompacta.format(totalFaturamento)}
-              sub="faturamento das lojas"
-              delta={deltaVenda}
-              serie={diarioSomado.map((d) => d.faturamento)}
+              valor={moedaCompacta.format(venda)}
+              sub="com e sem anúncio"
+              delta={variacao(venda, vendaAntes, true)}
+              serie={diario.map((d) => d.faturamento)}
               cor={COR_NIVEL.motor}
             />
             <KpiTile
               titulo="Gasto sem venda"
-              valor={moedaCompacta.format(totalSemVenda)}
-              sub={totalGasto > 0 ? `${((totalSemVenda / totalGasto) * 100).toFixed(1)}% do gasto` : "—"}
+              valor={moedaCompacta.format(semVenda)}
+              sub={gasto > 0 ? `${numero1((semVenda / gasto) * 100)}% do gasto` : "—"}
               cor={COR_NIVEL.atencao}
             />
           </div>
 
-          <PlanoDeAcao
-            inicio={dataInicio}
-            fim={dataFim}
-            lojaFiltro={lojaFiltro}
-            lojaNome={lojaFiltro === "todas" ? null : (dados?.contas.find((c) => c.lojaId === lojaFiltro)?.lojaNome ?? null)}
+          {lucro !== null && <ParaOndeFoi venda={venda} gasto={gasto} lucro={lucro} campanhas={campanhas} />}
+
+          <DeOndeVeioAVenda contas={contas} />
+
+          <OQueFazerAgora key={lojaFiltro} campanhas={campanhas} onAbrir={abrirCampanha} />
+
+          <section className="pbi-card">
+            <div className="pbi-card-titulo">Resultado por loja</div>
+            <div className="pbi-lojas">
+              {contas.map((conta) => (
+                <LojaTile
+                  key={conta.lojaId}
+                  conta={conta}
+                  metaPadrao={dados.metaPadrao}
+                  onMetaSalva={() => setRecarregar((n) => n + 1)}
+                />
+              ))}
+            </div>
+          </section>
+
+          <TabelaDeCampanhas
+            campanhas={campanhas}
+            inicio={dados.inicio}
+            fim={dados.fim}
+            aberta={campanhaAberta}
+            aberturasDeFora={aberturas}
+            onAbrir={setCampanhaAberta}
           />
 
           <div className="pbi-grade-2">
             <section className="pbi-card">
-              <div className="pbi-card-titulo">Margem pós Ads por loja</div>
-              <div className="pbi-lojas">
-                {contasVisiveis.map((conta) => (
-                  <LojaTile
-                    key={conta.lojaId}
-                    conta={conta}
-                    metaPadrao={dados.metaPadrao}
-                    onMetaSalva={() => setRecarregar((n) => n + 1)}
-                  />
-                ))}
+              <div className="pbi-card-titulo">Dia a dia</div>
+              <div className="pbi-legenda">
+                <span><i style={{ background: "var(--pbi-verde)" }} /> Venda total</span>
+                <span><i style={{ background: "var(--pbi-azul)" }} /> Venda dos anúncios</span>
+                <span><i style={{ background: "var(--pbi-vermelho)" }} /> Gasto com Ads</span>
               </div>
+              <LinhaDiaria diario={diario} />
             </section>
             <section className="pbi-card">
-              <div className="pbi-card-titulo">Onde o gasto está</div>
-              <Rosca fatias={distribuicao} centro={moedaCompacta.format(distribuicao.reduce((s, f) => s + f.valor, 0))} />
+              <div className="pbi-card-titulo">Mapa das campanhas</div>
+              <div className="pbi-muted">Bolha maior = mais gasto. Acima da linha de 0% dá lucro depois do Ads. Clique pra abrir.</div>
+              <Dispersao pontos={pontosDispersao} onAbrir={abrirCampanha} />
             </section>
           </div>
 
-          <div className="pbi-grade-2">
-            <section className="pbi-card">
-              <div className="pbi-card-titulo">Venda × gasto por dia</div>
-              <LinhaDiaria diario={diarioSomado} />
-            </section>
-            <section className="pbi-card">
-              <div className="pbi-card-titulo">ROAS × margem pós Ads por campanha</div>
-              <div className="pbi-muted">Quanto maior a bolha, mais gasto. Acima de 0% dá lucro depois do Ads.</div>
-              <Dispersao pontos={pontosDispersao} />
-            </section>
-          </div>
-
-          <div className="pbi-grade-2">
-            <section className="pbi-card">
-              <div className="pbi-card-titulo">Campanhas que mais gastam</div>
-              <div className="pbi-ranking">
-                {topGasto.length === 0 && <div className="pbi-muted">Nenhuma campanha com gasto no período.</div>}
-                {topGasto.map((c) => (
-                  <div key={`${c.lojaId}-${c.campanhaId}`} className="pbi-rank-linha">
-                    <div className="pbi-rank-texto">
-                      <span title={c.nome}>{c.nome}</span>
-                      <span className="pbi-tag">{c.lojaNome}</span>
-                    </div>
-                    <div className="pbi-rank-barra">
-                      <div style={{ width: `${(c.gasto / maiorGasto) * 100}%`, background: COR_NIVEL[c.nivel] }} />
-                    </div>
-                    <div className="pbi-rank-valor">
-                      {moedaCompacta.format(c.gasto)} · <b style={{ color: COR_NIVEL[c.nivel] }}>{formatarMargem(c.margemPosAds)}</b>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-            <section className="pbi-card">
-              <div className="pbi-card-titulo">Campanhas por faixa</div>
-              <div className="pbi-colunas">
-                <ListaCampanhas titulo="SANGRIA" nivel="sangria" itens={campanhasDo("sangria")} vazio="Nenhuma em sangria." />
-                <ListaCampanhas titulo="ATENÇÃO" nivel="atencao" itens={campanhasDo("atencao")} vazio="Nenhuma na faixa de atenção." />
-                <ListaCampanhas titulo="MOTOR" nivel="motor" itens={campanhasDo("motor")} vazio="Nenhuma no nível motor." />
-              </div>
-              {campanhasDo("sem_dados").length > 0 && (
-                <div className="pbi-muted">
-                  {campanhasDo("sem_dados").length} campanha(s) sem custo completo na Tabela de Preços: fora das colunas até cadastrar.
-                </div>
-              )}
-            </section>
-          </div>
+          <PlanoDeAcao
+            inicio={dados.inicio}
+            fim={dados.fim}
+            lojaFiltro={lojaFiltro}
+            lojaNome={lojaFiltro === "todas" ? null : (lojas.find((l) => l.id === lojaFiltro)?.nome ?? null)}
+          />
 
           <div className="pbi-rodape">
-            Margem pós Ads = (margem de contribuição − gasto com Ads) ÷ faturamento. Custo do produto vem da planilha Tabela de Preços.
-            ROAS = receita atribuída pelo ML ÷ gasto. Comparando com {dados.anterior.inicio} a {dados.anterior.fim}.
+            Lucro após Ads = margem de contribuição (venda menos custo, taxa, frete e imposto) menos o gasto com Ads. Nas campanhas, a conta usa só a venda que o Mercado Livre credita ao anúncio.
+            {temAnterior && ` As setas comparam com ${dataBR(dados.anterior.inicio)} a ${dataBR(dados.anterior.fim)}.`}
           </div>
-        </>
+        </div>
       )}
     </div>
   );

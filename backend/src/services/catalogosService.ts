@@ -226,7 +226,7 @@ async function emParalelo<T, R>(itens: T[], limite: number, fn: (item: T) => Pro
   return saida;
 }
 
-function numeroDoAtributo(atributos: Array<{ id: string; value_name?: string | null }>, id: string): number | null {
+export function numeroDoAtributo(atributos: Array<{ id: string; value_name?: string | null }>, id: string): number | null {
   const texto = atributos.find((a) => a.id === id)?.value_name;
   const n = texto ? Number(String(texto).replace(",", ".").replace(/[^\d.]/g, "")) : NaN;
   return Number.isFinite(n) && n > 0 ? n : null;
@@ -600,7 +600,7 @@ const ANUNCIOS_POR_LOJA_NA_BUSCA_DE_EMBALAGEM = 6;
 // "ML" não entra: o número tem que vir colado na unidade, e em "900ML" não vem.
 const UNIDADE_DE_PESO = "(?:KG|L|LT|LTS|LITROS?)";
 
-function pesoDoSkuEmGramas(sku: string | null): number | null {
+export function pesoDoSkuEmGramas(sku: string | null): number | null {
   const achado = new RegExp(`(?:^|-)(\\d+(?:\\.\\d+)?)${UNIDADE_DE_PESO}(?:-|$)`, "i").exec(sku ?? "");
   const kg = achado ? Number(achado[1]) : NaN;
   return Number.isFinite(kg) && kg > 0 ? Math.round(kg * 1000) : null;
@@ -626,7 +626,7 @@ interface Embalagem {
   itemId: string;
 }
 
-function embalagemDoAnuncio(
+export function embalagemDoAnuncio(
   item: { id: string; attributes?: Array<{ id: string; value_name?: string | null }> },
   lojaId: number,
   gramasDoSku: number
@@ -650,7 +650,7 @@ const VALIDADE_DE_NAO_ACHEI_MS = 10 * 60 * 1000;
 
 // Procura nos anúncios ativos de todas as lojas do grupo, pelo SKU exato, o
 // cadastro de embalagem mais comum entre os que batem com o peso do SKU.
-async function acharEmbalagemNoGrupo(sku: string, gramasDoSku: number): Promise<Embalagem | null> {
+export async function acharEmbalagemNoGrupo(sku: string, gramasDoSku: number): Promise<Embalagem | null> {
   const doProduto = embalagensAchadas.get(produtoDoSku(sku));
   if (doProduto?.valor && Date.now() - doProduto.em < VALIDADE_DA_EMBALAGEM_MS) return doProduto.valor;
   const chaveDoSku = `sku:${normalizarSku(sku)}`;
@@ -1312,7 +1312,7 @@ export interface PesoConferido {
   novo: { pesoGramas: number; medidas: string } | null;
 }
 
-function medidasDe(atributos: Array<{ id: string; value_name?: string | null }>): string | null {
+export function medidasDe(atributos: Array<{ id: string; value_name?: string | null }>): string | null {
   const texto = (id: string) => atributos.find((a) => a.id === id)?.value_name?.trim() || null;
   const partes = [texto("SELLER_PACKAGE_HEIGHT"), texto("SELLER_PACKAGE_WIDTH"), texto("SELLER_PACKAGE_LENGTH")];
   return partes.every((p) => p !== null) ? partes.join(" x ") : null;
