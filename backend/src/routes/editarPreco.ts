@@ -9,6 +9,8 @@ import {
   conferirEspaco,
   conferirPrecos,
   trocarPrecos,
+  trocarPrecosDasCores,
+  type PedidoDeCor,
   tirarDescontoIndividual,
   margensNoPreco,
   listarHistoricoDePrecos,
@@ -174,5 +176,41 @@ editarPrecoRouter.delete("/desconto", async (req, res) => {
     res.json(await tirarDescontoIndividual(req.usuario!, lojaId, itemId, Number(req.body?.precoCheio)));
   } catch (err) {
     falhou(res, err, "Falha ao tirar o desconto.");
+  }
+});
+
+// Troca o preço de cores (anúncio com variações dentro). Um anúncio por vez:
+// { lojaId, itemId, cores: [{ variationId, precoHoje, precoNovo, confirmouMudancaGrande? }], loteId? }
+editarPrecoRouter.put("/cores", async (req: Request, res: Response) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  const itemId = typeof req.body?.itemId === "string" ? req.body.itemId.trim() : "";
+  const brutas: unknown[] = Array.isArray(req.body?.cores) ? req.body.cores : [];
+  const cores: PedidoDeCor[] = [];
+  for (const bruta of brutas) {
+    const c = bruta as { variationId?: unknown; precoHoje?: unknown; precoNovo?: unknown; confirmouMudancaGrande?: unknown };
+    if (typeof c?.variationId !== "number" || typeof c.precoHoje !== "number" || typeof c.precoNovo !== "number") {
+      res.status(400).json({ error: "Lista de cores invalida: cada cor precisa do codigo, do preco visto e do preco novo." });
+      return;
+    }
+    cores.push({
+      variationId: c.variationId,
+      precoHoje: c.precoHoje,
+      precoNovo: c.precoNovo,
+      confirmouMudancaGrande: c.confirmouMudancaGrande === true,
+    });
+  }
+  try {
+    res.json(
+      await trocarPrecosDasCores(
+        req.usuario!,
+        lojaId,
+        itemId,
+        cores,
+        typeof req.body?.loteId === "string" ? req.body.loteId : undefined
+      )
+    );
+  } catch (err) {
+    falhou(res, err, "Falha ao trocar o preço das cores.");
   }
 });
