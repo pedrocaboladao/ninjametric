@@ -91,8 +91,6 @@ export interface PrecoDoAnuncio {
   motivoBloqueio: string | null;
   // Todas as cores da família, a aberta incluída (só ela fora de família).
   familia: CorComPreco[];
-  // Cores do anuncio (variacoes dentro dele). Vazio quando nao tem cores.
-  cores: CorDoAnuncio[];
 }
 
 export interface LinhaConferida {
@@ -146,7 +144,7 @@ interface AnuncioLeve {
   category_id?: string;
   seller_custom_field?: string | null;
   attributes?: MlAttribute[];
-  variations?: Array<{ id: number; price?: number; seller_custom_field?: string | null; attributes?: MlAttribute[] }>;
+  variations?: Array<{ id: number }>;
 }
 
 const CAMPOS_LEVES = "id,title,status,price,original_price,listing_type_id,category_id,seller_custom_field,attributes,variations";
@@ -237,11 +235,11 @@ async function lerTabela(): Promise<Tabela> {
 // Por que o preço cheio desse anúncio não pode ser trocado agora (null = pode).
 // "promocoes" é a lista lida de /seller-promotions: o preço do anúncio sozinho
 // não diz se há promoção (ver o cabeçalho).
-function bloqueioDe(item: AnuncioLeve, promocoes: PromocaoAtiva[], ignorarVariacoes = false): string | null {
+function bloqueioDe(item: AnuncioLeve, promocoes: PromocaoAtiva[]): string | null {
   if (item.status !== "active" && item.status !== "paused") {
     return "Só dá pra trocar preço de anúncio ativo ou pausado.";
   }
-  if (!ignorarVariacoes && (item.variations ?? []).length > 0) {
+  if ((item.variations ?? []).length > 0) {
     return "Esse anúncio tem as cores dentro dele (variações). A troca de preço por aqui ainda não cobre esse tipo: troque no Mercado Livre.";
   }
   if (promocoes.some((p) => p.tipo === "PRICE_DISCOUNT")) {
@@ -344,11 +342,6 @@ export async function lerPreco(lojaId: number, entrada: string): Promise<PrecoDo
     promocoes,
     temDescontoIndividual,
     precoTabela: tabela.precoDe(sku, tipo),
-    cores: (item.variations ?? []).map((v) => {
-      const vs = v as unknown as { id: number; price: number; seller_custom_field?: string | null; attributes?: MlAttribute[]; attribute_combinations?: Array<{ value_name?: string | null }> };
-      const skuCor = vs.seller_custom_field || vs.attributes?.find((a) => a.id === "SELLER_SKU")?.value_name || null;
-      return { variationId: vs.id, cor: vs.attribute_combinations?.map((a) => a.value_name).filter(Boolean).join(' ') || ('Cor ' + vs.id), sku: skuCor, precoCheio: vs.price, precoTabela: tabela.precoDe(skuCor, tipo) };
-    }),
     margem: await margemNoPreco(lojaId, itemId, precoFinal),
     podeTrocar: motivoBloqueio === null,
     motivoBloqueio,
@@ -817,146 +810,4 @@ export async function listarHistoricoDePrecos(lojasPermitidas?: number[]): Promi
     usuarioNome: r.usuario_nome,
     criadoEm: new Date(r.criado_em).toISOString(),
   }));
-}
-
-// ---------------------------------------------------------------------------
-// Troca de preço POR COR (anúncio com variações dentro dele).
-// O Mercado Livre guarda o preço de cada cor na própria variação, então o
-// PUT manda só as cores que mudam: variations: [{ id, price }].
-// ---------------------------------------------------------------------------
-
-export interface CorDoAnuncio {
-  variationId: number;
-  cor: string;
-  sku: string | null;
-  precoCheio: number;
-  precoTabela: number | null;
-}
-
-export interface PedidoDeCor {
-  variationId: number;
-  // O preço que a tela mostrava pra essa cor: se mudou no Mercado Livre, recusa.
-  precoHoje: number;
-  precoNovo: number;
-  confirmouMudancaGrande?: boolean;
-}
-
-export interface ResultadoDaCor {
-  variationId: number;
-  ok: boolean;
-  semMudanca?: boolean;
-  precoAntes?: number;
-  precoDepois?: number;
-  erro?: string;
-  aviso?: string;
-}
-
-async function atualizarPrecoVariacoes(
-  lojaId: number,
-  itemId: string,
-  variacoes: Array<{ id: number; price: number }>
-): Promise<void> {
-  const accessToken = await getValidAccessToken(lojaId);
-  try {
-    await axios.put(
-      `${ML_API_BASE}/items/${itemId}`,
-      { variations: variacoes },
-      { headers: { Authorization: `Bearer ${accessToken}` } }
-    );
-  } catch (err) {
-    const corpo = axios.isAxiosError(err) ? JSON.stringify(err.response?.data ?? null) : mensagem(err); console.error("PUT /items variations falhou:", corpo); throw new Error(`Falha ao atualizar o preco das cores: ${mensagem(err)} | Mercado Livre: ${corpo}`);
-  }
-}
-
-export async function trocarPrecosDasCores(
-  usuario: { id: number; nome: string },
-  lojaId: number,
-  itemId: string,
-  pedidos: PedidoDeCor[],
-  loteDaTela?: string
-): Promise<ResultadoDaCor[]> {
-  await lojaDoMercadoLivre(lojaId);
-  if (!/^MLB\d+$/.test(itemId)) throw new Error("Codigo de anuncio invalido.");
-  if (pedidos.length === 0) throw new Error("Nenhuma cor pra alterar.");
-  if (pedidos.length > MAXIMO_POR_GRAVACAO) throw new Error(`Envie no maximo ${MAXIMO_POR_GRAVACAO} cores por vez.`);
-  if (new Set(pedidos.map((p) => p.variationId)).size !== pedidos.length) throw new Error("Ha cor repetida na lista.");
-  const loteId = loteDaTela && /^[A-Za-z0-9-]{8,64}$/.test(loteDaTela) ? loteDaTela : randomUUID();
-
-  // Relê o anúncio na hora de gravar. A trava de promoção continua valendo;
-  // so o bloqueio "tem cores dentro" e ignorado, porque é justamente esse caso.
-  const item = await lerLeve(lojaId, itemId);
-  if (!item) throw new Error("Anuncio nao encontrado nessa loja.");
-  const bloqueio = bloqueioDe(item, await promocoesAtivas(lojaId, itemId), true);
-  if (bloqueio) throw new Error(bloqueio);
-  const cores = item.variations ?? [];
-  if (cores.length === 0) throw new Error("Esse anuncio nao tem cores.");
-
-  const resultados = new Map<number, ResultadoDaCor>();
-  const aGravar: Array<{ id: number; price: number }> = [];
-  const registros: Array<{ variationId: number; antes: number; depois: number }> = [];
-
-  for (const p of pedidos) {
-    const precoNovo = precoValido(p.precoNovo);
-    const precoHoje = precoValido(p.precoHoje);
-    if (precoNovo === null || precoHoje === null) {
-      resultados.set(p.variationId, { variationId: p.variationId, ok: false, erro: "Preco invalido." });
-      continue;
-    }
-    const cor = cores.find((c) => c.id === p.variationId);
-    if (!cor || typeof cor.price !== "number") {
-      resultados.set(p.variationId, { variationId: p.variationId, ok: false, erro: "Essa cor nao existe mais nesse anuncio." });
-      continue;
-    }
-    const precoAntes = cor.price;
-    if (!igual(precoAntes, precoHoje)) {
-      resultados.set(p.variationId, {
-        variationId: p.variationId,
-        ok: false,
-        erro: `O preco dessa cor mudou no Mercado Livre (agora e ${reais(precoAntes)}). Confira de novo antes de gravar.`,
-      });
-      continue;
-    }
-    if (igual(precoAntes, precoNovo)) {
-      resultados.set(p.variationId, { variationId: p.variationId, ok: true, semMudanca: true, precoAntes, precoDepois: precoAntes });
-      continue;
-    }
-    if (ehMudancaGrande(precoAntes, precoNovo) && !p.confirmouMudancaGrande) {
-      resultados.set(p.variationId, {
-        variationId: p.variationId,
-        ok: false,
-        erro: `Mudanca de mais de 50% (${reais(precoAntes)} para ${reais(precoNovo)}). Confirme que e isso mesmo antes de gravar.`,
-      });
-      continue;
-    }
-    aGravar.push({ id: p.variationId, price: precoNovo });
-    registros.push({ variationId: p.variationId, antes: precoAntes, depois: precoNovo });
-  }
-
-  if (aGravar.length > 0) {
-    try {
-      await atualizarPrecoVariacoes(lojaId, itemId, aGravar);
-    } catch (err) {
-      for (const r of registros) {
-        resultados.set(r.variationId, { variationId: r.variationId, ok: false, erro: mensagem(err) });
-      }
-      return pedidos.map((p) => resultados.get(p.variationId)!);
-    }
-    for (const r of registros) {
-      await registrar(usuario, lojaId, itemId, `${item.title} [cor ${r.variationId}]`, "preco", r.antes, r.depois, loteId);
-    }
-    // O Mercado Livre às vezes aceita e não muda o campo: confere de volta.
-    const depois = await lerLeve(lojaId, itemId).catch(() => null);
-    for (const r of registros) {
-      const lida = depois?.variations?.find((c) => c.id === r.variationId)?.price;
-      if (typeof lida !== "number") {
-        resultados.set(r.variationId, { variationId: r.variationId, ok: true, precoAntes: r.antes, precoDepois: r.depois, aviso: "gravado, mas nao consegui reler a cor pra conferir" });
-      } else if (!igual(lida, r.depois)) {
-        resultados.set(r.variationId, { variationId: r.variationId, ok: true, precoAntes: r.antes, precoDepois: lida, aviso: `o Mercado Livre aceitou, mas o preco ainda aparece como ${reais(lida)}` });
-      } else {
-        resultados.set(r.variationId, { variationId: r.variationId, ok: true, precoAntes: r.antes, precoDepois: r.depois });
-      }
-    }
-  }
-
-  return pedidos.map((p) => resultados.get(p.variationId)!);
 }

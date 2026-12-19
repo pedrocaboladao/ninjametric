@@ -51,7 +51,6 @@ export interface PrecoDoAnuncio {
   podeTrocar: boolean;
   motivoBloqueio: string | null;
   familia: CorComPreco[];
-  cores: CorDoAnuncio[];
 }
 
 export interface LinhaConferida {
@@ -181,39 +180,4 @@ export async function conferirEspaco(lojaId: number, ids: string[]): Promise<Lin
 
 export async function fetchHistoricoDePrecos(): Promise<HistoricoDePreco[]> {
   return tratar(await fetch(`${API_BASE}/api/editar-anuncio/precos/historico`, { credentials: "include" }));
-}
-
-// Cores do anúncio (variações dentro dele) e a troca de preço por cor.
-export interface CorDoAnuncio {
-  variationId: number;
-  cor: string;
-  sku: string | null;
-  precoCheio: number;
-  precoTabela: number | null;
-}
-
-export interface PedidoDeCor {
-  variationId: number;
-  precoHoje: number;
-  precoNovo: number;
-  confirmouMudancaGrande?: boolean;
-}
-
-export interface ResultadoDaCor {
-  variationId: number;
-  ok: boolean;
-  semMudanca?: boolean;
-  precoAntes?: number;
-  precoDepois?: number;
-  erro?: string;
-  aviso?: string;
-}
-
-export async function trocarPrecosDasCores(
-  lojaId: number,
-  itemId: string,
-  cores: PedidoDeCor[],
-  loteId: string
-): Promise<ResultadoDaCor[]> {
-  return tratar(await enviar("PUT", "/cores", { lojaId, itemId, cores, loteId }));
 }

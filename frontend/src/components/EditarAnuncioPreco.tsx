@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import CoresDoAnuncio from "./CoresDoAnuncio";
 import {
   LEVA_DA_CONFERENCIA,
   LEVA_DA_GRAVACAO,
@@ -380,8 +379,6 @@ function PrecoDeUm({ lojaId, itemId, preencher, aoUsarPreenchimento, aoGravar }:
             )}
           </div>
         )}
-
-        {dados.cores.length > 0 && <CoresDoAnuncio dados={dados} lojaId={dados.lojaId} />}
 
         <div className="ea-bloco">
           {!dados.podeTrocar ? (
