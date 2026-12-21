@@ -2144,6 +2144,11 @@ CREATE TABLE IF NOT EXISTS promocoes_itens_pendentes (
 -- dos dois preços arredondados, e "10%" voltava como 9,9999 (recusado pelo
 -- piso). Nulo nos registros antigos, que continuam usando a conta.
 ALTER TABLE promocoes_itens ADD COLUMN IF NOT EXISTS percentual NUMERIC(9, 4);
+-- Preço promocional EXATO que o item tinha na campanha anterior. A renovação
+-- repete esse preço (regra do dono, 21/12/2026) em vez de refazer a conta pelo
+-- percentual sobre o preço cheio de agora, que mudava o preço sempre que o cheio
+-- mudava. Nulo nos itens que entraram antes disso: esses seguem pelo percentual.
+ALTER TABLE promocoes_itens_pendentes ADD COLUMN IF NOT EXISTS preco_alvo NUMERIC(12, 2);
 
 -- Mural de avisos da Agenda: recados curtos entre os usuários com acesso.
 CREATE TABLE IF NOT EXISTS agenda_avisos (

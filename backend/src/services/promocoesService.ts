@@ -41,6 +41,8 @@ export interface FalhaItem {
   itemId: string;
   erro: string;
   percentual?: number;
+  // Preço promocional exato que o anúncio tinha (ver precoDaRenovacao).
+  precoAlvo?: number;
   falhasSeguidas?: number;
   passageiro?: boolean;
 }
@@ -110,6 +112,9 @@ export class ErroNomeJaExiste extends Error {}
 export interface ItemComPercentual {
   itemId: string;
   percentual: number;
+  // Preço promocional exato a repetir (só a renovação preenche). Vale em vez do
+  // percentual enquanto continuar aceito pelo Mercado Livre; senão cai no percentual.
+  precoAlvo?: number;
   // Em quantas renovações seguidas esse anúncio já ficou de fora (0 = entrou
   // na última ou é novo). Só a renovação preenche.
   falhasSeguidas?: number;
@@ -226,7 +231,31 @@ function esperar(ms: number): Promise<void> {
 interface ItemPendente {
   itemId: string;
   percentual: number;
+  precoAlvo: number | null;
   falhasSeguidas: number;
+}
+
+// Preço que a renovação grava pra um anúncio. REGRA DO DONO (21/12/2026): quem
+// já estava na promoção volta com o MESMO preço promocional, não com o mesmo
+// percentual (que mudava o preço sempre que o preço cheio mudava). Só cai no
+// percentual quando o preço fixo não serve mais: anúncio sem preço alvo (entrou
+// antes dessa regra) ou preço cheio de agora que deixa o alvo fora do que o
+// Mercado Livre aceita (menos de 5% ou mais de 70% de desconto).
+export function precoDaRenovacao(
+  precoCheioAgora: number,
+  precoAlvo: number | null | undefined,
+  percentual: number
+): { dealPrice: number; percentual: number; fixo: boolean } | null {
+  if (typeof precoAlvo === "number" && Number.isFinite(precoAlvo) && precoAlvo > 0 && precoCheioAgora > 0) {
+    const alvo = arredondarCentavos(precoAlvo);
+    const pctDoAlvo = percentualAceito((1 - alvo / precoCheioAgora) * 100);
+    if (alvo < precoCheioAgora && pctDoAlvo !== null) {
+      return { dealPrice: alvo, percentual: arredondarCentavos((1 - alvo / precoCheioAgora) * 100), fixo: true };
+    }
+  }
+  const p = percentualAceito(percentual);
+  if (p === null) return null;
+  return { dealPrice: arredondarCentavos(precoCheioAgora * (1 - p / 100)), percentual: p, fixo: false };
 }
 
 // Fila do que falta processar em cada campanha (promocoes_itens_pendentes).
@@ -244,22 +273,39 @@ async function enfileirarItens(campanhaId: number, itens: ItemComPercentual[]): 
   // o limite aqui é só pra caber na coluna.
   const caber = (p: number) => (Number.isFinite(p) ? Math.max(-9999, Math.min(9999, p)) : 0);
   await pool.query(
-    `INSERT INTO promocoes_itens_pendentes (campanha_id, item_id, percentual, falhas_seguidas)
-     SELECT $1, t.item_id, t.percentual, t.falhas
-     FROM unnest($2::text[], $3::numeric[], $4::int[]) AS t(item_id, percentual, falhas)
+    `INSERT INTO promocoes_itens_pendentes (campanha_id, item_id, percentual, falhas_seguidas, preco_alvo)
+     SELECT $1, t.item_id, t.percentual, t.falhas, t.preco_alvo
+     FROM unnest($2::text[], $3::numeric[], $4::int[], $5::numeric[]) AS t(item_id, percentual, falhas, preco_alvo)
      ON CONFLICT (campanha_id, item_id) DO UPDATE
-       SET percentual = EXCLUDED.percentual, falhas_seguidas = EXCLUDED.falhas_seguidas`,
-    [campanhaId, unicos.map((i) => i.itemId), unicos.map((i) => caber(i.percentual)), unicos.map((i) => i.falhasSeguidas ?? 0)]
+       SET percentual = EXCLUDED.percentual, falhas_seguidas = EXCLUDED.falhas_seguidas,
+           preco_alvo = EXCLUDED.preco_alvo`,
+    [
+      campanhaId,
+      unicos.map((i) => i.itemId),
+      unicos.map((i) => caber(i.percentual)),
+      unicos.map((i) => i.falhasSeguidas ?? 0),
+      unicos.map((i) => (typeof i.precoAlvo === "number" && i.precoAlvo > 0 ? i.precoAlvo : null)),
+    ]
   );
 }
 
 async function lerFila(campanhaId: number): Promise<ItemPendente[]> {
-  const { rows } = await pool.query<{ item_id: string; percentual: string; falhas_seguidas: number }>(
-    `SELECT item_id, percentual, falhas_seguidas FROM promocoes_itens_pendentes
+  const { rows } = await pool.query<{
+    item_id: string;
+    percentual: string;
+    preco_alvo: string | null;
+    falhas_seguidas: number;
+  }>(
+    `SELECT item_id, percentual, preco_alvo, falhas_seguidas FROM promocoes_itens_pendentes
      WHERE campanha_id = $1 ORDER BY item_id LIMIT $2`,
     [campanhaId, TAMANHO_LOTE_FILA]
   );
-  return rows.map((r) => ({ itemId: r.item_id, percentual: Number(r.percentual), falhasSeguidas: r.falhas_seguidas }));
+  return rows.map((r) => ({
+    itemId: r.item_id,
+    percentual: Number(r.percentual),
+    precoAlvo: r.preco_alvo === null ? null : Number(r.preco_alvo),
+    falhasSeguidas: r.falhas_seguidas,
+  }));
 }
 
 // Devolve pra fila quem falhou por motivo passageiro do Mercado Livre, pra uma
@@ -287,9 +333,9 @@ async function devolverFalhasPassageirasPraFila(campanhaId: number): Promise<num
       [campanhaId, JSON.stringify(ficam), voltam.length]
     );
     await client.query(
-      `INSERT INTO promocoes_itens_pendentes (campanha_id, item_id, percentual, falhas_seguidas)
-       SELECT $1, t.item_id, t.percentual, t.falhas
-       FROM unnest($2::text[], $3::numeric[], $4::int[]) AS t(item_id, percentual, falhas)
+      `INSERT INTO promocoes_itens_pendentes (campanha_id, item_id, percentual, falhas_seguidas, preco_alvo)
+       SELECT $1, t.item_id, t.percentual, t.falhas, t.preco_alvo
+       FROM unnest($2::text[], $3::numeric[], $4::int[], $5::numeric[]) AS t(item_id, percentual, falhas, preco_alvo)
        ON CONFLICT (campanha_id, item_id) DO NOTHING`,
       [
         campanhaId,
@@ -297,6 +343,7 @@ async function devolverFalhasPassageirasPraFila(campanhaId: number): Promise<num
         voltam.map((f) => f.percentual as number),
         // A falha que está sendo desfeita não conta: se falhar de novo, volta a somar.
         voltam.map((f) => Math.max(0, (f.falhasSeguidas ?? 1) - 1)),
+        voltam.map((f) => (typeof f.precoAlvo === "number" ? f.precoAlvo : null)),
       ]
     );
     await client.query("COMMIT");
@@ -479,18 +526,28 @@ async function processarUmItemCampanha(
 ): Promise<void> {
   const { itemId } = item;
   const info = precos.get(itemId) ?? (await lerAnuncioSozinho(lojaId, itemId));
-  const percentual = percentualAceito(item.percentual);
+  // Preço fixo da campanha anterior quando ainda vale; senão, o percentual.
+  const preco = info ? precoDaRenovacao(info.price, item.precoAlvo, item.percentual) : null;
+  const percentual = preco?.percentual ?? null;
   let falha: string | null = null;
   let passageiro = false;
   let dealPrice = 0;
   if (!info) {
     falha = "Anúncio não encontrado.";
-  } else if (percentual === null) {
+  } else if (preco === null) {
     // Item fora da faixa aceita pelo ML não trava o lote inteiro — fica de
     // fora só ele, com o motivo explicado.
-    falha = `Percentual (${item.percentual.toFixed(1)}%) fora da faixa aceita pelo ML (${PERCENTUAL_MINIMO}-${PERCENTUAL_MAXIMO}%).`;
+    falha =
+      typeof item.precoAlvo === "number"
+        ? `O preço R$ ${item.precoAlvo.toFixed(2)} não cabe mais: com o preço cheio de agora (R$ ${info.price.toFixed(2)}) o desconto fica fora do que o ML aceita (${PERCENTUAL_MINIMO}-${PERCENTUAL_MAXIMO}%).`
+        : `Percentual (${item.percentual.toFixed(1)}%) fora da faixa aceita pelo ML (${PERCENTUAL_MINIMO}-${PERCENTUAL_MAXIMO}%).`;
   } else {
-    dealPrice = arredondarCentavos(info.price * (1 - percentual / 100));
+    dealPrice = preco.dealPrice;
+    if (typeof item.precoAlvo === "number" && !preco.fixo) {
+      console.warn(
+        `Promoções: ${itemId} não repete o preço R$ ${item.precoAlvo.toFixed(2)} (preço cheio agora R$ ${info.price.toFixed(2)}), usou o percentual.`
+      );
+    }
     const resultado = await tentarAdicionarComDesbloqueio(lojaId, itemId, promotionId, dealPrice, promotionIdAntiga);
     falha = resultado.falha;
     passageiro = resultado.passageiro;
@@ -511,6 +568,7 @@ async function processarUmItemCampanha(
       itemId,
       erro: falha ?? "Falha ao adicionar item.",
       percentual: item.percentual,
+      ...(typeof item.precoAlvo === "number" ? { precoAlvo: item.precoAlvo } : {}),
       falhasSeguidas: item.falhasSeguidas + 1,
       ...(passageiro ? { passageiro: true } : {}),
     };
@@ -550,7 +608,12 @@ async function itensParaRenovar(campanhaAntigaId: number, statusAntiga: string):
     return precoOriginal > 0 ? (1 - Number(r.deal_price) / precoOriginal) * 100 : 0;
   };
   for (const r of entraram) {
-    itens.set(r.item_id, { itemId: r.item_id, percentual: percentualDoRegistro(r), falhasSeguidas: 0 });
+    itens.set(r.item_id, {
+      itemId: r.item_id,
+      percentual: percentualDoRegistro(r),
+      precoAlvo: Number(r.deal_price),
+      falhasSeguidas: 0,
+    });
   }
 
   // Campanha apagada no Mercado Livre continua renovando como sempre renovou
@@ -558,13 +621,23 @@ async function itensParaRenovar(campanhaAntigaId: number, statusAntiga: string):
   // uma promoção que alguém apagou seria ampliar por conta própria.
   if (statusAntiga === "deleted") return Array.from(itens.values());
 
-  const { rows: naFila } = await pool.query<{ item_id: string; percentual: string; falhas_seguidas: number }>(
-    "SELECT item_id, percentual, falhas_seguidas FROM promocoes_itens_pendentes WHERE campanha_id = $1",
+  const { rows: naFila } = await pool.query<{
+    item_id: string;
+    percentual: string;
+    preco_alvo: string | null;
+    falhas_seguidas: number;
+  }>(
+    "SELECT item_id, percentual, preco_alvo, falhas_seguidas FROM promocoes_itens_pendentes WHERE campanha_id = $1",
     [campanhaAntigaId]
   );
   for (const r of naFila) {
     if (itens.has(r.item_id)) continue;
-    itens.set(r.item_id, { itemId: r.item_id, percentual: Number(r.percentual), falhasSeguidas: r.falhas_seguidas });
+    itens.set(r.item_id, {
+      itemId: r.item_id,
+      percentual: Number(r.percentual),
+      ...(r.preco_alvo !== null ? { precoAlvo: Number(r.preco_alvo) } : {}),
+      falhasSeguidas: r.falhas_seguidas,
+    });
   }
 
   const { rows: campanha } = await pool.query<{ falhas_itens: FalhaItem[] }>(
@@ -577,7 +650,12 @@ async function itensParaRenovar(campanhaAntigaId: number, statusAntiga: string):
     const falhasSeguidas = f.falhasSeguidas ?? 1;
     if (falhasSeguidas >= MAX_FALHAS_SEGUIDAS) continue;
     if (typeof f.percentual === "number") {
-      itens.set(f.itemId, { itemId: f.itemId, percentual: f.percentual, falhasSeguidas });
+      itens.set(f.itemId, {
+        itemId: f.itemId,
+        percentual: f.percentual,
+        ...(typeof f.precoAlvo === "number" ? { precoAlvo: f.precoAlvo } : {}),
+        falhasSeguidas,
+      });
     } else {
       semPercentual.push(f.itemId);
     }
@@ -607,7 +685,12 @@ async function itensParaRenovar(campanhaAntigaId: number, statusAntiga: string):
     );
     for (const r of daCorrente) {
       if (itens.has(r.item_id)) continue;
-      itens.set(r.item_id, { itemId: r.item_id, percentual: percentualDoRegistro(r), falhasSeguidas: 1 });
+      itens.set(r.item_id, {
+        itemId: r.item_id,
+        percentual: percentualDoRegistro(r),
+        precoAlvo: Number(r.deal_price),
+        falhasSeguidas: 1,
+      });
     }
   }
 
