@@ -70,14 +70,12 @@ import { agendarPorHorario } from "./services/dateUtils";
 import { iniciarSincronizacaoVendas } from "./services/fabricaSincAutomaticaService";
 import { iniciarAutoRespostaChatShopee } from "./services/shopeeChatAutoService";
 import { iniciarVerificacaoAgenteAds } from "./services/agenteAdsService";
-import { iniciarGrowthHacker } from "./services/growthHackerService";
 import { iniciarSnapshotEstoque } from "./services/estoqueService";
 import { iniciarSnapshotVendasNegativas } from "./services/vendasNegativasService";
 import { iniciarVerificacaoOportunidades } from "./services/agenteOportunidadesService";
 import { iniciarSnapshotCatalogo } from "./services/agenteCatalogoService";
 import { iniciarVerificacaoAgenteConversao } from "./services/agenteConversaoService";
 import { iniciarVerificacaoAgenteCriacaoAds } from "./services/agenteCriacaoAdsService";
-import { iniciarVerificacaoPlanoDiario } from "./services/agentePlanoDiarioService";
 import { iniciarSnapshotAnunciosNegativos } from "./services/anunciosNegativosService";
 import { iniciarSnapshotExperienciaCompra } from "./services/experienciaCompraService";
 import { iniciarWhatsApp } from "./services/whatsappService";
@@ -246,14 +244,14 @@ agendarPorHorario([3], () =>
   iniciarBuscaOportunidades().catch((err) => console.error("Erro na varredura diária de Promoções da Conta:", err))
 );
 iniciarVerificacaoAgenteAds();
-iniciarGrowthHacker();
+// O briefing do Growth Hacker e o Plano do Dia não rodam mais sozinhos (pedido do
+// dono, 21/12/2026): só pelo botão da tela dos Agentes IA.
 iniciarSnapshotEstoque();
 iniciarSnapshotVendasNegativas();
 iniciarVerificacaoOportunidades();
 iniciarSnapshotCatalogo();
 iniciarVerificacaoAgenteConversao();
 iniciarVerificacaoAgenteCriacaoAds();
-iniciarVerificacaoPlanoDiario();
 iniciarSnapshotAnunciosNegativos();
 iniciarSnapshotExperienciaCompra();
 iniciarRepricing();

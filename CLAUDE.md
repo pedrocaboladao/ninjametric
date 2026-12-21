@@ -351,6 +351,15 @@ Módulo `curva_abc` (`curvaAbcService.ts` + `routes/curvaAbc.ts` + `CurvaAbc.tsx
 - Só Mercado Livre. Shopee ficou de fora: o extrato lá é uma chamada por pedido.
 - Divide o tema claro `.rp` com o Repricing (`Repricing.css`); `CurvaAbc.css` só tem o que é próprio dela.
 
+### Agentes IA — o que roda sozinho e quanto custa
+
+Todos os agentes usam a mesma chave da Anthropic (`ninjametrics-agente-ads`), então o console dela só separa o gasto por modelo e por hora, não por ferramenta; dá pra deduzir pelo horário (lá é UTC, Brasília + 3). Levantamento de 21/12/2026: o painel gastava uns US$ 73 por mês.
+
+- **O Plano do Dia e o briefing do Growth Hacker só rodam pelo botão** da tela dos Agentes IA, desde 21/12/2026 (pedido do dono: não estava lendo e eram os dois maiores gastos). A cobrança das 18h do Plano do Dia saiu junto. Ninguém mais lê o que os dois produzem: o Diretor de Ads, a Gestão de Ads, o Controle de Ads e o chat do Growth Hacker buscam os dados por conta própria.
+- **O Plano do Dia mandava pra IA todos os registros do Agente de Catálogo das últimas 24h**: 7 por loja, perto de 900 mil letras por loja depois das entradas em massa nos catálogos. Cada rodada custava de US$ 2 a 3 e, quando o texto passava do limite do modelo, falhava calada. Hoje vai só o registro mais recente de cada loja, cortado em 12 mil letras (`buscarCatalogoMaisRecente`). O registro do Agente de Catálogo continua enorme no banco (mais de 100 mil letras por captura): quem for ler essa tabela pra mandar pra IA precisa cortar.
+- **Agendar por "hora e minuto já passou hoje" dispara de novo a cada reinício do servidor**, ou seja, a cada publicação. Era assim o Plano do Dia das 10h15 (`agendarPorHorarioExato`, removido). `agendarPorHorario` (`dateUtils.ts`) não tem esse defeito: guarda a janela em que o servidor subiu.
+- Continuam sozinhos: Analista de Ads (7h, e 9h, 14h e 21h), Conversão (8h), Criação de Ads (segunda), chat automático da Shopee. O `.env` local não tem chave da Anthropic, então teste local nunca gasta.
+
 ### Caching
 
 No single caching strategy — each service picks a TTL matching how "live" that data needs to feel:

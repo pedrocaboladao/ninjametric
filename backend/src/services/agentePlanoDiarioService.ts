@@ -2,7 +2,6 @@ import Anthropic from "@anthropic-ai/sdk";
 import { env } from "../config/env";
 import { pool } from "../db/pool";
 import { listarOportunidades } from "./agenteOportunidadesService";
-import { chaveJanelaDoDia, janelaHoje } from "./dateUtils";
 
 const MODELO_IA = "claude-sonnet-5";
 
@@ -28,8 +27,8 @@ interface EntradaAgente {
 // prioridade entre duas lojas ao mesmo tempo). IDs confirmados em
 // agenteOportunidadesService.ts: Hangar=1, Catedral Impermeabilizantes=2,
 // Inga Collors=3, Perpétua=4.
-const GRUPO_08H = { lojaIds: [3, 4], nomes: "Inga Collors e Perpétua" };
-const GRUPO_1015H = { lojaIds: [1, 2], nomes: "Hangar e Catedral Impermeabilizantes" };
+const GRUPO_A = { lojaIds: [3, 4], nomes: "Inga Collors e Perpétua" };
+const GRUPO_B = { lojaIds: [1, 2], nomes: "Hangar e Catedral Impermeabilizantes" };
 
 // Últimas 24h de cada tabela de pensamento, filtrado pro par de lojas do
 // grupo — já são resumos por loja feitos pelos outros agentes, não dado
@@ -48,6 +47,36 @@ async function buscarPensamentosDasUltimas24h(
     [lojaIds]
   );
   return rows.map((r) => ({ agente, lojaNome: r.loja_nome, texto: r.pensamento }));
+}
+
+// O Agente de Catálogo grava, a cada captura, a lista INTEIRA dos anúncios de
+// catálogo que estão perdendo a página. Depois das entradas em massa nos
+// catálogos (13 e 14/12/2026) cada registro passou de 100 mil letras, e eram 7
+// por loja em 24h: o plano mandava pra IA perto de 900 mil letras por loja.
+// Medido em 21/12/2026: cada rodada custava de US$ 2 a 3 e, quando o texto
+// passava do limite do modelo, falhava calada (dias com pico e dias sem plano).
+// Os registros de um dia são quase a mesma lista, então vale só o mais recente
+// de cada loja, e só o começo dele: a lista sai ordenada pela margem que sobra,
+// o que mais importa vem primeiro.
+const MAXIMO_LETRAS_CATALOGO_POR_LOJA = 12000;
+
+async function buscarCatalogoMaisRecente(lojaIds: number[]): Promise<EntradaAgente[]> {
+  const { rows } = await pool.query<{ pensamento: string; loja_nome: string | null }>(
+    `SELECT DISTINCT ON (p.loja_id) p.pensamento, l.nome AS loja_nome
+     FROM agente_catalogo_pensamentos p
+     LEFT JOIN lojas l ON l.id = p.loja_id
+     WHERE p.criado_em > now() - interval '24 hours' AND p.loja_id = ANY($1::int[])
+     ORDER BY p.loja_id, p.criado_em DESC`,
+    [lojaIds]
+  );
+  return rows.map((r) => ({
+    agente: "Catálogo",
+    lojaNome: r.loja_nome,
+    texto:
+      r.pensamento.length > MAXIMO_LETRAS_CATALOGO_POR_LOJA
+        ? `${r.pensamento.slice(0, MAXIMO_LETRAS_CATALOGO_POR_LOJA)} [...] (lista cortada aqui: o registro completo é bem maior; os primeiros são os que deixam mais margem)`
+        : r.pensamento,
+  }));
 }
 
 function construirTextoEntradas(entradas: EntradaAgente[]): string {
@@ -84,10 +113,10 @@ async function inserirPensamentoComItens(pensamento: string, itens: string[]): P
   }
 }
 
-// Gerado 2x/dia, uma chamada por par de lojas (8h: Inga Collors e
-// Perpétua; 10h15: Hangar e Catedral Impermeabilizantes) — cruza os
+// Uma chamada por par de lojas (Inga Collors e Perpétua; Hangar e Catedral
+// Impermeabilizantes), só quando alguém pede na tela — cruza os
 // últimos 24h dos outros agentes DAQUELE PAR (ver comentário em
-// GRUPO_08H/GRUPO_1015H: com as 4 lojas numa chamada só, a IA às vezes
+// GRUPO_A/GRUPO_B: com as 4 lojas numa chamada só, a IA às vezes
 // deixava lojas de fora do texto final mesmo tendo dado pra analisar).
 async function gerarPlanoDiarioIA(grupo: { lojaIds: number[]; nomes: string }, incluirOportunidades: boolean): Promise<void> {
   const client = obterClienteAnthropic();
@@ -96,7 +125,7 @@ async function gerarPlanoDiarioIA(grupo: { lojaIds: number[]; nomes: string }, i
   const [ads, conversao, catalogo, oportunidades] = await Promise.all([
     buscarPensamentosDasUltimas24h("agente_ads_pensamentos", "Ads", grupo.lojaIds),
     buscarPensamentosDasUltimas24h("agente_conversao_pensamentos", "Conversão", grupo.lojaIds),
-    buscarPensamentosDasUltimas24h("agente_catalogo_pensamentos", "Catálogo", grupo.lojaIds),
+    buscarCatalogoMaisRecente(grupo.lojaIds),
     incluirOportunidades ? listarOportunidades() : Promise.resolve([]),
   ]);
 
@@ -157,61 +186,6 @@ Regras:
   }
 }
 
-// Rodado às 18h — não gera plano novo, só cobra o que ficou pendente do
-// plano de hoje (itens do agente_plano_diario_itens ainda não marcados).
-// Não cria itens próprios (reaproveita os do plano da manhã, pra marcar um
-// item não precisar decidir "em qual das duas entradas").
-async function gerarCobrancaIA(): Promise<void> {
-  const client = obterClienteAnthropic();
-  if (!client) return;
-
-  const hoje = janelaHoje();
-  const { rows: pendentes } = await pool.query<{ descricao: string }>(
-    `SELECT i.descricao
-     FROM agente_plano_diario_itens i
-     JOIN agente_plano_diario p ON p.id = i.plano_id
-     WHERE p.criado_em >= $1 AND i.concluido = false
-     ORDER BY i.id ASC`,
-    [hoje.inicioDia]
-  );
-
-  if (pendentes.length === 0) {
-    await pool.query("INSERT INTO agente_plano_diario (pensamento) VALUES ($1)", [
-      "Cobrança das 18h: sem pendência — tudo que estava no plano de hoje já foi marcado como feito (ou não havia plano hoje).",
-    ]);
-    return;
-  }
-
-  const listaPendentes = pendentes.map((p) => `- ${p.descricao}`).join("\n");
-
-  const resposta = await client.messages.create({
-    model: MODELO_IA,
-    max_tokens: 800,
-    system: `Você é um consultor de operações direto, especializado num grupo de lojas de tinta e material de construção que vendem no Mercado Livre. São 18h e você está cobrando o dono sobre o plano do dia dele, que ainda tem itens pendentes.
-
-Regras:
-- Seja direto e breve — não repita a explicação de cada item, só cobre.
-- Pode citar quantos itens faltam e nomear os mais importantes.
-- Tom de "olha, ainda dá tempo hoje", não de bronca.
-- Texto direto, sem introdução nem despedida.`,
-    messages: [
-      {
-        role: "user",
-        content: `Itens do plano de hoje ainda não marcados como feitos:\n\n${listaPendentes}\n\nEscreva a cobrança das 18h.`,
-      },
-    ],
-  });
-
-  const texto = resposta.content
-    .filter((b): b is Anthropic.TextBlock => b.type === "text")
-    .map((b) => b.text)
-    .join("\n\n");
-
-  if (texto) {
-    await pool.query("INSERT INTO agente_plano_diario (pensamento) VALUES ($1)", [texto]);
-  }
-}
-
 async function rodar(nome: string, fn: () => Promise<void>): Promise<void> {
   if (!obterClienteAnthropic()) {
     console.error(`Agente de Plano do Dia (${nome}): ANTHROPIC_API_KEY não configurada — rodada pulada.`);
@@ -224,7 +198,7 @@ async function rodar(nome: string, fn: () => Promise<void>): Promise<void> {
     console.error(`Agente de Plano do Dia (${nome}): falha na rodada:`, err);
     await pool
       .query("INSERT INTO agente_plano_diario (pensamento) VALUES ($1)", [
-        `Não consegui rodar a checagem das ${nome} agora (falha ao buscar os dados ou ao analisar) — tento de novo na próxima janela.`,
+        `Não consegui montar o ${nome} agora (falha ao buscar os dados ou ao analisar). Clique em "Verificar agora" pra tentar de novo.`,
       ])
       .catch((erroInsert) => console.error("Agente de Plano do Dia: falha ao registrar o aviso de erro:", erroInsert));
   }
@@ -294,49 +268,15 @@ export async function marcarItemPlano(id: number, concluido: boolean): Promise<v
   }
 }
 
-const HORARIO_COBRANCA = [18]; // horário de Brasília — cobra pendências do dia
-const INTERVALO_CHECAGEM_HORARIO_MS = 5 * 60 * 1000; // 5min
+// Até 21/12/2026 o plano rodava sozinho às 8h e às 10h15, com uma cobrança às
+// 18h. O dono pediu pra rodar só quando ele solicitar (não estava mais lendo, e
+// era o maior gasto de IA do painel). O agendamento das 10h15 ainda tinha um
+// defeito: disparava de novo a cada reinício do servidor depois desse horário,
+// ou seja, a cada publicação. Se um dia voltar a rodar sozinho, não repetir isso.
 
-function agendarPorHorario(horarios: number[], acao: () => Promise<void>): void {
-  let ultimaJanela = chaveJanelaDoDia(horarios);
-  setInterval(async () => {
-    const janela = chaveJanelaDoDia(horarios);
-    if (janela === ultimaJanela) return;
-    ultimaJanela = janela;
-    await acao();
-  }, INTERVALO_CHECAGEM_HORARIO_MS);
-}
-
-// Igual a agendarPorHorario, mas com precisão de minuto (chaveJanelaDoDia só
-// trabalha em hora cheia) — dispara 1x por dia assim que o horário de
-// Brasília cruza hora:minuto, usando o dia (YYYY-MM-DD) já disparado hoje
-// pra não repetir.
-function agendarPorHorarioExato(hora: number, minuto: number, acao: () => Promise<void>): void {
-  const alvo = `${String(hora).padStart(2, "0")}:${String(minuto).padStart(2, "0")}`;
-  let ultimoDiaDisparado = "";
-  setInterval(async () => {
-    const agora = janelaHoje();
-    const dia = agora.inicioDia.slice(0, 10);
-    const horaMinutoAgora = agora.agora.slice(11, 16);
-    if (dia === ultimoDiaDisparado) return; // já disparou hoje
-    if (horaMinutoAgora < alvo) return; // ainda não chegou a hora hoje
-    ultimoDiaDisparado = dia;
-    await acao();
-  }, INTERVALO_CHECAGEM_HORARIO_MS);
-}
-
-export function iniciarVerificacaoPlanoDiario(): void {
-  agendarPorHorario([8], () => rodar(`plano do dia (${GRUPO_08H.nomes})`, () => gerarPlanoDiarioIA(GRUPO_08H, true)));
-  agendarPorHorarioExato(10, 15, () =>
-    rodar(`plano do dia (${GRUPO_1015H.nomes})`, () => gerarPlanoDiarioIA(GRUPO_1015H, false))
-  );
-  agendarPorHorario(HORARIO_COBRANCA, () => rodar("cobrança 18h", gerarCobrancaIA));
-}
-
-// Botão "Verificar agora" — dispara o plano do dia dos 2 grupos na hora,
-// fora do horário fixo (útil pra testar sem esperar 8h/10h15, ou pra
-// atualizar o plano depois de uma mudança grande no meio do dia).
+// Botão "Verificar agora" — dispara o plano do dia dos 2 grupos na hora. É o
+// único jeito de o plano rodar.
 export async function verificarPlanoDiarioAgora(): Promise<void> {
-  await rodar(`plano do dia manual (${GRUPO_08H.nomes})`, () => gerarPlanoDiarioIA(GRUPO_08H, true));
-  await rodar(`plano do dia manual (${GRUPO_1015H.nomes})`, () => gerarPlanoDiarioIA(GRUPO_1015H, false));
+  await rodar(`plano do dia (${GRUPO_A.nomes})`, () => gerarPlanoDiarioIA(GRUPO_A, true));
+  await rodar(`plano do dia (${GRUPO_B.nomes})`, () => gerarPlanoDiarioIA(GRUPO_B, false));
 }

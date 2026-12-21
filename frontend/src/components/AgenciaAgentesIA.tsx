@@ -986,8 +986,9 @@ function ChatAgente({ perguntar, placeholder, mensagemVazia, mensagensIniciais, 
 }
 
 // Agente novo e separado do Analista de Ads: dois modos.
-// (1) Briefing automático 1x/dia — olha as 4 lojas como UM negócio só e
-// escreve dicas fortes de lucro sem precisar perguntar nada.
+// (1) Briefing — olha as 4 lojas como UM negócio só e escreve dicas fortes de
+// lucro sem precisar perguntar nada. Só roda pelo botão (até 21/12/2026 rodava
+// sozinho todo dia às 8h).
 // (2) Chat sob demanda — pra discutir/decidir ativamente quando quiser.
 // Mesmo motor (Opus + raciocínio visível xhigh) nos dois.
 function GrowthHacker() {
@@ -1019,8 +1020,7 @@ function GrowthHacker() {
   }, []);
 
   // Gera de verdade (Opus + xhigh, ~US$0,35-0,65) — não é uma checagem
-  // barata como a dos outros agentes. Serve pra testar sem esperar até
-  // amanhã de manhã, ou refazer o briefing do dia se algo tiver falhado.
+  // barata como a dos outros agentes. É o único jeito de o briefing sair.
   async function gerarAgora() {
     setGerando(true);
     setErro(null);
@@ -1047,9 +1047,9 @@ function GrowthHacker() {
         <div>
           <h1>Growth Hacker</h1>
           <p className="painel-sub">
-            Um empresário poderoso do ramo de Mercado Livre olhando pro seu negócio: 1x por dia ele revisa as 4
-            lojas sozinho e te dá dicas fortes de como ganhar mais dinheiro. Quer discutir ou decidir algo agora?
-            Conversa com ele direto ali embaixo.
+            Um empresário poderoso do ramo de Mercado Livre olhando pro seu negócio: quando você pede o briefing, ele
+            revisa as 4 lojas e te dá dicas fortes de como ganhar mais dinheiro. Ele não roda mais sozinho. Quer
+            discutir ou decidir algo agora? Conversa com ele direto ali embaixo.
           </p>
         </div>
         <div className="financeiro-filtros">
@@ -1072,11 +1072,11 @@ function GrowthHacker() {
 
       <div className="agente-feed">
         <div className="agente-feed-topo">
-          <span className="painel-eyebrow">Briefing de hoje</span>
+          <span className="painel-eyebrow">Últimos briefings</span>
         </div>
 
         {briefings !== null && briefings.length === 0 && (
-          <div className="state-message">Ainda sem nenhum briefing registrado — o primeiro sai às 8h.</div>
+          <div className="state-message">Ainda sem nenhum briefing registrado. Clique em "Gerar briefing agora".</div>
         )}
 
         {briefings?.map((b) => <PensamentoCard key={b.id} pensamento={b} />)}
@@ -3037,8 +3037,8 @@ function PlanoDoDia() {
     }
   }
 
-  // Os planos de verdade (gerados às 8h e às 10h15, um por par de lojas) têm
-  // itens marcáveis; a cobrança das 18h é só texto, sem itens próprios —
+  // Os planos de verdade (um por par de lojas) têm itens marcáveis; a cobrança
+  // das 18h, que existiu até 21/12/2026, era só texto, sem itens próprios —
   // pega os 2 mais recentes COM itens (um de cada grupo) pra montar a
   // checklist, os outros aparecem só no histórico abaixo.
   const itensChecklist = (planos ?? []).filter((p) => p.itens.length > 0).slice(0, 2).flatMap((p) => p.itens);
@@ -3049,9 +3049,9 @@ function PlanoDoDia() {
         <div>
           <h1>Plano do Dia</h1>
           <p className="painel-sub">
-            Às 8h (Inga Collors e Perpétua) e às 10h15 (Hangar e Catedral Impermeabilizantes), cruza tudo que os
-            outros agentes registraram nas últimas 24h de cada par de lojas e monta um plano priorizado entre elas.
-            Às 18h, cobra o que ainda ficou pendente.
+            Quando você clica em "Verificar agora", cruza tudo que os outros agentes registraram nas últimas 24h de
+            cada par de lojas (Inga Collors e Perpétua; Hangar e Catedral Impermeabilizantes) e monta um plano
+            priorizado entre elas. Não roda mais sozinho.
           </p>
         </div>
         <div className="financeiro-filtros">

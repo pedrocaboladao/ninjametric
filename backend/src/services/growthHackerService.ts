@@ -3,7 +3,7 @@ import { env } from "../config/env";
 import { pool } from "../db/pool";
 import { buscarCampanhasComTacos, construirLinhasCampanhas, DIAS_JANELA, LOJAS_AGENTE, formatRoas } from "./agenteAdsService";
 import { listarCampanhasAds } from "./adsService";
-import { agendarPorHorario, dataISOBR } from "./dateUtils";
+import { dataISOBR } from "./dateUtils";
 import { listarVendasFinanceiras } from "./financeiroService";
 import { listLojas } from "./tokenStore";
 
@@ -409,7 +409,7 @@ Uma vez por dia você olha os dados abaixo e escreve um briefing curto e forte p
     console.error("Growth Hacker (briefing): falha na rodada, tenta de novo na próxima:", err);
     await pool
       .query("INSERT INTO agente_growth_hacker_pensamentos (pensamento) VALUES ($1)", [
-        "Não consegui montar o briefing de hoje (falha ao buscar os dados ou ao analisar) — tento de novo amanhã.",
+        "Não consegui montar o briefing agora (falha ao buscar os dados ou ao analisar). Clique em \"Gerar briefing agora\" pra tentar de novo.",
       ])
       .catch((erroInsert) => console.error("Growth Hacker (briefing): falha ao registrar o aviso de erro:", erroInsert));
   }
@@ -423,16 +423,7 @@ export async function listarBriefings(limite = 14): Promise<BriefingGrowthHacker
   return rows.map((r) => ({ id: r.id, pensamento: r.pensamento, criadoEm: r.criado_em }));
 }
 
-// Horário de Brasília — 1x/dia, antes do expediente.
-const HORARIO_BRIEFING = [8];
-
-export function iniciarGrowthHacker(): void {
-  agendarPorHorario(HORARIO_BRIEFING, async () => {
-    try {
-      await gerarBriefingDiario();
-      console.log("Growth Hacker (briefing): rodada concluída.");
-    } catch (err) {
-      console.error("Erro na rodada do Growth Hacker (briefing):", err);
-    }
-  });
-}
+// Até 21/12/2026 o briefing rodava sozinho todo dia às 8h. O dono pediu pra
+// rodar só quando ele solicitar (botão "Gerar briefing agora", que chama
+// gerarBriefingDiario): quase não lia, e cada rodada é Opus com raciocínio no
+// máximo (uns US$ 0,50 por dia). O chat não depende do briefing.
