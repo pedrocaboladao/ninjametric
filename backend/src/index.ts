@@ -59,7 +59,7 @@ import { whatsappRouter } from "./routes/whatsapp";
 import { marketIntelligenceRouter } from "./routes/marketIntelligence";
 import { internalRouter } from "./routes/internal";
 import { requireAuth, requirePermissao, requireAdmin } from "./middleware/requireAuth";
-import { somenteDonoMudaNasLojasDele } from "./middleware/lojasDoDono";
+import { somenteDonoMudaNasLojasDele, QUEM_TROCA_SKU } from "./middleware/lojasDoDono";
 import { iniciarPrewarmPromocoes } from "./services/promoPrewarm";
 import { iniciarSnapshotAds } from "./services/adsService";
 import { iniciarEstimativaAfiliadoShopee } from "./services/shopeeAfiliadoEstimativaService";
@@ -180,16 +180,23 @@ app.use("/api/curva-abc", requireAuth, requirePermissao("curva_abc"), curvaAbcRo
 // A tela (SKU, título, descrição, ficha) é aberta a todo usuário logado, pela
 // loja; os comandos de script ficam só pra quem o dono liberou (ver a rota).
 // Nas 4 lojas do dono só ele grava: pros outros fica só a leitura (middleware/lojasDoDono.ts).
+// Exceção: o Hudson troca SKU nelas (um anúncio e "Vários de uma vez"), e só SKU.
 app.use(
   "/api/editar-anuncio",
   requireAuth,
-  somenteDonoMudaNasLojasDele([
-    /^\/sku\/lote\/conferir$/,
-    /^\/peso\/conferir$/,
-    /^\/precos\/espaco\/conferir$/,
-    /^\/precos\/margens$/,
-    /^\/precos\/conferir$/,
-  ]),
+  somenteDonoMudaNasLojasDele(
+    [
+      /^\/sku\/lote\/conferir$/,
+      /^\/peso\/conferir$/,
+      /^\/precos\/espaco\/conferir$/,
+      /^\/precos\/margens$/,
+      /^\/precos\/conferir$/,
+    ],
+    [
+      { metodo: "PUT", caminho: /^\/sku$/, usuarios: QUEM_TROCA_SKU },
+      { metodo: "PUT", caminho: /^\/sku\/lote$/, usuarios: QUEM_TROCA_SKU },
+    ]
+  ),
   editarAnuncioRouter
 );
 // Editor de fotos: aberto a todo usuário logado (pedido do dono), sem

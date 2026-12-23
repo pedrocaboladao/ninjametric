@@ -1,8 +1,13 @@
 import { Request, Response, NextFunction } from "express";
 
 // Regra do dono (15/12/2026): nas 4 lojas dele só ele muda alguma coisa. Pra
-// qualquer outro login (inclusive o Hudson e outros admins) fica liberada só a
-// LEITURA, sem exceção, nem pra coisa leve como trocar SKU.
+// qualquer outro login (inclusive outros admins) fica liberada só a LEITURA.
+//
+// Uma exceção só, dita por ele em 23/12/2026 ("eu quero que o hudson tenha
+// acesso as 4 contas para trocar o sku, apenas sku!"): o login do Hudson troca
+// SKU nessas lojas (QUEM_TROCA_SKU + a lista de exceções que a tela Editar
+// anúncio passa no index.ts). Preço, foto, título, peso, cor, promoção e
+// exclusão continuam só do dono.
 //
 // Vale por método: GET e HEAD passam sempre; PUT, PATCH e DELETE são sempre
 // barrados nessas lojas; POST é barrado, a não ser que o caminho esteja na lista
@@ -14,6 +19,14 @@ import { Request, Response, NextFunction } from "express";
 // acrescentar o caminho na lista de leituras dela.
 export const DONO_DAS_LOJAS = "pedroca";
 export const LOJAS_DO_DONO = [1, 2, 3, 4];
+export const QUEM_TROCA_SKU = ["hudson"];
+
+// Gravação que alguns logins podem fazer nas lojas do dono, apesar da trava.
+export interface ExcecaoDaTrava {
+  metodo: string;
+  caminho: RegExp;
+  usuarios: string[];
+}
 
 const CAMPOS_DE_LOJA = ["lojaId", "lojaDestinoId"];
 
@@ -38,7 +51,7 @@ function numerosDeLoja(req: Request): { achou: boolean; ids: number[] } {
   return { achou, ids };
 }
 
-export function somenteDonoMudaNasLojasDele(leituras: RegExp[] = []) {
+export function somenteDonoMudaNasLojasDele(leituras: RegExp[] = [], excecoes: ExcecaoDaTrava[] = []) {
   return (req: Request, res: Response, next: NextFunction) => {
     const usuario = req.usuario;
     if (!usuario || usuario.username === DONO_DAS_LOJAS) {
@@ -50,6 +63,10 @@ export function somenteDonoMudaNasLojasDele(leituras: RegExp[] = []) {
       return;
     }
     if (req.method === "POST" && leituras.some((r) => r.test(req.path))) {
+      next();
+      return;
+    }
+    if (excecoes.some((e) => e.metodo === req.method && e.caminho.test(req.path) && e.usuarios.includes(usuario.username))) {
       next();
       return;
     }
