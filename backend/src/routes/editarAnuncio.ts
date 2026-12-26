@@ -15,6 +15,7 @@ import {
 import { conferirSkusEmLote, trocarSkusEmLote } from "../services/editarSkuLoteService";
 import { conferirPesos, corrigirPesos } from "../services/editarPesoService";
 import { tirarVariacoes, adicionarVariacao, listarHistoricoVariacoes } from "../services/editarVariacoesService";
+import { conferirEstoques, mudarEstoques, listarHistoricoDeEstoque } from "../services/editarEstoqueService";
 import { editarTextosRouter } from "./editarTextos";
 import { editarPrecoRouter } from "./editarPreco";
 
@@ -215,6 +216,40 @@ editarAnuncioRouter.post("/variacoes/adicionar", async (req, res) => {
 editarAnuncioRouter.get("/variacoes/historico", async (req, res) => {
   try {
     res.json(await listarHistoricoVariacoes(lojasEfetivas(req.usuario!)));
+  } catch (err) {
+    falhou(res, err, "Falha ao carregar o histórico.");
+  }
+});
+
+// Aba Estoque (editarEstoqueService.ts): um anúncio ou vários, e cor por cor em
+// anúncio com as cores dentro. Conferir é só leitura.
+editarAnuncioRouter.post("/estoque/conferir", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  try {
+    res.json(await conferirEstoques(lojaId, req.body?.itens));
+  } catch (err) {
+    falhou(res, err, "Falha ao conferir o estoque.");
+  }
+});
+
+editarAnuncioRouter.put("/estoque", async (req, res) => {
+  const lojaId = lojaPermitida(req, res, req.body?.lojaId);
+  if (lojaId === null) return;
+  if (req.body?.confirmacao !== "MUDAR") {
+    res.status(400).json({ error: "Falta a confirmação." });
+    return;
+  }
+  try {
+    res.json(await mudarEstoques(req.usuario!, lojaId, req.body?.pedidos, req.body?.loteId));
+  } catch (err) {
+    falhou(res, err, "Falha ao mudar o estoque.");
+  }
+});
+
+editarAnuncioRouter.get("/estoque/historico", async (req, res) => {
+  try {
+    res.json(await listarHistoricoDeEstoque(lojasEfetivas(req.usuario!)));
   } catch (err) {
     falhou(res, err, "Falha ao carregar o histórico.");
   }

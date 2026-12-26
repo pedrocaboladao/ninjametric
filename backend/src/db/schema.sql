@@ -2475,6 +2475,31 @@ CREATE TABLE IF NOT EXISTS anuncio_sku_historico (
   criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Mudanças de estoque feitas pela aba Estoque do "Editar anúncio"
+-- (editarEstoqueService.ts). Uma linha por anúncio, ou por cor quando as cores
+-- ficam dentro do anúncio (variacao_id preenchido). estoque_pedido é o que a
+-- pessoa pediu; estoque_depois é o que o Mercado Livre mostrou na releitura.
+-- resultado: mudou | nao_mudou | recusado. lote_id junta o que foi gravado na
+-- mesma operação.
+CREATE TABLE IF NOT EXISTS anuncio_estoque_historico (
+  id SERIAL PRIMARY KEY,
+  loja_id INTEGER NOT NULL REFERENCES lojas(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,
+  titulo TEXT,
+  variacao_id BIGINT,
+  nome TEXT,
+  sku TEXT,
+  estoque_antes INTEGER NOT NULL,
+  estoque_pedido INTEGER NOT NULL,
+  estoque_depois INTEGER,
+  resultado TEXT NOT NULL,
+  erro TEXT,
+  lote_id TEXT,
+  usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+  usuario_nome TEXT,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Cores (variações) tiradas de dentro de um anúncio pela aba SKU do "Editar
 -- anúncio" (editarVariacoesService.ts). "retrato" é a variação inteira como o
 -- Mercado Livre devolveu, gravada ANTES do pedido: tirar não tem volta (a cor

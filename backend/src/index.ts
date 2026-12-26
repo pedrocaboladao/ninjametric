@@ -188,6 +188,7 @@ app.use(
     [
       /^\/sku\/lote\/conferir$/,
       /^\/peso\/conferir$/,
+      /^\/estoque\/conferir$/,
       /^\/precos\/espaco\/conferir$/,
       /^\/precos\/margens$/,
       /^\/precos\/conferir$/,

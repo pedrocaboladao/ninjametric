@@ -15,6 +15,7 @@ import { EditarAnuncioTextos } from "./EditarAnuncioTextos";
 import { EditarAnuncioPreco } from "./EditarAnuncioPreco";
 import { EditarAnuncioSkuLote } from "./EditarAnuncioSkuLote";
 import { EditarAnuncioPesoLote } from "./EditarAnuncioPesoLote";
+import { EditarAnuncioEstoque } from "./EditarAnuncioEstoque";
 import { EditarAnuncioFotos } from "./EditarAnuncioFotos";
 import { EditarAnuncioTirarCores } from "./EditarAnuncioTirarCores";
 import { EditarAnuncioAdicionarCor } from "./EditarAnuncioAdicionarCor";
@@ -27,7 +28,7 @@ const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL
 // Chave usada pro SKU de anúncio sem variações nos campos de edição.
 const SEM_VARIACAO = 0;
 
-type Aba = "sku" | CampoEditado | "fotos" | "preco";
+type Aba = "sku" | CampoEditado | "fotos" | "preco" | "estoque";
 
 const ABAS: { chave: Aba; nome: string }[] = [
   { chave: "sku", nome: "SKU" },
@@ -36,6 +37,7 @@ const ABAS: { chave: Aba; nome: string }[] = [
   { chave: "ficha", nome: "Ficha técnica" },
   { chave: "fotos", nome: "Fotos" },
   { chave: "preco", nome: "Preço" },
+  { chave: "estoque", nome: "Estoque" },
 ];
 
 function Miniaturas({ estado }: { estado: EstadoDasFotos }) {
@@ -97,6 +99,8 @@ export function EditarAnuncio() {
   const [precoAberto, setPrecoAberto] = useState(false);
   const [historicoPrecos, setHistoricoPrecos] = useState<HistoricoDePreco[]>([]);
   const [preencherPreco, setPreencherPreco] = useState<HistoricoDePreco | null>(null);
+  // Aba Estoque: fica montada depois de aberta, pra lista colada não se perder.
+  const [estoqueAberto, setEstoqueAberto] = useState(false);
   const [colarNoLote, setColarNoLote] = useState<{ chave: string; lojaId: number; texto: string } | null>(null);
   // Aba Fotos: mesma ideia (fica montada depois de aberta, pra não perder a arrumação).
   const [fotosAbertas, setFotosAbertas] = useState(false);
@@ -141,6 +145,8 @@ export function EditarAnuncio() {
       setPrecoAberto(true);
     } else if (nova === "fotos") {
       setFotosAbertas(true);
+    } else if (nova === "estoque") {
+      setEstoqueAberto(true);
     } else if (nova !== "sku") {
       setAbaDeTexto(nova);
       setTextosAbertos(true);
@@ -328,8 +334,8 @@ export function EditarAnuncio() {
           <span className="rp-eyebrow">Mercado Livre</span>
           <h1>Editar anúncio</h1>
           <p>
-            Troque o SKU, o título, a descrição, a ficha técnica, as fotos e o preço de um anúncio pela API oficial. Nada muda sem você
-            confirmar, e o estoque não é tocado.
+            Troque o SKU, o título, a descrição, a ficha técnica, as fotos, o preço e o estoque de um anúncio pela API oficial. Nada muda sem
+            você confirmar, e cada aba só mexe no que é dela.
           </p>
         </div>
       </header>
@@ -383,7 +389,7 @@ export function EditarAnuncio() {
       )}
       {aviso && aba === "sku" && <div className="rp-faixa rp-faixa-ok">{aviso}</div>}
       {ocupado && <div className="rp-vazio">Aguarde…</div>}
-      {!anuncio && !ocupado && !erro && aba !== "preco" && !(aba === "sku" && (skuEmLote || pesoEmLote)) && <div className="rp-vazio">Escolha a loja e busque um anúncio para começar.</div>}
+      {!anuncio && !ocupado && !erro && aba !== "preco" && aba !== "estoque" && !(aba === "sku" && (skuEmLote || pesoEmLote)) && <div className="rp-vazio">Escolha a loja e busque um anúncio para começar.</div>}
 
       {aba === "sku" && (
         <div className="rp-filtros" role="tablist" aria-label="Quantos anúncios">
@@ -435,6 +441,21 @@ export function EditarAnuncio() {
         </div>
       )}
 
+      {estoqueAberto && (
+        <div style={aba === "estoque" ? undefined : { display: "none" }}>
+          {lojaId === "" ? (
+            <div className="rp-vazio">Escolha a loja ali em cima para mudar o estoque.</div>
+          ) : (
+            <EditarAnuncioEstoque
+              key={lojaId}
+              lojaId={lojaId}
+              lojaNome={lojas.find((l) => l.id === lojaId)?.nome ?? ""}
+              anuncioBuscado={anuncio && anuncio.lojaId === lojaId ? anuncio.itemId : null}
+            />
+          )}
+        </div>
+      )}
+
       {anuncio && fotosAbertas && (
         <div className="ea-textos" style={aba === "fotos" ? undefined : { display: "none" }}>
           <EditarAnuncioFotos
@@ -449,7 +470,7 @@ export function EditarAnuncio() {
       )}
 
       {anuncio && textosAbertos && (
-        <div className="ea-textos" style={aba === "sku" || aba === "preco" || aba === "fotos" ? { display: "none" } : undefined}>
+        <div className="ea-textos" style={aba === "sku" || aba === "preco" || aba === "fotos" || aba === "estoque" ? { display: "none" } : undefined}>
           <EditarAnuncioTextos
             key={`${anuncio.lojaId}-${anuncio.itemId}-${busca}`}
             lojaId={anuncio.lojaId}
@@ -679,7 +700,7 @@ export function EditarAnuncio() {
         </div>
       )}
 
-      {aba !== "sku" && aba !== "preco" && aba !== "fotos" && lotesDeTextos.length > 0 && (
+      {aba !== "sku" && aba !== "preco" && aba !== "fotos" && aba !== "estoque" && lotesDeTextos.length > 0 && (
         <div className="rp-cartao ea-rolagem">
           <strong>Últimas trocas de título, descrição e ficha</strong>
           <table className="ea-historico">
