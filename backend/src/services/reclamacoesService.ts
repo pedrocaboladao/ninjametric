@@ -407,7 +407,8 @@ async function completar(lojaId: number, r: Reclamacao): Promise<void> {
     );
   }
 
-  {
+  // Quem já chegou com a reputação lida (a aba das afetadas) não lê de novo.
+  if (!r.reputacao) {
     tarefas.push(
       ler<Record<string, unknown>>(lojaId, `${BASE}/${r.id}/affects-reputation`)
         .then((data) => {
@@ -657,4 +658,119 @@ export async function lerReclamacao(lojaId: number, claimId: string): Promise<De
     avisos: [...reclamacao.avisos, ...avisos],
     cru,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Vendas que estão pesando na reputação. O Mercado Livre conta as vendas dos
+// últimos 60 dias que tiveram reclamação (abertas E fechadas): é o número da
+// tela de reputação dele ("São 24 das suas vendas"), bem maior que o de
+// abertas. Aqui a lista é montada reclamação por reclamação, pra dar pra pedir
+// a análise de cada uma.
+
+const DIAS_DA_REPUTACAO = 60;
+// A conta do Mercado Livre é pela data da venda e a reclamação nasce depois:
+// lê um pouco além dos 60 dias pra não perder ninguém na beirada.
+const DIAS_DE_FOLGA = 20;
+const PAGINAS_DE_FECHADAS = 15;
+
+export interface VendasAfetadas {
+  // O número oficial, da reputação da conta (`/users/{id}`).
+  oficial: { quantas: number | null; taxa: number | null; periodo: string | null } | null;
+  reclamacoes: Reclamacao[];
+  // Quantas reclamações do período foram conferidas, e desde quando.
+  conferidas: number;
+  desde: string;
+  // false quando a leitura parou antes de chegar ao começo do período.
+  completa: boolean;
+  avisos: string[];
+}
+
+async function paginaDeReclamacoes(lojaId: number, status: string, offset: number): Promise<{ total: number | null; lote: MlClaim[] }> {
+  const pagina = await ler<{ paging?: { total?: unknown }; data?: unknown }>(lojaId, `${BASE}/search`, { status, offset, limit: POR_PAGINA });
+  return { total: numero(pagina?.paging?.total), lote: Array.isArray(pagina?.data) ? (pagina.data as MlClaim[]) : [] };
+}
+
+export async function listarAfetadas(lojaId: number): Promise<VendasAfetadas> {
+  const mlUserId = await lojaDoTeste(lojaId);
+  const corte = Date.now() - (DIAS_DA_REPUTACAO + DIAS_DE_FOLGA) * 24 * 60 * 60 * 1000;
+  const avisos: string[] = [];
+  let completa = true;
+
+  let oficial: VendasAfetadas["oficial"] = null;
+  if (mlUserId !== null) {
+    try {
+      const conta = await ler<{ seller_reputation?: { metrics?: { claims?: { rate?: unknown; value?: unknown; period?: unknown } } } }>(
+        lojaId,
+        `${ML}/users/${mlUserId}`
+      );
+      const m = conta?.seller_reputation?.metrics?.claims;
+      if (m) oficial = { quantas: numero(m.value), taxa: numero(m.rate), periodo: texto(m.period) };
+    } catch (err) {
+      avisos.push(`Não li o número oficial da reputação (${mensagemDoMl(err)}).`);
+    }
+  }
+
+  const claims: MlClaim[] = [];
+  try {
+    // Abertas: todas (são poucas).
+    for (let offset = 0; offset < MAXIMO_NA_LISTA; offset += POR_PAGINA) {
+      const { total, lote } = await paginaDeReclamacoes(lojaId, "opened", offset);
+      claims.push(...lote);
+      if (lote.length < POR_PAGINA || (total !== null && offset + lote.length >= total)) break;
+    }
+
+    // Fechadas: a busca devolve as mais antigas primeiro, então anda de trás pra
+    // frente a partir da última página, até passar do começo do período.
+    const primeira = await paginaDeReclamacoes(lojaId, "closed", 0);
+    const total = primeira.total ?? primeira.lote.length;
+    let fim = total;
+    let paginas = 0;
+    while (fim > 0) {
+      if (paginas >= PAGINAS_DE_FECHADAS) {
+        completa = false;
+        avisos.push("A loja tem reclamações demais no período: a lista pode estar incompleta.");
+        break;
+      }
+      const offset = Math.max(0, fim - POR_PAGINA);
+      const lote = offset === 0 ? primeira.lote.slice(0, fim) : (await paginaDeReclamacoes(lojaId, "closed", offset)).lote;
+      paginas++;
+      if (lote.length === 0) break;
+      const doPeriodo = lote.filter((c) => {
+        const criada = Date.parse(String(c.date_created ?? ""));
+        return Number.isNaN(criada) || criada >= corte;
+      });
+      claims.push(...doPeriodo);
+      // Página inteira fora do período: daqui pra trás é tudo mais antigo.
+      if (doPeriodo.length === 0) break;
+      fim = offset;
+    }
+  } catch (err) {
+    if (axios.isAxiosError(err) && err.response?.status === 403) {
+      throw new Error(`O Mercado Livre recusou a leitura das reclamações dessa loja (${mensagemDoMl(err)}).`);
+    }
+    throw new Error(`Não consegui ler as reclamações no Mercado Livre (${mensagemDoMl(err)}).`);
+  }
+
+  const vistas = new Set<string>();
+  const candidatas = claims
+    .map((c) => resumir(c, mlUserId))
+    .filter((r) => r.id && !vistas.has(r.id) && vistas.add(r.id));
+
+  // Primeiro só a reputação de cada uma (uma leitura); o resto (venda, motivo,
+  // resumo) só de quem pesa.
+  let semLeitura = 0;
+  await emLevas(candidatas, async (r) => {
+    try {
+      r.reputacao = paraReputacao(await ler<Record<string, unknown>>(lojaId, `${BASE}/${r.id}/affects-reputation`));
+    } catch {
+      semLeitura++;
+    }
+  });
+  if (semLeitura > 0) avisos.push(`Em ${semLeitura} reclamações não deu pra ler se pesam na reputação.`);
+
+  const afetadas = candidatas.filter((r) => r.reputacao?.situacao === "affected");
+  await emLevas(afetadas, (r) => completar(lojaId, r));
+  afetadas.sort((a, b) => Date.parse(b.abertaEm ?? "") - Date.parse(a.abertaEm ?? ""));
+
+  return { oficial, reclamacoes: afetadas, conferidas: candidatas.length, desde: new Date(corte).toISOString(), completa, avisos };
 }

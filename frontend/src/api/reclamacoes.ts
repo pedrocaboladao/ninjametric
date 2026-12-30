@@ -3,6 +3,18 @@ const BASE = `${API_BASE}/api/reclamacoes`;
 
 export type Situacao = "abertas" | "fechadas";
 
+// As abas da tela: as duas situações e a lista das que pesam na reputação.
+export type Aba = Situacao | "afetadas";
+
+export interface VendasAfetadas {
+  oficial: { quantas: number | null; taxa: number | null; periodo: string | null } | null;
+  reclamacoes: Reclamacao[];
+  conferidas: number;
+  desde: string;
+  completa: boolean;
+  avisos: string[];
+}
+
 export interface AcaoDaLoja {
   codigo: string;
   nome: string;
@@ -101,4 +113,9 @@ export async function fetchReclamacoes(lojaId: number, situacao: Situacao): Prom
 
 export async function fetchReclamacao(lojaId: number, id: string): Promise<DetalheDaReclamacao> {
   return tratar(await fetch(`${BASE}/${encodeURIComponent(id)}?lojaId=${lojaId}`, { credentials: "include" }));
+}
+
+// Vendas dos últimos 60 dias que pesam na reputação, abertas e fechadas.
+export async function fetchAfetadas(lojaId: number): Promise<VendasAfetadas> {
+  return tratar(await fetch(`${BASE}/afetadas?lojaId=${lojaId}`, { credentials: "include" }));
 }

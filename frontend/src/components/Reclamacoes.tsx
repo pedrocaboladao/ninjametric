@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchLojas, type Loja } from "../api/lojas";
 import {
+  fetchAfetadas,
   fetchLojasDasReclamacoes,
   fetchReclamacao,
   fetchReclamacoes,
@@ -8,7 +9,7 @@ import {
   type ListaDeReclamacoes,
   type Reclamacao,
   type Reputacao,
-  type Situacao,
+  type Aba,
 } from "../api/reclamacoes";
 import "./Repricing.css";
 import "./Reclamacoes.css";
@@ -39,7 +40,16 @@ interface Leitura {
   notas: string[];
   // Loja que não respondeu: o resto da lista vale, e ela aparece avisada.
   falhas: string[];
-  porLoja: Array<{ lojaId: number; nome: string; total: number; daLoja: number; afetam: number }>;
+  porLoja: Array<{
+    lojaId: number;
+    nome: string;
+    total: number;
+    daLoja: number;
+    afetam: number;
+    // Só na aba das afetadas: o número oficial da reputação e quantas foram conferidas.
+    oficial: { quantas: number | null; taxa: number | null } | null;
+    conferidas: number;
+  }>;
 }
 
 const instante = (v: string | null, vazio: number) => (v && !Number.isNaN(Date.parse(v)) ? Date.parse(v) : vazio);
@@ -193,7 +203,7 @@ function Detalhe({ lojaId, id }: { lojaId: number; id: string }) {
 export function Reclamacoes() {
   const [lojas, setLojas] = useState<Loja[]>([]);
   const [lojaId, setLojaId] = useState<number | "todas" | null>(null);
-  const [situacao, setSituacao] = useState<Situacao>("abertas");
+  const [situacao, setSituacao] = useState<Aba>("abertas");
   const [lista, setLista] = useState<Leitura | null>(null);
   const [lidaEm, setLidaEm] = useState<number | null>(null);
   const [carregando, setCarregando] = useState(false);
@@ -221,13 +231,26 @@ export function Reclamacoes() {
   // Cada leitura leva um número: resposta de um pedido antigo é descartada.
   // "todas" lê as lojas ao mesmo tempo e junta; loja que falha não derruba as outras.
   const carregar = useCallback(
-    async (alvo: number | "todas", qual: Situacao) => {
+    async (alvo: number | "todas", qual: Aba) => {
       const meu = ++pedido.current;
       const alvos = alvo === "todas" ? lojas : lojas.filter((l) => l.id === alvo);
       setCarregando(true);
       setErro(null);
       setAberta(null);
-      const respostas = await Promise.allSettled(alvos.map((l) => fetchReclamacoes(l.id, qual)));
+      const respostas = await Promise.allSettled(
+        alvos.map(async (l): Promise<ListaDeReclamacoes & { oficial: Leitura["porLoja"][number]["oficial"]; conferidas: number }> => {
+          if (qual !== "afetadas") return { ...(await fetchReclamacoes(l.id, qual)), oficial: null, conferidas: 0 };
+          const a = await fetchAfetadas(l.id);
+          return {
+            total: a.reclamacoes.length,
+            reclamacoes: a.reclamacoes,
+            cortada: !a.completa,
+            nota: a.avisos.length > 0 ? a.avisos.join(" ") : null,
+            oficial: a.oficial ? { quantas: a.oficial.quantas, taxa: a.oficial.taxa } : null,
+            conferidas: a.conferidas,
+          };
+        })
+      );
       if (meu !== pedido.current) return;
 
       const leitura: Leitura = { total: 0, reclamacoes: [], cortada: false, notas: [], falhas: [], porLoja: [] };
@@ -237,7 +260,7 @@ export function Reclamacoes() {
           leitura.falhas.push(`${loja.nome}: ${r.reason instanceof Error ? r.reason.message : "falha na leitura"}`);
           return;
         }
-        const daLoja: ListaDeReclamacoes = r.value;
+        const daLoja = r.value;
         leitura.total += daLoja.total;
         leitura.cortada = leitura.cortada || daLoja.cortada;
         if (daLoja.nota) leitura.notas.push(`${loja.nome}: ${daLoja.nota}`);
@@ -249,13 +272,17 @@ export function Reclamacoes() {
           total: daLoja.total,
           daLoja: linhas.filter(vezDaLoja).length,
           afetam: linhas.filter((x) => x.reputacao?.situacao === "affected").length,
+          oficial: daLoja.oficial,
+          conferidas: daLoja.conferidas,
         });
       });
       // Abertas: prazo mais apertado primeiro. Fechadas: a mais recente primeiro.
       leitura.reclamacoes.sort((a, b) =>
         qual === "abertas"
           ? instante(a.prazo, Number.MAX_SAFE_INTEGER) - instante(b.prazo, Number.MAX_SAFE_INTEGER) || instante(b.abertaEm, 0) - instante(a.abertaEm, 0)
-          : instante(b.atualizadaEm, 0) - instante(a.atualizadaEm, 0)
+          : qual === "fechadas"
+            ? instante(b.atualizadaEm, 0) - instante(a.atualizadaEm, 0)
+            : instante(b.abertaEm, 0) - instante(a.abertaEm, 0)
       );
 
       if (alvos.length > 0 && leitura.falhas.length === alvos.length) {
@@ -334,6 +361,9 @@ export function Reclamacoes() {
         <button type="button" role="tab" className={situacao === "fechadas" ? "rp-aba-ativa" : ""} onClick={() => setSituacao("fechadas")}>
           Últimas fechadas
         </button>
+        <button type="button" role="tab" className={situacao === "afetadas" ? "rp-aba-ativa" : ""} onClick={() => setSituacao("afetadas")}>
+          Pesando na reputação
+        </button>
       </nav>
 
       {erro && (
@@ -342,7 +372,13 @@ export function Reclamacoes() {
         </div>
       )}
 
-      {carregando && !lista && <div className="rp-vazio">Lendo as reclamações no Mercado Livre…</div>}
+      {carregando && !lista && (
+        <div className="rp-vazio">
+          {situacao === "afetadas"
+            ? "Conferindo as reclamações dos últimos 60 dias, uma por uma… leva até um minuto."
+            : "Lendo as reclamações no Mercado Livre…"}
+        </div>
+      )}
 
       {lista && situacao === "abertas" && (
         <div className="rp-tiles">
@@ -388,6 +424,40 @@ export function Reclamacoes() {
         </div>
       )}
 
+      {lista && situacao === "afetadas" && (
+        <>
+          <div className="rc-por-loja">
+            {lista.porLoja.map((l) => (
+              <button
+                type="button"
+                key={l.lojaId}
+                className="rc-loja"
+                onClick={() => setLojaId(l.lojaId)}
+                title="Ver só essa loja"
+                disabled={!todas}
+              >
+                <strong>{l.nome}</strong>
+                <span>
+                  Mercado Livre conta{" "}
+                  <b>
+                    {l.oficial?.quantas ?? "—"} {l.oficial?.quantas === 1 ? "venda" : "vendas"}
+                  </b>
+                  {l.oficial?.taxa != null && <> ({(l.oficial.taxa * 100).toFixed(2).replace(".", ",")}%)</>}
+                </span>
+                <span>
+                  Achadas aqui: <b>{l.afetam}</b>, em {l.conferidas} reclamações conferidas
+                </span>
+              </button>
+            ))}
+          </div>
+          <p className="rp-mudo rc-nota">
+            O número do Mercado Livre é o das vendas dos últimos 60 dias com reclamação contando na reputação, abertas e fechadas. A
+            lista abaixo é cada uma delas, com o número da venda, pra pedir a análise no site do Mercado Livre. Pode haver diferença
+            pequena: ele conta por venda e pela data da venda.
+          </p>
+        </>
+      )}
+
       {lista && lista.falhas.length > 0 && (
         <div className="rp-faixa rp-faixa-erro" role="alert">
           <div>
@@ -410,6 +480,10 @@ export function Reclamacoes() {
             <strong>{numeros.afetam}</strong>
           </div>
         </div>
+      )}
+
+      {lista && lista.cortada && situacao === "afetadas" && (
+        <div className="rp-faixa rp-faixa-aviso">A leitura parou antes de cobrir os 60 dias em alguma loja: a lista pode estar incompleta.</div>
       )}
 
       {lista && lista.cortada && situacao === "abertas" && (
@@ -438,7 +512,9 @@ export function Reclamacoes() {
             ? todas
               ? "Nenhuma reclamação aberta nas lojas agora."
               : "Nenhuma reclamação aberta nessa loja agora."
-            : "Nenhuma reclamação fechada veio na leitura."}
+            : situacao === "afetadas"
+              ? "Nenhuma reclamação pesando na reputação nos últimos 60 dias."
+              : "Nenhuma reclamação fechada veio na leitura."}
         </div>
       )}
 
@@ -448,10 +524,12 @@ export function Reclamacoes() {
             <table className="rp-tabela rc-tabela">
               <thead>
                 <tr>
-                  <th>{situacao === "abertas" ? "Prazo" : "Fechada em"}</th>
+                  <th>{situacao === "abertas" ? "Prazo" : situacao === "fechadas" ? "Fechada em" : "Aberta em"}</th>
                   <th>Reclamação</th>
                   <th>Venda</th>
-                  <th>{situacao === "abertas" ? "O que o Mercado Livre espera da loja" : "Como terminou"}</th>
+                  <th>
+                    {situacao === "abertas" ? "O que o Mercado Livre espera da loja" : situacao === "fechadas" ? "Como terminou" : "Situação"}
+                  </th>
                   <th>Reputação</th>
                   <th />
                 </tr>
@@ -497,7 +575,7 @@ function Linha({
 }: {
   r: ReclamacaoDaLoja;
   agora: number;
-  situacao: Situacao;
+  situacao: Aba;
   mostrarLoja: boolean;
   aberta: boolean;
   abrir: () => void;
@@ -515,7 +593,7 @@ function Linha({
             {r.prazo && <span className="rp-mudo">{quando(r.prazo)}</span>}
           </div>
         ) : (
-          <span>{quando(r.atualizadaEm)}</span>
+          <span>{quando(situacao === "fechadas" ? r.atualizadaEm : r.abertaEm)}</span>
         )}
       </td>
       <td>
@@ -544,6 +622,7 @@ function Linha({
               {p.sku && <span className="rp-mudo"> · {p.sku}</span>}
             </span>
           ))}
+          {r.recurso === "order" && r.recursoId && r.produtos.length > 0 && <span className="rp-mudo">Venda nº {r.recursoId}</span>}
           {(r.comprador || r.totalDaVenda !== null) && (
             <span className="rp-mudo">
               {r.comprador}
@@ -556,6 +635,11 @@ function Linha({
       <td>
         {situacao === "fechadas" ? (
           <span>{r.desfecho ?? "—"}</span>
+        ) : situacao === "afetadas" ? (
+          <div className="rp-celula-dupla">
+            <Selo tom={r.situacao === "opened" ? "alerta" : "neutro"}>{r.situacao === "opened" ? "Aberta" : "Fechada"}</Selo>
+            <span>{r.situacao === "opened" ? (r.resumo ?? r.etapaNome) : (r.desfecho ?? "—")}</span>
+          </div>
         ) : (
           <div className="rp-celula-dupla">
             {(daLoja || r.vezNome) && (

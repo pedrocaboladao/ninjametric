@@ -3,6 +3,7 @@ import {
   DONO_DAS_RECLAMACOES,
   LOJAS_RECLAMACOES,
   lerReclamacao,
+  listarAfetadas,
   listarReclamacoes,
   type Situacao,
 } from "../services/reclamacoesService";
@@ -46,6 +47,18 @@ reclamacoesRouter.get("/", async (req, res) => {
     res.json(await listarReclamacoes(lojaId, situacao));
   } catch (err) {
     falhou(res, err, "Falha ao listar as reclamações.");
+  }
+});
+
+// As vendas dos últimos 60 dias que estão pesando na reputação (abertas e
+// fechadas) e o número oficial do Mercado Livre. Antes de "/:id".
+reclamacoesRouter.get("/afetadas", async (req, res) => {
+  const lojaId = lojaDoPedido(req, res);
+  if (lojaId === null) return;
+  try {
+    res.json(await listarAfetadas(lojaId));
+  } catch (err) {
+    falhou(res, err, "Falha ao listar as vendas afetadas.");
   }
 });
 
