@@ -683,6 +683,9 @@ export interface VendasAfetadas {
     periodo: string | null;
     quantasReais: number | null;
     taxaReal: number | null;
+    // Reputação protegida: até essa data o Mercado Livre não conta as reclamações
+    // (mostra zero); quando acaba, passa a valer o número de verdade.
+    protegidaAte: string | null;
   } | null;
   // A reputação da conta como veio, pra conferir com a tela do Mercado Livre.
   oficialCru: unknown;
@@ -714,6 +717,7 @@ export async function listarAfetadas(lojaId: number): Promise<VendasAfetadas> {
     try {
       const conta = await ler<{
         seller_reputation?: {
+          protection_end_date?: unknown;
           metrics?: { claims?: { rate?: unknown; value?: unknown; period?: unknown; excluded?: { real_value?: unknown; real_rate?: unknown } } };
         };
       }>(
@@ -729,6 +733,7 @@ export async function listarAfetadas(lojaId: number): Promise<VendasAfetadas> {
           periodo: texto(m.period),
           quantasReais: numero(m.excluded?.real_value),
           taxaReal: numero(m.excluded?.real_rate),
+          protegidaAte: texto(conta?.seller_reputation?.protection_end_date),
         };
       }
     } catch (err) {

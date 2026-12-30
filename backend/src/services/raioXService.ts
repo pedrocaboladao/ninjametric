@@ -198,6 +198,9 @@ async function lerReputacao(lojaId: number, mlUserId: number | string): Promise<
     rate?: number;
     value?: number;
     completed?: number;
+    // Conta com a reputação protegida: rate e value vêm zerados e o número de
+    // verdade fica aqui (medido na Catedral em 30/12/2026: 0 contra 24).
+    excluded?: { real_rate?: number; real_value?: number };
   }
   const conta = await lerComRepeticao<{
     seller_reputation?: {
@@ -207,7 +210,7 @@ async function lerReputacao(lojaId: number, mlUserId: number | string): Promise<
     };
   }>(`${ML_API}/users/${mlUserId}`, headers, {});
   const rep = conta.seller_reputation ?? {};
-  const medida = (m: Medida | undefined) => ({ taxa: m?.rate ?? 0, quantas: m?.value ?? 0 });
+  const medida = (m: Medida | undefined) => ({ taxa: m?.excluded?.real_rate ?? m?.rate ?? 0, quantas: m?.excluded?.real_value ?? m?.value ?? 0 });
 
   // As duas leituras de perguntas são um extra: se falharem, a reputação sai sem elas.
   let perguntasSemResposta: number | null = null;

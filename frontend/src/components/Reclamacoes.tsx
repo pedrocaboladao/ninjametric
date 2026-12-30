@@ -47,7 +47,7 @@ interface Leitura {
     daLoja: number;
     afetam: number;
     // Só na aba das afetadas: o número oficial da reputação e quantas foram conferidas.
-    oficial: { quantas: number | null; taxa: number | null } | null;
+    oficial: { quantas: number | null; taxa: number | null; protegidaAte: string | null } | null;
     conferidas: number;
   }>;
 }
@@ -248,7 +248,11 @@ export function Reclamacoes() {
             nota: a.avisos.length > 0 ? a.avisos.join(" ") : null,
             // Quando o número vem zerado e o de verdade está guardado à parte, vale o de verdade.
             oficial: a.oficial
-              ? { quantas: a.oficial.quantasReais ?? a.oficial.quantas, taxa: a.oficial.taxaReal ?? a.oficial.taxa }
+              ? {
+                  quantas: a.oficial.quantasReais ?? a.oficial.quantas,
+                  taxa: a.oficial.taxaReal ?? a.oficial.taxa,
+                  protegidaAte: a.oficial.quantasReais !== null ? a.oficial.protegidaAte : null,
+                }
               : null,
             conferidas: a.conferidas,
           };
@@ -450,6 +454,9 @@ export function Reclamacoes() {
                 <span>
                   Achadas aqui: <b>{l.afetam}</b>, em {l.conferidas} reclamações conferidas
                 </span>
+                {l.oficial?.protegidaAte && (
+                  <span className="rp-texto-ruim">Reputação protegida até {quando(l.oficial.protegidaAte)}: depois disso esse número passa a contar</span>
+                )}
               </button>
             ))}
           </div>
