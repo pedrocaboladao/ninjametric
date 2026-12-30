@@ -246,7 +246,10 @@ export function Reclamacoes() {
             reclamacoes: a.reclamacoes,
             cortada: !a.completa,
             nota: a.avisos.length > 0 ? a.avisos.join(" ") : null,
-            oficial: a.oficial ? { quantas: a.oficial.quantas, taxa: a.oficial.taxa } : null,
+            // Quando o número vem zerado e o de verdade está guardado à parte, vale o de verdade.
+            oficial: a.oficial
+              ? { quantas: a.oficial.quantasReais ?? a.oficial.quantas, taxa: a.oficial.taxaReal ?? a.oficial.taxa }
+              : null,
             conferidas: a.conferidas,
           };
         })

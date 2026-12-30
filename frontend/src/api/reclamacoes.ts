@@ -7,7 +7,7 @@ export type Situacao = "abertas" | "fechadas";
 export type Aba = Situacao | "afetadas";
 
 export interface VendasAfetadas {
-  oficial: { quantas: number | null; taxa: number | null; periodo: string | null } | null;
+  oficial: { quantas: number | null; taxa: number | null; periodo: string | null; quantasReais: number | null; taxaReal: number | null } | null;
   reclamacoes: Reclamacao[];
   conferidas: number;
   desde: string;

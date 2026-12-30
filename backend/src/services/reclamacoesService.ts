@@ -675,7 +675,19 @@ const PAGINAS_DE_FECHADAS = 15;
 
 export interface VendasAfetadas {
   // O número oficial, da reputação da conta (`/users/{id}`).
-  oficial: { quantas: number | null; taxa: number | null; periodo: string | null } | null;
+  // `quantasReais`/`taxaReal` vêm de `excluded.real_value`/`real_rate`, quando o
+  // Mercado Livre devolve o número zerado e guarda o de verdade ali.
+  oficial: {
+    quantas: number | null;
+    taxa: number | null;
+    periodo: string | null;
+    quantasReais: number | null;
+    taxaReal: number | null;
+  } | null;
+  // A reputação da conta como veio, pra conferir com a tela do Mercado Livre.
+  oficialCru: unknown;
+  // Como ficaram todas as reclamações conferidas: affected, not_affected...
+  porSituacao: Record<string, number>;
   reclamacoes: Reclamacao[];
   // Quantas reclamações do período foram conferidas, e desde quando.
   conferidas: number;
@@ -697,14 +709,28 @@ export async function listarAfetadas(lojaId: number): Promise<VendasAfetadas> {
   let completa = true;
 
   let oficial: VendasAfetadas["oficial"] = null;
+  let oficialCru: unknown = null;
   if (mlUserId !== null) {
     try {
-      const conta = await ler<{ seller_reputation?: { metrics?: { claims?: { rate?: unknown; value?: unknown; period?: unknown } } } }>(
+      const conta = await ler<{
+        seller_reputation?: {
+          metrics?: { claims?: { rate?: unknown; value?: unknown; period?: unknown; excluded?: { real_value?: unknown; real_rate?: unknown } } };
+        };
+      }>(
         lojaId,
         `${ML}/users/${mlUserId}`
       );
       const m = conta?.seller_reputation?.metrics?.claims;
-      if (m) oficial = { quantas: numero(m.value), taxa: numero(m.rate), periodo: texto(m.period) };
+      oficialCru = conta?.seller_reputation ?? null;
+      if (m) {
+        oficial = {
+          quantas: numero(m.value),
+          taxa: numero(m.rate),
+          periodo: texto(m.period),
+          quantasReais: numero(m.excluded?.real_value),
+          taxaReal: numero(m.excluded?.real_rate),
+        };
+      }
     } catch (err) {
       avisos.push(`Não li o número oficial da reputação (${mensagemDoMl(err)}).`);
     }
@@ -768,9 +794,15 @@ export async function listarAfetadas(lojaId: number): Promise<VendasAfetadas> {
   });
   if (semLeitura > 0) avisos.push(`Em ${semLeitura} reclamações não deu pra ler se pesam na reputação.`);
 
+  const porSituacao: Record<string, number> = {};
+  for (const r of candidatas) {
+    const chave = `${r.situacao === "opened" ? "aberta" : "fechada"}: ${r.reputacao?.situacao ?? "não lida"}`;
+    porSituacao[chave] = (porSituacao[chave] ?? 0) + 1;
+  }
+
   const afetadas = candidatas.filter((r) => r.reputacao?.situacao === "affected");
   await emLevas(afetadas, (r) => completar(lojaId, r));
   afetadas.sort((a, b) => Date.parse(b.abertaEm ?? "") - Date.parse(a.abertaEm ?? ""));
 
-  return { oficial, reclamacoes: afetadas, conferidas: candidatas.length, desde: new Date(corte).toISOString(), completa, avisos };
+  return { oficial, oficialCru, porSituacao, reclamacoes: afetadas, conferidas: candidatas.length, desde: new Date(corte).toISOString(), completa, avisos };
 }
