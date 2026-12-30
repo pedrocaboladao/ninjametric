@@ -11,7 +11,7 @@ import { comRetentativa } from "./mercadoLivreApi";
 // mais lojas ou mais gente é nestas duas constantes (e em podeVerReclamacoes,
 // no frontend).
 export const DONO_DAS_RECLAMACOES = "pedroca";
-export const LOJAS_RECLAMACOES = [4];
+export const LOJAS_RECLAMACOES = [2];
 
 // A documentação do Mercado Livre recusa leitura automática (403), então os
 // caminhos e os nomes de campo abaixo vêm do que se conhece da API e dos
