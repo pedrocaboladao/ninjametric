@@ -31,7 +31,7 @@ import {
   IconRefresh,
 } from "./icons";
 import type { Usuario } from "../types/usuarios";
-import { temPermissao, temLojaLiberada, podeExcluirAnuncios, podeVerRaioX, podeVerCatalogos } from "../constants/modulos";
+import { temPermissao, temLojaLiberada, podeExcluirAnuncios, podeVerRaioX, podeVerCatalogos, podeVerReclamacoes } from "../constants/modulos";
 
 export type View =
   | "dashboard"
@@ -40,6 +40,7 @@ export type View =
   | "editar_anuncio"
   | "revisar_anuncios"
   | "raio_x"
+  | "reclamacoes"
   | "catalogos"
   | "excluir_anuncios"
   | "produtos"
@@ -536,6 +537,15 @@ export function Sidebar({ view, onChangeView, perguntasPendentes, mensagensNaoLi
                   >
                     <IconTag size={16} />
                     <span>Catálogos</span>
+                  </button>
+                )}
+                {podeVerReclamacoes(usuario) && (
+                  <button
+                    className={`sidebar-item ${view === "reclamacoes" ? "sidebar-item-ativo" : ""}`}
+                    onClick={() => trocarView("reclamacoes")}
+                  >
+                    <IconQuestion size={16} />
+                    <span>Reclamações</span>
                   </button>
                 )}
                 {podePerguntas && (

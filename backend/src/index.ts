@@ -52,6 +52,7 @@ import { excluirAnunciosRouter } from "./routes/excluirAnuncios";
 import { revisarAnunciosRouter } from "./routes/revisarAnuncios";
 import { raioXRouter } from "./routes/raioX";
 import { catalogosRouter } from "./routes/catalogos";
+import { reclamacoesRouter } from "./routes/reclamacoes";
 import { iniciarRaioX } from "./services/raioXService";
 import { centralPromocoesRouter } from "./routes/centralPromocoes";
 import { agentesRouter } from "./routes/agentes";
@@ -207,6 +208,7 @@ app.use("/api/excluir-anuncios", requireAuth, somenteDonoMudaNasLojasDele([/^\/d
 app.use("/api/revisar-anuncios", requireAuth, somenteDonoMudaNasLojasDele([/^\/moderados$/]), revisarAnunciosRouter); // quem tem loja; a rota confere a loja de cada pedido
 app.use("/api/raio-x", requireAuth, raioXRouter); // só leitura; por enquanto só o login do dono (conferido na rota)
 app.use("/api/catalogos", requireAuth, catalogosRouter); // entrar em página de catálogo com anúncio novo; só o login do dono (conferido na rota)
+app.use("/api/reclamacoes", requireAuth, reclamacoesRouter); // reclamações do Mercado Livre, só leitura; em teste, só o login do dono (conferido na rota)
 // Admin-only (mesmo padrão de /api/usuarios) — não é módulo comum, não
 // aparece como checkbox liberável pra equipe.
 app.use("/api/agentes", requireAuth, requireAdmin, agentesRouter);

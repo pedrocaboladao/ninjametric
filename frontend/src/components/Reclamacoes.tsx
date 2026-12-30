@@ -1,0 +1,451 @@
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { fetchLojas, type Loja } from "../api/lojas";
+import {
+  fetchLojasDasReclamacoes,
+  fetchReclamacao,
+  fetchReclamacoes,
+  type DetalheDaReclamacao,
+  type ListaDeReclamacoes,
+  type Reclamacao,
+  type Reputacao,
+  type Situacao,
+} from "../api/reclamacoes";
+import "./Repricing.css";
+import "./Reclamacoes.css";
+
+// Reclamações do Mercado Livre — etapa 1, só leitura: o que está aberto, o
+// prazo, o que o Mercado Livre espera da loja e se pesa na reputação. Responder,
+// devolver dinheiro e mediação ficam pras etapas seguintes. Em teste: só o dono,
+// numa loja só.
+
+const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+const dataHora = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const HORA = 60 * 60 * 1000;
+
+function quando(iso: string | null): string {
+  if (!iso || Number.isNaN(Date.parse(iso))) return "—";
+  return dataHora.format(new Date(iso));
+}
+
+type Tom = "bom" | "ruim" | "alerta" | "neutro";
+
+const SITUACAO_DO_PEDIDO: Record<string, string> = {
+  pending: "esperando o outro lado aceitar",
+  accepted: "aceito",
+  rejected: "recusado",
+};
+
+// A que a reclamação está ligada, quando a venda não pôde ser lida.
+const RECURSO: Record<string, string> = {
+  order: "Venda",
+  shipment: "Envio",
+  payment: "Pagamento",
+  purchase: "Compra",
+};
+
+// "vence em 5 h", "venceu há 2 dias": o prazo em palavras, e o tom da urgência.
+function prazoEmPalavras(iso: string | null, agora: number): { texto: string; tom: Tom } {
+  if (!iso || Number.isNaN(Date.parse(iso))) return { texto: "Sem prazo", tom: "neutro" };
+  const falta = Date.parse(iso) - agora;
+  const horas = Math.abs(falta) / HORA;
+  const tamanho = horas < 1 ? "menos de 1 h" : horas < 48 ? `${Math.round(horas)} h` : `${Math.round(horas / 24)} dias`;
+  if (falta < 0) return { texto: `Venceu há ${tamanho}`, tom: "ruim" };
+  return { texto: `Vence em ${tamanho}`, tom: horas <= 24 ? "ruim" : horas <= 72 ? "alerta" : "neutro" };
+}
+
+function reputacaoEmPalavras(r: Reputacao | null): { texto: string; tom: Tom; nota: string | null } {
+  if (!r || !r.situacao) return { texto: "Não lido", tom: "neutro", nota: null };
+  const nota = r.daPraEvitar && r.prazo ? `Dá pra evitar resolvendo até ${quando(r.prazo)}` : null;
+  if (r.situacao === "affected") return { texto: "Afeta a reputação", tom: "ruim", nota };
+  if (r.situacao === "not_affected") return { texto: r.daPraEvitar ? "Ainda não afeta" : "Não afeta", tom: r.daPraEvitar ? "alerta" : "bom", nota };
+  if (r.situacao === "not_applies") return { texto: "Não conta", tom: "neutro", nota };
+  return { texto: r.situacao, tom: "neutro", nota };
+}
+
+function Selo({ tom, children }: { tom: Tom; children: React.ReactNode }) {
+  return (
+    <span className={`rp-status rp-status-${tom}`}>
+      <i />
+      {children}
+    </span>
+  );
+}
+
+function Detalhe({ lojaId, id }: { lojaId: number; id: string }) {
+  const [detalhe, setDetalhe] = useState<DetalheDaReclamacao | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+
+  useEffect(() => {
+    let vivo = true;
+    setDetalhe(null);
+    setErro(null);
+    fetchReclamacao(lojaId, id)
+      .then((d) => {
+        if (vivo) setDetalhe(d);
+      })
+      .catch((e: unknown) => {
+        if (vivo) setErro(e instanceof Error ? e.message : "Falha ao ler a reclamação.");
+      });
+    return () => {
+      vivo = false;
+    };
+  }, [lojaId, id]);
+
+  if (erro) return <div className="rp-faixa rp-faixa-erro">{erro}</div>;
+  if (!detalhe) return <div className="rp-mudo">Lendo a conversa…</div>;
+
+  return (
+    <div className="rc-detalhe">
+      {(detalhe.titulo || detalhe.descricao) && (
+        <div className="rc-resumo">
+          {detalhe.titulo && <strong>{detalhe.titulo}</strong>}
+          {detalhe.descricao && <p>{detalhe.descricao}</p>}
+        </div>
+      )}
+
+      {detalhe.solucoesPedidas.length > 0 && (
+        <div>
+          <h3>O que cada lado pediu</h3>
+          <ul className="rc-lista">
+            {detalhe.solucoesPedidas.map((s, i) => (
+              <li key={i}>
+                <b>{s.quem}:</b> {s.pedido}
+                {s.situacao && <span className="rp-mudo"> ({SITUACAO_DO_PEDIDO[s.situacao] ?? s.situacao})</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div>
+        <h3>Conversa</h3>
+        {detalhe.mensagens.length === 0 ? (
+          <p className="rp-mudo">Nenhuma mensagem lida nessa reclamação.</p>
+        ) : (
+          <div className="rc-conversa">
+            {detalhe.mensagens.map((m, i) => (
+              <div key={i} className={`rc-fala ${m.de === "Loja" ? "rc-fala-loja" : ""}`}>
+                <div className="rc-fala-quem">
+                  {m.de}
+                  {m.para && <span className="rp-mudo"> para {m.para}</span>}
+                  <span className="rp-mudo"> · {quando(m.em)}</span>
+                </div>
+                <div className="rc-fala-texto">{m.texto || <span className="rp-mudo">(sem texto)</span>}</div>
+                {m.anexos.length > 0 && <div className="rp-mudo">Anexos: {m.anexos.join(", ")}</div>}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {detalhe.avisos.length > 0 && (
+        <div className="rp-faixa rp-faixa-aviso">
+          <div>
+            {detalhe.avisos.map((a, i) => (
+              <div key={i}>{a}</div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <details className="rc-cru">
+        <summary>Dados como vieram do Mercado Livre</summary>
+        <pre>{JSON.stringify(detalhe.cru, null, 2)}</pre>
+      </details>
+    </div>
+  );
+}
+
+export function Reclamacoes() {
+  const [lojas, setLojas] = useState<Loja[]>([]);
+  const [lojaId, setLojaId] = useState<number | null>(null);
+  const [situacao, setSituacao] = useState<Situacao>("abertas");
+  const [lista, setLista] = useState<ListaDeReclamacoes | null>(null);
+  const [lidaEm, setLidaEm] = useState<number | null>(null);
+  const [carregando, setCarregando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [aberta, setAberta] = useState<string | null>(null);
+  const pedido = useRef(0);
+
+  useEffect(() => {
+    let vivo = true;
+    Promise.all([fetchLojasDasReclamacoes(), fetchLojas()])
+      .then(([ids, todas]) => {
+        if (!vivo) return;
+        const doTeste = todas.filter((l) => ids.includes(l.id));
+        setLojas(doTeste);
+        setLojaId(doTeste[0]?.id ?? ids[0] ?? null);
+      })
+      .catch((e: unknown) => {
+        if (vivo) setErro(e instanceof Error ? e.message : "Falha ao carregar as lojas.");
+      });
+    return () => {
+      vivo = false;
+    };
+  }, []);
+
+  // Cada leitura leva um número: resposta de um pedido antigo é descartada.
+  const carregar = useCallback(async (loja: number, qual: Situacao) => {
+    const meu = ++pedido.current;
+    setCarregando(true);
+    setErro(null);
+    setAberta(null);
+    try {
+      const resposta = await fetchReclamacoes(loja, qual);
+      if (meu !== pedido.current) return;
+      setLista(resposta);
+      setLidaEm(Date.now());
+    } catch (e) {
+      if (meu !== pedido.current) return;
+      setLista(null);
+      setErro(e instanceof Error ? e.message : "Falha ao ler as reclamações.");
+    } finally {
+      if (meu === pedido.current) setCarregando(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (lojaId !== null) void carregar(lojaId, situacao);
+  }, [lojaId, situacao, carregar]);
+
+  const agora = lidaEm ?? Date.now();
+  const reclamacoes = useMemo(() => lista?.reclamacoes ?? [], [lista]);
+
+  const numeros = useMemo(() => {
+    const em24h = reclamacoes.filter((r) => r.prazo && Date.parse(r.prazo) - agora <= 24 * HORA).length;
+    const afetam = reclamacoes.filter((r) => r.reputacao?.situacao === "affected").length;
+    const evitaveis = reclamacoes.filter((r) => r.reputacao?.daPraEvitar === true).length;
+    const mediacao = reclamacoes.filter((r) => r.etapa === "dispute").length;
+    return { em24h, afetam, evitaveis, mediacao };
+  }, [reclamacoes, agora]);
+
+  return (
+    <div className="rp rc">
+      <header className="rp-cabecalho">
+        <div>
+          <span className="rp-eyebrow">Mercado Livre</span>
+          <h1>Reclamações</h1>
+          <p>
+            O que está aberto, o prazo de cada uma, o que o Mercado Livre espera da loja e se pesa na reputação. Por enquanto só
+            leitura: nada é respondido nem devolvido por aqui.
+          </p>
+        </div>
+        <div className="rp-cabecalho-acoes">
+          {lojas.length > 1 ? (
+            <select className="rp-seletor" value={lojaId ?? ""} onChange={(e) => setLojaId(Number(e.target.value))}>
+              {lojas.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.nome}
+                </option>
+              ))}
+            </select>
+          ) : (
+            lojas[0] && <span className="rp-loja-unica">{lojas[0].nome}</span>
+          )}
+          <button
+            type="button"
+            className="rp-botao"
+            onClick={() => lojaId !== null && void carregar(lojaId, situacao)}
+            disabled={carregando || lojaId === null}
+          >
+            {carregando ? "Lendo…" : "Atualizar"}
+          </button>
+        </div>
+      </header>
+
+      <nav className="rp-abas" role="tablist" aria-label="Situação das reclamações">
+        <button type="button" role="tab" className={situacao === "abertas" ? "rp-aba-ativa" : ""} onClick={() => setSituacao("abertas")}>
+          Abertas
+        </button>
+        <button type="button" role="tab" className={situacao === "fechadas" ? "rp-aba-ativa" : ""} onClick={() => setSituacao("fechadas")}>
+          Últimas fechadas
+        </button>
+      </nav>
+
+      {erro && (
+        <div className="rp-faixa rp-faixa-erro" role="alert">
+          {erro}
+        </div>
+      )}
+
+      {carregando && !lista && <div className="rp-vazio">Lendo as reclamações no Mercado Livre…</div>}
+
+      {lista && situacao === "abertas" && (
+        <div className="rp-tiles">
+          <div className="rp-tile">
+            <span className="rp-tile-rotulo">Abertas</span>
+            <strong>{lista.total}</strong>
+          </div>
+          <div className="rp-tile">
+            <span className="rp-tile-rotulo">Prazo vencido ou até 24 h</span>
+            <strong>{numeros.em24h}</strong>
+          </div>
+          <div className="rp-tile">
+            <span className="rp-tile-rotulo">Afetando a reputação</span>
+            <strong>{numeros.afetam}</strong>
+          </div>
+          <div className="rp-tile">
+            <span className="rp-tile-rotulo">Ainda dá pra evitar o impacto</span>
+            <strong>{numeros.evitaveis}</strong>
+          </div>
+          <div className="rp-tile">
+            <span className="rp-tile-rotulo">Em mediação</span>
+            <strong>{numeros.mediacao}</strong>
+          </div>
+        </div>
+      )}
+
+      {lista && situacao === "fechadas" && reclamacoes.length > 0 && (
+        <div className="rp-tiles">
+          <div className="rp-tile">
+            <span className="rp-tile-rotulo">Fechadas lidas</span>
+            <strong>{reclamacoes.length}</strong>
+          </div>
+          <div className="rp-tile">
+            <span className="rp-tile-rotulo">Ficaram pesando na reputação</span>
+            <strong>{numeros.afetam}</strong>
+          </div>
+        </div>
+      )}
+
+      {lista && lista.cortada && (
+        <div className="rp-faixa rp-faixa-aviso">
+          A loja tem {lista.total} reclamações {situacao === "abertas" ? "abertas" : "fechadas"} e a lista mostra {reclamacoes.length}.
+        </div>
+      )}
+
+      {lista && reclamacoes.length === 0 && (
+        <div className="rp-vazio">
+          {situacao === "abertas" ? "Nenhuma reclamação aberta nessa loja agora." : "Nenhuma reclamação fechada veio na leitura."}
+        </div>
+      )}
+
+      {lista && reclamacoes.length > 0 && (
+        <div className="rp-cartao rp-tabela-cartao">
+          <div className="rp-tabela-rolagem">
+            <table className="rp-tabela rc-tabela">
+              <thead>
+                <tr>
+                  <th>{situacao === "abertas" ? "Prazo" : "Fechada em"}</th>
+                  <th>Reclamação</th>
+                  <th>Venda</th>
+                  <th>{situacao === "abertas" ? "O que o Mercado Livre espera da loja" : "Como terminou"}</th>
+                  <th>Reputação</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {reclamacoes.map((r) => (
+                  <Fragment key={r.id}>
+                    <Linha r={r} agora={agora} situacao={situacao} aberta={aberta === r.id} abrir={() => setAberta(aberta === r.id ? null : r.id)} />
+                    {aberta === r.id && lojaId !== null && (
+                      <tr className="rc-linha-detalhe">
+                        <td colSpan={6}>
+                          <Detalhe lojaId={lojaId} id={r.id} />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {lidaEm && <p className="rp-mudo rc-nota">Lido do Mercado Livre às {new Date(lidaEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.</p>}
+    </div>
+  );
+}
+
+function Linha({
+  r,
+  agora,
+  situacao,
+  aberta,
+  abrir,
+}: {
+  r: Reclamacao;
+  agora: number;
+  situacao: Situacao;
+  aberta: boolean;
+  abrir: () => void;
+}) {
+  const prazo = prazoEmPalavras(r.prazo, agora);
+  const reputacao = reputacaoEmPalavras(r.reputacao);
+
+  return (
+    <tr>
+      <td>
+        {situacao === "abertas" ? (
+          <div className="rp-celula-dupla">
+            <Selo tom={prazo.tom}>{prazo.texto}</Selo>
+            {r.prazo && <span className="rp-mudo">{quando(r.prazo)}</span>}
+          </div>
+        ) : (
+          <span>{quando(r.atualizadaEm)}</span>
+        )}
+      </td>
+      <td>
+        <div className="rp-celula-dupla">
+          <strong>{r.motivo}</strong>
+          <span className="rp-mudo">
+            {r.tipoNome} · {r.etapaNome}
+            {r.temDevolucao && " · com devolução"}
+          </span>
+          <span className="rp-mudo">
+            Nº {r.id} · aberta em {quando(r.abertaEm)}
+          </span>
+        </div>
+      </td>
+      <td>
+        <div className="rp-celula-dupla">
+          {r.produtos.length === 0 && (
+            <span className="rp-mudo">{r.recursoId ? `${RECURSO[r.recurso ?? ""] ?? r.recurso ?? "Venda"} ${r.recursoId}` : "—"}</span>
+          )}
+          {r.produtos.map((p, i) => (
+            <span key={i}>
+              {p.quantidade > 1 && <b>{p.quantidade}× </b>}
+              {p.titulo}
+              {p.sku && <span className="rp-mudo"> · {p.sku}</span>}
+            </span>
+          ))}
+          {(r.comprador || r.totalDaVenda !== null) && (
+            <span className="rp-mudo">
+              {r.comprador}
+              {r.comprador && r.totalDaVenda !== null && " · "}
+              {r.totalDaVenda !== null && moeda.format(r.totalDaVenda)}
+            </span>
+          )}
+        </div>
+      </td>
+      <td>
+        {situacao === "fechadas" ? (
+          <span>{r.desfecho ?? "—"}</span>
+        ) : r.acoes.length === 0 ? (
+          <span className="rp-mudo">Nada pedido à loja agora</span>
+        ) : (
+          <ul className="rc-acoes">
+            {r.acoes.map((a) => (
+              <li key={a.codigo} className={a.obrigatoria ? "rc-acao-obrigatoria" : ""}>
+                {a.nome}
+                {a.obrigatoria && <span className="rc-marca"> obrigatória</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </td>
+      <td>
+        <div className="rp-celula-dupla">
+          <Selo tom={reputacao.tom}>{reputacao.texto}</Selo>
+          {reputacao.nota && <span className="rp-mudo">{reputacao.nota}</span>}
+        </div>
+      </td>
+      <td>
+        <button type="button" className="rp-botao" onClick={abrir}>
+          {aberta ? "Fechar" : "Ver conversa"}
+        </button>
+      </td>
+    </tr>
+  );
+}

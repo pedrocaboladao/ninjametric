@@ -76,3 +76,10 @@ export function podeVerRaioX(usuario: { username: string }): boolean {
 export function podeVerCatalogos(usuario: { username: string }): boolean {
   return usuario.username === "pedroca";
 }
+
+// Reclamações do Mercado Livre (etapa 1, só leitura): em teste, só o dono, numa
+// loja só. Sem caixinha na tela de Usuários. O servidor confere
+// (routes/reclamacoes.ts).
+export function podeVerReclamacoes(usuario: { username: string }): boolean {
+  return usuario.username === "pedroca";
+}

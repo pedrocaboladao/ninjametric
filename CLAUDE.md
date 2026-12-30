@@ -352,6 +352,17 @@ Módulo `curva_abc` (`curvaAbcService.ts` + `routes/curvaAbc.ts` + `CurvaAbc.tsx
 - Só Mercado Livre. Shopee ficou de fora: o extrato lá é uma chamada por pedido.
 - Divide o tema claro `.rp` com o Repricing (`Repricing.css`); `CurvaAbc.css` só tem o que é próprio dela.
 
+### Reclamações (Mercado Livre) — etapa 1, só leitura, em teste
+
+`reclamacoesService.ts` + `routes/reclamacoes.ts` + `Reclamacoes.tsx`, de 30/12/2026 (pedido do dono: resolver reclamação e pedir a análise das vendas afetadas pelo painel). **Etapa 1: só leitura** (a rota só tem `GET`): reclamações abertas e as últimas fechadas de uma loja, com prazo, motivo, o que o Mercado Livre espera da loja (`available_actions` do `respondent`), se pesa na reputação, a venda e, ao abrir, a conversa.
+
+- **Só a Perpétua (`LOJAS_RECLAMACOES`, id 4) e só o login `pedroca`** (`DONO_DAS_RECLAMACOES` na rota, `podeVerReclamacoes` no frontend), como a Expedição. Não é módulo da tela de Usuários.
+- Caminhos usados, todos de leitura: `/post-purchase/v1/claims/search` (`status=opened|closed`, 30 por página; abertas até 300, fechadas só a primeira página), `/claims/{id}`, `/claims/{id}/detail`, `/claims/{id}/messages`, `/claims/{id}/expected-resolutions`, `/claims/{id}/affects-reputation` (`affects_reputation`: `affected`/`not_affected`/`not_applies`; `has_incentive` = ainda dá pra evitar o impacto), `/claims/reasons/{reason_id}`, `/post-purchase/v2/claims/{id}/returns` e `/orders/{id}` da venda.
+- **Nunca rodou contra o Mercado Livre de verdade.** A documentação recusa leitura automática (403), então caminhos e nomes de campo vêm do que se conhece da API e de trechos de busca. Por isso tudo é lido com tolerância (campo que falta vira `null`, leitura auxiliar que falha vira aviso na linha) e o detalhe devolve a resposta crua (`cru`, "Dados como vieram do Mercado Livre" na tela) pra acertar o formato na primeira leitura real. Testado com o Mercado Livre e o banco simulados (lista, fechadas, detalhe, reclamação de outra loja, loja fora do teste, outro login) e a tela em cima dessa simulação.
+- A documentação cita um tipo de vendedor ("Model 6") que recebe 403 nesses caminhos; a tela mostra a recusa do Mercado Livre como veio.
+- **Pedir a exclusão da venda afetada (a "análise") não tem comando conhecido na API**: tudo que se achou mostra esse pedido só pelo site do Mercado Livre, e a regra é não operar o site pelo navegador. A tela só aponta quais reclamações fechadas ficaram pesando.
+- Etapas seguintes, não feitas: responder mensagem (etapa 2) e as ações de resolver — reembolso, devolução, mediação (etapa 3), sempre no clique e com confirmação. Quando a rota ganhar `POST`, ligar `somenteDonoMudaNasLojasDele` no `index.ts`.
+
 ### Agentes IA — o que roda sozinho e quanto custa
 
 Todos os agentes usam a mesma chave da Anthropic (`ninjametrics-agente-ads`), então o console dela só separa o gasto por modelo e por hora, não por ferramenta; dá pra deduzir pelo horário (lá é UTC, Brasília + 3). Levantamento de 21/12/2026: o painel gastava uns US$ 73 por mês.

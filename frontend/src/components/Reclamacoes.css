@@ -1,0 +1,137 @@
+/* Reclamações: só o que é próprio da tela. O resto vem do tema claro .rp
+   (Repricing.css). */
+
+.rc {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.rp-tabela.rc-tabela {
+  min-width: 820px;
+}
+
+.rc-tabela td {
+  vertical-align: top;
+}
+
+.rp-tabela.rc-tabela td > .rp-celula-dupla {
+  min-width: 110px;
+}
+
+.rc-tabela td:nth-child(2) {
+  min-width: 190px;
+}
+
+.rc-tabela td:nth-child(3) {
+  min-width: 200px;
+  max-width: 320px;
+}
+
+.rc-tabela td:last-child {
+  white-space: nowrap;
+  padding-right: 18px;
+}
+
+.rc-acoes {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13.5px;
+}
+
+.rc-acao-obrigatoria {
+  font-weight: 600;
+}
+
+.rc-marca {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--rp-ruim);
+}
+
+.rc-nota {
+  font-size: 12.5px;
+}
+
+/* Reclamação aberta: conversa e resumo */
+.rp-tabela tr.rc-linha-detalhe td,
+.rp-tabela tr.rc-linha-detalhe:hover td {
+  background: #fbfbf9;
+  padding: 16px 18px 20px;
+}
+
+.rc-detalhe {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 860px;
+}
+
+.rc-detalhe h3 {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--rp-secundario);
+  margin: 0 0 6px;
+}
+
+.rc-resumo p {
+  margin: 4px 0 0;
+  color: var(--rp-secundario);
+}
+
+.rc-lista {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.rc-conversa {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rc-fala {
+  align-self: flex-start;
+  max-width: 78%;
+  background: var(--rp-cartao);
+  border: 1px solid var(--rp-borda);
+  border-radius: 12px;
+  padding: 9px 12px;
+}
+
+.rc-fala-loja {
+  align-self: flex-end;
+  background: var(--rp-coral-suave);
+  border-color: #f6d3cc;
+}
+
+.rc-fala-quem {
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.rc-fala-texto {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rc-cru summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--rp-mudo);
+}
+
+.rc-cru pre {
+  margin: 8px 0 0;
+  padding: 12px;
+  max-height: 360px;
+  overflow: auto;
+  font-size: 11.5px;
+  background: #f3f3ef;
+  border: 1px solid var(--rp-borda);
+  border-radius: 10px;
+}

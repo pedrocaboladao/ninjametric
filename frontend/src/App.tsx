@@ -23,6 +23,7 @@ import { EditarAnuncio } from "./components/EditarAnuncio";
 import { CentralPromocoes } from "./components/CentralPromocoes";
 import { RevisarAnuncios } from "./components/RevisarAnuncios";
 import { RaioX } from "./components/RaioX";
+import { Reclamacoes } from "./components/Reclamacoes";
 import { Catalogos } from "./components/Catalogos";
 import { PesquisaMercado } from "./components/PesquisaMercado";
 import { Financeiro } from "./components/Financeiro";
@@ -48,7 +49,7 @@ import { usePerguntas } from "./hooks/usePerguntas";
 import { useMensagensNaoLidas } from "./hooks/useMensagensNaoLidas";
 import { useAgendaPendentes } from "./hooks/useAgendaPendentes";
 import { checarSessao, logout } from "./api/session";
-import { temPermissao, temLojaLiberada, podeExcluirAnuncios, podeVerRaioX, podeVerCatalogos } from "./constants/modulos";
+import { temPermissao, temLojaLiberada, podeExcluirAnuncios, podeVerRaioX, podeVerCatalogos, podeVerReclamacoes } from "./constants/modulos";
 import type { Usuario } from "./types/usuarios";
 import "./App.css";
 
@@ -60,6 +61,7 @@ const VIEWS_VALIDAS: View[] = [
   "editar_anuncio",
   "revisar_anuncios",
   "raio_x",
+  "reclamacoes",
   "catalogos",
   "excluir_anuncios",
   "produtos",
@@ -125,6 +127,7 @@ const VIEWS_DE_QUEM_TEM_LOJA: View[] = ["editar_anuncio", "central_promocoes", "
 function podeVer(usuario: Usuario, view: View): boolean {
   if (view === "excluir_anuncios") return podeExcluirAnuncios(usuario);
   if (view === "raio_x") return podeVerRaioX(usuario);
+  if (view === "reclamacoes") return podeVerReclamacoes(usuario);
   if (view === "catalogos") return podeVerCatalogos(usuario);
   if (VIEWS_ABERTAS.includes(view)) return true;
   if (VIEWS_DE_QUEM_TEM_LOJA.includes(view)) return temLojaLiberada(usuario);
@@ -276,6 +279,7 @@ function AppAutenticado({ usuario, onSair }: { usuario: Usuario; onSair: () => v
         {view === "editar_anuncio" && temLojaLiberada(usuario) && <EditarAnuncio />}
         {view === "revisar_anuncios" && temLojaLiberada(usuario) && <RevisarAnuncios />}
         {view === "raio_x" && podeVerRaioX(usuario) && <RaioX />}
+        {view === "reclamacoes" && podeVerReclamacoes(usuario) && <Reclamacoes />}
         {view === "catalogos" && podeVerCatalogos(usuario) && <Catalogos />}
         {view === "central_promocoes" && temLojaLiberada(usuario) && <CentralPromocoes />}
         {view === "produtos" && temPermissao(usuario, "produtos") && <Produtos />}
