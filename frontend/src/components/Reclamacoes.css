@@ -144,3 +144,43 @@
   min-width: 210px;
   max-width: 320px;
 }
+
+/* Visão de todas as lojas: um resumo clicável por loja e a etiqueta em cada linha */
+.rc-por-loja {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+
+.rc-loja {
+  font: inherit;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--rp-cartao);
+  border: 1px solid var(--rp-borda);
+  border-radius: 14px;
+  padding: 12px 14px;
+  color: var(--rp-texto);
+  cursor: pointer;
+}
+
+.rc-loja:hover {
+  border-color: var(--rp-borda-forte);
+}
+
+.rc-loja span {
+  font-size: 13px;
+  color: var(--rp-secundario);
+}
+
+.rc-etiqueta-loja {
+  align-self: flex-start;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--rp-coral-forte);
+  background: var(--rp-coral-suave);
+  border-radius: 999px;
+  padding: 1px 8px;
+}

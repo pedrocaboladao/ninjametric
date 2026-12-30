@@ -7,11 +7,11 @@ import { comRetentativa } from "./mercadoLivreApi";
 // reclamação pesa na reputação. Nada daqui responde comprador, devolve
 // dinheiro nem abre mediação: isso é das etapas seguintes, sempre no clique.
 //
-// Em teste, como a Expedição: uma loja só e só o login do dono. Pra abrir pra
+// Em teste: as 4 lojas do dono e só o login dele (começou só na Catedral). Pra abrir pra
 // mais lojas ou mais gente é nestas duas constantes (e em podeVerReclamacoes,
 // no frontend).
 export const DONO_DAS_RECLAMACOES = "pedroca";
-export const LOJAS_RECLAMACOES = [2];
+export const LOJAS_RECLAMACOES = [1, 2, 3, 4];
 
 // A documentação do Mercado Livre recusa leitura automática (403), então os
 // caminhos e os nomes de campo abaixo vêm do que se conhece da API e dos
