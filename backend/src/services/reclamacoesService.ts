@@ -121,6 +121,8 @@ export interface ListaDeReclamacoes {
   reclamacoes: Reclamacao[];
   // true quando a loja tem mais reclamações do que a lista traz.
   cortada: boolean;
+  // Aviso sobre a própria lista (ex.: não deu pra ler as fechadas mais recentes).
+  nota: string | null;
 }
 
 const TIPOS: Record<string, string> = {
@@ -164,6 +166,12 @@ const ACOES: Record<string, string> = {
 // palavras; o que não estiver aqui aparece como veio.
 const DESFECHOS: Record<string, string> = {
   payment_refunded: "Dinheiro devolvido ao comprador",
+  seller_asked_to_close_claim: "Encerrada a pedido da loja",
+  worked_out_with_seller: "Resolvida entre comprador e loja",
+  coverage_decision: "Decisão do Mercado Livre",
+  no_bpp: "Sem cobertura do Mercado Livre",
+  return_expired: "O prazo da devolução venceu",
+  other: "Outro motivo",
   item_returned: "Produto devolvido",
   opened_claim_by_mistake: "Aberta por engano",
   respondent_timeout: "A loja não respondeu no prazo",
@@ -484,10 +492,25 @@ export async function listarReclamacoes(lojaId: number, situacao: Situacao): Pro
     if (lote.length < POR_PAGINA || claims.length >= total) break;
   }
 
+  // A busca devolve as mais ANTIGAS primeiro (medido na Catedral em 30/12/2026:
+  // 6.080 fechadas, e a primeira página era de 2020 a 2022). Como o parâmetro de
+  // ordem não é conhecido, as últimas fechadas são a última página.
+  let nota: string | null = null;
+  if (situacao === "fechadas" && total > claims.length) {
+    try {
+      const ultima = await ler<{ data?: unknown }>(lojaId, `${BASE}/search`, { status, offset: total - POR_PAGINA, limit: POR_PAGINA });
+      const lote = Array.isArray(ultima?.data) ? (ultima.data as MlClaim[]) : [];
+      if (lote.length > 0) claims.splice(0, claims.length, ...lote);
+      else nota = "O Mercado Livre não devolveu as fechadas mais recentes; estas são as mais antigas.";
+    } catch (err) {
+      nota = `Não consegui ler as fechadas mais recentes (${mensagemDoMl(err)}); estas são as mais antigas.`;
+    }
+  }
+
   const reclamacoes = claims.map((c) => resumir(c, mlUserId)).filter((r) => r.id);
   // Nas fechadas a reputação é o que mais interessa: diz se a venda ficou pesando.
   await emLevas(reclamacoes, (r) => completar(lojaId, r));
-  return { total, reclamacoes: ordenar(reclamacoes, situacao), cortada: total > claims.length };
+  return { total, reclamacoes: ordenar(reclamacoes, situacao), cortada: total > claims.length, nota };
 }
 
 export interface Mensagem {

@@ -58,6 +58,7 @@ export interface ListaDeReclamacoes {
   total: number;
   reclamacoes: Reclamacao[];
   cortada: boolean;
+  nota: string | null;
 }
 
 export interface Mensagem {

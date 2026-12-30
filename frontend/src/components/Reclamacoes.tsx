@@ -332,11 +332,19 @@ export function Reclamacoes() {
         </div>
       )}
 
-      {lista && lista.cortada && (
+      {lista && lista.cortada && situacao === "abertas" && (
         <div className="rp-faixa rp-faixa-aviso">
-          A loja tem {lista.total} reclamações {situacao === "abertas" ? "abertas" : "fechadas"} e a lista mostra {reclamacoes.length}.
+          A loja tem {lista.total} reclamações abertas e a lista mostra {reclamacoes.length}.
         </div>
       )}
+
+      {lista && situacao === "fechadas" && lista.total > reclamacoes.length && (
+        <p className="rp-mudo rc-nota">
+          A loja tem {lista.total.toLocaleString("pt-BR")} reclamações fechadas no Mercado Livre; a lista mostra as {reclamacoes.length} mais recentes.
+        </p>
+      )}
+
+      {lista && lista.nota && <div className="rp-faixa rp-faixa-aviso">{lista.nota}</div>}
 
       {lista && reclamacoes.length === 0 && (
         <div className="rp-vazio">
