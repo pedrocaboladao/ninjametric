@@ -29,6 +29,12 @@ function quando(iso: string | null): string {
 
 type Tom = "bom" | "ruim" | "alerta" | "neutro";
 
+// O próximo passo é da loja quando o Mercado Livre diz que a vez é dela, ou
+// quando ele lista alguma ação obrigatória pra ela.
+function vezDaLoja(r: Reclamacao): boolean {
+  return r.vez === "respondent" || r.acoes.some((a) => a.obrigatoria);
+}
+
 const SITUACAO_DO_PEDIDO: Record<string, string> = {
   pending: "esperando o outro lado aceitar",
   accepted: "aceito",
@@ -44,11 +50,14 @@ const RECURSO: Record<string, string> = {
 };
 
 // "vence em 5 h", "venceu há 2 dias": o prazo em palavras, e o tom da urgência.
-function prazoEmPalavras(iso: string | null, agora: number): { texto: string; tom: Tom } {
+// O prazo só é urgência quando o próximo passo é da loja; na vez do comprador ou
+// do Mercado Livre é só informação.
+function prazoEmPalavras(iso: string | null, agora: number, daLoja: boolean): { texto: string; tom: Tom } {
   if (!iso || Number.isNaN(Date.parse(iso))) return { texto: "Sem prazo", tom: "neutro" };
   const falta = Date.parse(iso) - agora;
   const horas = Math.abs(falta) / HORA;
   const tamanho = horas < 1 ? "menos de 1 h" : horas < 48 ? `${Math.round(horas)} h` : `${Math.round(horas / 24)} dias`;
+  if (!daLoja) return { texto: falta < 0 ? `Venceu há ${tamanho}` : `Vence em ${tamanho}`, tom: "neutro" };
   if (falta < 0) return { texto: `Venceu há ${tamanho}`, tom: "ruim" };
   return { texto: `Vence em ${tamanho}`, tom: horas <= 24 ? "ruim" : horas <= 72 ? "alerta" : "neutro" };
 }
@@ -100,6 +109,16 @@ function Detalhe({ lojaId, id }: { lojaId: number; id: string }) {
         <div className="rc-resumo">
           {detalhe.titulo && <strong>{detalhe.titulo}</strong>}
           {detalhe.descricao && <p>{detalhe.descricao}</p>}
+        </div>
+      )}
+
+      {detalhe.devolucao && (
+        <div>
+          <h3>Devolução</h3>
+          <p className="rc-linha">
+            {detalhe.devolucao.situacao}
+            {detalhe.devolucao.dinheiro && <span className="rp-mudo"> · {detalhe.devolucao.dinheiro}</span>}
+          </p>
         </div>
       )}
 
@@ -212,11 +231,12 @@ export function Reclamacoes() {
   const reclamacoes = useMemo(() => lista?.reclamacoes ?? [], [lista]);
 
   const numeros = useMemo(() => {
-    const em24h = reclamacoes.filter((r) => r.prazo && Date.parse(r.prazo) - agora <= 24 * HORA).length;
+    const daLoja = reclamacoes.filter(vezDaLoja);
+    const em24h = daLoja.filter((r) => r.prazo && Date.parse(r.prazo) - agora <= 24 * HORA).length;
     const afetam = reclamacoes.filter((r) => r.reputacao?.situacao === "affected").length;
     const evitaveis = reclamacoes.filter((r) => r.reputacao?.daPraEvitar === true).length;
     const mediacao = reclamacoes.filter((r) => r.etapa === "dispute").length;
-    return { em24h, afetam, evitaveis, mediacao };
+    return { daLoja: daLoja.length, em24h, afetam, evitaveis, mediacao };
   }, [reclamacoes, agora]);
 
   return (
@@ -277,7 +297,11 @@ export function Reclamacoes() {
             <strong>{lista.total}</strong>
           </div>
           <div className="rp-tile">
-            <span className="rp-tile-rotulo">Prazo vencido ou até 24 h</span>
+            <span className="rp-tile-rotulo">Esperando a loja</span>
+            <strong>{numeros.daLoja}</strong>
+          </div>
+          <div className="rp-tile">
+            <span className="rp-tile-rotulo">Da loja, vencidas ou até 24 h</span>
             <strong>{numeros.em24h}</strong>
           </div>
           <div className="rp-tile">
@@ -371,7 +395,8 @@ function Linha({
   aberta: boolean;
   abrir: () => void;
 }) {
-  const prazo = prazoEmPalavras(r.prazo, agora);
+  const daLoja = vezDaLoja(r);
+  const prazo = prazoEmPalavras(r.prazo, agora, daLoja);
   const reputacao = reputacaoEmPalavras(r.reputacao);
 
   return (
@@ -388,7 +413,8 @@ function Linha({
       </td>
       <td>
         <div className="rp-celula-dupla">
-          <strong>{r.motivo}</strong>
+          <strong>{r.problema ?? r.motivo}</strong>
+          {r.problema && <span className="rp-mudo">{r.motivo}</span>}
           <span className="rp-mudo">
             {r.tipoNome} · {r.etapaNome}
             {r.temDevolucao && " · com devolução"}
@@ -422,17 +448,27 @@ function Linha({
       <td>
         {situacao === "fechadas" ? (
           <span>{r.desfecho ?? "—"}</span>
-        ) : r.acoes.length === 0 ? (
-          <span className="rp-mudo">Nada pedido à loja agora</span>
         ) : (
-          <ul className="rc-acoes">
-            {r.acoes.map((a) => (
-              <li key={a.codigo} className={a.obrigatoria ? "rc-acao-obrigatoria" : ""}>
-                {a.nome}
-                {a.obrigatoria && <span className="rc-marca"> obrigatória</span>}
-              </li>
-            ))}
-          </ul>
+          <div className="rp-celula-dupla">
+            {(daLoja || r.vezNome) && (
+              <Selo tom={daLoja ? "ruim" : "neutro"}>{daLoja ? "Vez da loja" : `Vez do ${r.vezNome}`}</Selo>
+            )}
+            {r.resumo && <span>{r.resumo}</span>}
+            {!daLoja && !r.vezNome && !r.resumo && r.acoes.length === 0 && <span className="rp-mudo">Nada pedido à loja agora</span>}
+            {r.acoes.length > 0 && (
+              <>
+                <span className="rp-mudo">A loja pode:</span>
+                <ul className="rc-acoes">
+                  {r.acoes.map((a) => (
+                    <li key={a.codigo} className={a.obrigatoria ? "rc-acao-obrigatoria" : ""}>
+                      {a.nome}
+                      {a.obrigatoria && <span className="rc-marca"> obrigatória</span>}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
         )}
       </td>
       <td>

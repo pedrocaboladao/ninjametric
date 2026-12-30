@@ -95,8 +95,17 @@ export interface Reclamacao {
   atualizadaEm: string | null;
   temDevolucao: boolean;
   acoes: AcaoDaLoja[];
-  // O prazo mais próximo entre as ações obrigatórias (senão, entre todas).
+  // O prazo mais próximo entre as ações obrigatórias (senão, entre todas); quando
+  // as ações vêm sem prazo (o comum, medido), o prazo do resumo da reclamação.
   prazo: string | null;
+  // De quem o Mercado Livre está esperando o próximo passo: respondent (a loja),
+  // complainant (o comprador) ou mediator (o próprio Mercado Livre).
+  vez: string | null;
+  vezNome: string | null;
+  // Em que pé está e qual foi o problema, nas palavras do Mercado Livre.
+  resumo: string | null;
+  resumoDetalhe: string | null;
+  problema: string | null;
   reputacao: Reputacao | null;
   comprador: string | null;
   totalDaVenda: number | null;
@@ -117,6 +126,7 @@ export interface ListaDeReclamacoes {
 const TIPOS: Record<string, string> = {
   mediations: "Reclamação",
   return: "Devolução",
+  returns: "Devolução",
   fulfillment: "Reclamação (Full)",
   ml_case: "Cancelamento pelo Mercado Livre",
   cancel_sale: "Cancelamento pela loja",
@@ -168,6 +178,12 @@ const PEDIDOS: Record<string, string> = {
   product: "Receber o produto",
   return_product: "Devolver o produto",
   change_product: "Trocar o produto",
+};
+
+const VEZ: Record<string, string> = {
+  respondent: "Loja",
+  complainant: "Comprador",
+  mediator: "Mercado Livre",
 };
 
 const QUEM: Record<string, string> = {
@@ -269,6 +285,11 @@ export function resumir(claim: MlClaim, mlUserId: number | null): Reclamacao {
     temDevolucao: Array.isArray(claim.related_entities) && claim.related_entities.includes("return"),
     acoes,
     prazo: prazoMaisProximo(acoes),
+    vez: null,
+    vezNome: null,
+    resumo: null,
+    resumoDetalhe: null,
+    problema: null,
     reputacao: null,
     comprador: null,
     totalDaVenda: null,
@@ -390,6 +411,23 @@ async function completar(lojaId: number, r: Reclamacao): Promise<void> {
     );
   }
 
+  // O resumo diz de quem é a vez e o prazo. Medido na Catedral em 30/12/2026:
+  // as ações da loja vêm quase sempre vazias ou sem prazo, e é aqui que está.
+  tarefas.push(
+    ler<Record<string, unknown>>(lojaId, `${BASE}/${r.id}/detail`)
+      .then((d) => {
+        r.resumo = texto(d?.title);
+        r.resumoDetalhe = texto(d?.description);
+        r.problema = texto(d?.problem);
+        r.vez = texto(d?.action_responsible);
+        r.vezNome = r.vez ? VEZ[r.vez] ?? r.vez : null;
+        if (!r.prazo) r.prazo = texto(d?.due_date);
+      })
+      .catch((err) => {
+        r.avisos.push(`Não li o resumo da reclamação (${mensagemDoMl(err)}).`);
+      })
+  );
+
   if (r.recurso === "order" && r.recursoId) {
     tarefas.push(
       ler<MlPedido>(lojaId, `${ML}/orders/${r.recursoId}`)
@@ -479,13 +517,45 @@ export function paraMensagens(data: unknown): Mensagem[] {
       return {
         de: PAPEIS[de] ?? (de || "—"),
         para: para ? PAPEIS[para] ?? para : null,
-        texto: texto(m.message) ?? "",
+        texto: (texto(m.message) ?? "").replace(/\*\*/g, ""),
         em: texto(m.date_created) ?? texto(m.message_date),
         etapa: texto(m.stage),
         anexos,
       };
     })
     .sort((a, b) => (a.em && b.em ? Date.parse(a.em) - Date.parse(b.em) : 0));
+}
+
+export interface Devolucao {
+  situacao: string;
+  dinheiro: string | null;
+}
+
+const DEVOLUCAO: Record<string, string> = {
+  pending: "Devolução ainda não começou",
+  label_generated: "Etiqueta gerada, o comprador ainda não postou",
+  shipped: "Produto a caminho da loja",
+  delivered: "Produto entregue na loja",
+  not_delivered: "A devolução não foi entregue",
+  cancelled: "Devolução cancelada",
+  expired: "O prazo da devolução venceu",
+  failed: "A devolução falhou",
+};
+
+const DINHEIRO: Record<string, string> = {
+  retained: "Dinheiro retido até a devolução andar",
+  refunded: "Dinheiro já devolvido ao comprador",
+  available: "Dinheiro liberado pra loja",
+};
+
+export function paraDevolucao(data: Record<string, unknown> | null): Devolucao | null {
+  const situacao = texto(data?.status);
+  if (!situacao) return null;
+  const dinheiro = texto(data?.status_money);
+  return {
+    situacao: DEVOLUCAO[situacao] ?? situacao.replace(/_/g, " "),
+    dinheiro: dinheiro ? DINHEIRO[dinheiro] ?? dinheiro.replace(/_/g, " ") : null,
+  };
 }
 
 function pedidoEmPalavras(codigo: string | null): string {
@@ -498,6 +568,7 @@ export interface DetalheDaReclamacao {
   // O resumo em palavras que o próprio Mercado Livre dá da reclamação.
   titulo: string | null;
   descricao: string | null;
+  devolucao: Devolucao | null;
   mensagens: Mensagem[];
   // O que cada lado pediu como solução, como o Mercado Livre devolve.
   solucoesPedidas: Array<{ quem: string; pedido: string; situacao: string | null }>;
@@ -534,12 +605,11 @@ export async function lerReclamacao(lojaId: number, claimId: string): Promise<De
     }
   };
 
-  const [detalhe, mensagens, solucoes] = await Promise.all([
-    auxiliar<Record<string, unknown>>("detalhe", `${BASE}/${claimId}/detail`, "o resumo da reclamação"),
+  const [mensagens, solucoes, devolucao] = await Promise.all([
     auxiliar<unknown>("mensagens", `${BASE}/${claimId}/messages`, "as mensagens"),
     auxiliar<unknown>("solucoes", `${BASE}/${claimId}/expected-resolutions`, "as soluções pedidas"),
     reclamacao.temDevolucao
-      ? auxiliar<unknown>("devolucao", `${ML}/post-purchase/v2/claims/${claimId}/returns`, "a devolução")
+      ? auxiliar<Record<string, unknown>>("devolucao", `${ML}/post-purchase/v2/claims/${claimId}/returns`, "a devolução")
       : Promise.resolve(null),
     completar(lojaId, reclamacao),
   ]);
@@ -556,8 +626,9 @@ export async function lerReclamacao(lojaId: number, claimId: string): Promise<De
 
   return {
     reclamacao,
-    titulo: texto(detalhe?.title),
-    descricao: texto(detalhe?.description) ?? texto(detalhe?.problem),
+    titulo: reclamacao.resumo,
+    descricao: reclamacao.resumoDetalhe,
+    devolucao: paraDevolucao(devolucao),
     mensagens: paraMensagens(mensagens),
     solucoesPedidas,
     avisos: [...reclamacao.avisos, ...avisos],

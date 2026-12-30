@@ -40,6 +40,12 @@ export interface Reclamacao {
   temDevolucao: boolean;
   acoes: AcaoDaLoja[];
   prazo: string | null;
+  // respondent = a loja, complainant = o comprador, mediator = o Mercado Livre.
+  vez: string | null;
+  vezNome: string | null;
+  resumo: string | null;
+  resumoDetalhe: string | null;
+  problema: string | null;
   reputacao: Reputacao | null;
   comprador: string | null;
   totalDaVenda: number | null;
@@ -67,6 +73,7 @@ export interface DetalheDaReclamacao {
   reclamacao: Reclamacao;
   titulo: string | null;
   descricao: string | null;
+  devolucao: { situacao: string; dinheiro: string | null } | null;
   mensagens: Mensagem[];
   solucoesPedidas: Array<{ quem: string; pedido: string; situacao: string | null }>;
   avisos: string[];
