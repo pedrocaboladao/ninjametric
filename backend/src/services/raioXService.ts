@@ -1,7 +1,7 @@
 import axios from "axios";
 import { pool } from "../db/pool";
 import { getValidAccessToken, listLojas } from "./tokenStore";
-import { listarItensAtivos } from "./mercadoLivreApi";
+import { listarItensAtivos, listarPromocoesDaConta } from "./mercadoLivreApi";
 import { extrairSkuDoItem, MlAttribute } from "./mercadoLivreItems";
 import { listarProdutos } from "./produtosService";
 import { normalizarSku } from "./financeiroService";
@@ -325,12 +325,8 @@ interface PromocaoDoAnuncio {
 
 async function lerPromocoes(lojaId: number, mlUserId: number | string): Promise<{ porAnuncio: Map<string, PromocaoDoAnuncio>; semLeitura: string[] }> {
   const headers = await autorizacao(lojaId);
-  const lista = await lerComRepeticao<{ results?: Array<{ id?: string; type: string; status: string; name?: string }> }>(
-    `${ML_API}/seller-promotions/users/${mlUserId}`,
-    headers,
-    { app_version: "v2" }
-  );
-  const noAr = (lista.results ?? []).filter((p) => p.status === "started" && p.id);
+  // Todas as páginas: a lista vem de 50 em 50 (ver listarPromocoesDaConta).
+  const noAr = (await listarPromocoesDaConta(lojaId, mlUserId)).filter((p) => p.status === "started" && p.id);
   const porAnuncio = new Map<string, PromocaoDoAnuncio>();
   const semLeitura: string[] = [];
   await emGrupos(noAr, 3, async (promo) => {

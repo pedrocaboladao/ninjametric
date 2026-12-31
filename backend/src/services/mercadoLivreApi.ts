@@ -242,16 +242,117 @@ export interface CampanhaPropriaMl {
   fim: string | null;
 }
 
+export interface PromocaoDaContaMl {
+  id?: string;
+  type: string;
+  status: string;
+  name?: string;
+  start_date?: string;
+  finish_date?: string;
+}
+
+interface PaginaDePromocoesDaConta {
+  results?: PromocaoDaContaMl[];
+  paging?: { offset?: number; limit?: number; total?: number; searchAfter?: string };
+}
+
+const MAX_PAGINAS_DE_PROMOCOES = 40;
+
+function chaveDaPromocao(p: PromocaoDaContaMl): string {
+  return [p.type, p.id ?? "", p.name ?? "", p.start_date ?? "", p.status].join("|");
+}
+
+// Junta as páginas de promoções da conta. Função separada (e exportada) pra
+// dar pra testar sem o Mercado Livre: `pedir` devolve uma página.
+export async function juntarPaginasDePromocoes(
+  pedir: (params: Record<string, unknown>) => Promise<PaginaDePromocoesDaConta>
+): Promise<{ promocoes: PromocaoDaContaMl[]; total: number | null; completa: boolean }> {
+  const promocoes: PromocaoDaContaMl[] = [];
+  const vistas = new Set<string>();
+  const guardar = (pagina: PaginaDePromocoesDaConta): number => {
+    let novas = 0;
+    for (const p of pagina.results ?? []) {
+      const chave = chaveDaPromocao(p);
+      if (vistas.has(chave)) continue;
+      vistas.add(chave);
+      promocoes.push(p);
+      novas++;
+    }
+    return novas;
+  };
+
+  // A primeira página vai como sempre foi (sem limit), pra não mudar nada em
+  // loja de poucas promoções.
+  let pagina = await pedir({});
+  let lidas = (pagina.results ?? []).length;
+  guardar(pagina);
+  let total = typeof pagina.paging?.total === "number" ? pagina.paging.total : null;
+
+  for (let n = 1; n < MAX_PAGINAS_DE_PROMOCOES; n++) {
+    if ((pagina.results ?? []).length === 0) break;
+    if (total !== null && lidas >= total) break;
+    // Dois jeitos de pedir a página seguinte (a resposta traz os dois: offset
+    // e searchAfter). Qual deles esse caminho respeita não foi medido: tenta o
+    // offset e, se não vier nada novo, o search_after.
+    const limite = pagina.paging?.limit;
+    const jeitos: Array<Record<string, unknown>> = [{ offset: lidas, ...(limite ? { limit: limite } : {}) }];
+    if (pagina.paging?.searchAfter) jeitos.push({ search_after: pagina.paging.searchAfter, ...(limite ? { limit: limite } : {}) });
+    let avancou = false;
+    for (const params of jeitos) {
+      let seguinte: PaginaDePromocoesDaConta;
+      try {
+        seguinte = await pedir(params);
+      } catch {
+        continue;
+      }
+      const novas = guardar(seguinte);
+      if (novas === 0) continue;
+      lidas += (seguinte.results ?? []).length;
+      if (typeof seguinte.paging?.total === "number") total = seguinte.paging.total;
+      pagina = seguinte;
+      avancou = true;
+      break;
+    }
+    if (!avancou) break;
+  }
+  return { promocoes, total, completa: total === null || lidas >= total };
+}
+
+// Todas as promoções da conta (campanha própria, DEAL, SMART...), de qualquer
+// situação. O Mercado Livre devolve isso em páginas de 50 e, até 31/12/2026,
+// o painel lia só a primeira: na Maringá Full, com dezenas de campanhas
+// próprias pequenas, as que estavam no ar ficavam da segunda página em diante
+// e a Central de Promoções abria como se a loja não tivesse campanha nenhuma
+// (a campanha existia: aberta pelo código, vinha com os 294 anúncios).
+export async function listarPromocoesDaConta(lojaId: number, mlUserId: number | string): Promise<PromocaoDaContaMl[]> {
+  const accessToken = await getValidAccessToken(lojaId);
+  const pedir = async (params: Record<string, unknown>): Promise<PaginaDePromocoesDaConta> => {
+    for (let tentativa = 0; ; tentativa++) {
+      try {
+        const { data } = await axios.get<PaginaDePromocoesDaConta>(`${ML_API_BASE}/seller-promotions/users/${mlUserId}`, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          params: { app_version: "v2", ...params },
+        });
+        return data;
+      } catch (err) {
+        const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+        const passageiro = status === 409 || status === 429 || (status !== undefined && status >= 500) || (axios.isAxiosError(err) && !err.response);
+        if (!passageiro || tentativa >= 3) throw err;
+        await new Promise((r) => setTimeout(r, 1500 * (tentativa + 1)));
+      }
+    }
+  };
+  const { promocoes, total, completa } = await juntarPaginasDePromocoes(pedir);
+  if (!completa) {
+    console.warn(`Promoções da loja ${lojaId}: o Mercado Livre diz ${total} e só vieram ${promocoes.length}.`);
+  }
+  return promocoes;
+}
+
 // Campanhas próprias (SELLER_CAMPAIGN) da loja que estão rodando ou programadas.
 export async function listarCampanhasProprias(lojaId: number, mlUserId: number): Promise<CampanhaPropriaMl[]> {
-  const accessToken = await getValidAccessToken(lojaId);
-  const { data } = await axios.get<{
-    results: Array<{ id?: string; type: string; status: string; name?: string; start_date?: string; finish_date?: string }>;
-  }>(`${ML_API_BASE}/seller-promotions/users/${mlUserId}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    params: { app_version: "v2" },
-  });
-  return (data.results ?? [])
+  const promocoes = await listarPromocoesDaConta(lojaId, mlUserId);
+  return promocoes
     .filter((p) => p.type === "SELLER_CAMPAIGN" && (p.status === "started" || p.status === "pending") && p.id)
     .map((p) => ({
       promotionId: p.id as string,
@@ -786,16 +887,10 @@ export interface CampanhaExpirandoDaLoja {
 // Lista todas as promoções da conta direto (sem amostrar anúncios) e devolve a
 // campanha própria (SELLER_CAMPAIGN) em andamento que vence mais cedo.
 export async function obterCampanhaAtivaDaLoja(lojaId: number, mlUserId: number): Promise<CampanhaExpirandoDaLoja | null> {
-  const accessToken = await getValidAccessToken(lojaId);
-  const { data } = await axios.get<{
-    results: Array<{ id?: string; type: string; status: string; name?: string; finish_date?: string }>;
-  }>(`${ML_API_BASE}/seller-promotions/users/${mlUserId}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    params: { app_version: "v2" },
-  });
+  const promocoes = await listarPromocoesDaConta(lojaId, mlUserId);
 
   let maisProxima: CampanhaExpirandoDaLoja | null = null;
-  for (const p of data.results) {
+  for (const p of promocoes) {
     if (p.type !== "SELLER_CAMPAIGN" || p.status !== "started" || !p.finish_date || !p.id) continue;
     if (!maisProxima || p.finish_date < maisProxima.finishDate) {
       maisProxima = { promotionId: p.id, nome: p.name ?? "Campanha própria", finishDate: p.finish_date };
