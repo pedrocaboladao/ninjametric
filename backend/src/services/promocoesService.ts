@@ -9,12 +9,12 @@ import {
   getItemsBasicInfo,
   listarItensAtivos,
   consultarPromocoesDoItem,
-  obterCampanhaAtivaDaLoja,
   type MlItemCampanha,
 } from "./mercadoLivreApi";
 import { getItemFullComToken } from "./mercadoLivreItems";
 import { normalizarSku } from "./financeiroService";
 import { dataISOBR } from "./dateUtils";
+import { campanhaPropriaQueVencePrimeiro } from "./promocoesDaContaService";
 
 export interface ResultadoItemCampanha {
   itemId: string;
@@ -729,7 +729,7 @@ export async function buscarAnunciosAtivosPorSku(lojaId: number, sku: string): P
 }
 
 // Acrescenta itens na campanha PRÓPRIA já em andamento da loja (a "Promoção
-// Geral" que aparece no resumo da Agenda, ver obterCampanhaAtivaDaLoja) — NÃO
+// Geral" que aparece no resumo da Agenda, ver campanhaPropriaQueVencePrimeiro) — NÃO
 // cria uma campanha nova. Se já rastreamos essa campanha localmente (achada
 // antes pela descoberta automática, ou por uma adição anterior por aqui),
 // soma os itens nela; senão, começa a rastrear agora. Reaproveita
@@ -748,7 +748,7 @@ export async function adicionarItensNaPromocaoGeral(
     throw new Error("Essa loja não tem conta do Mercado Livre conectada.");
   }
 
-  const ativa = await obterCampanhaAtivaDaLoja(lojaId, loja.ml_user_id);
+  const ativa = await campanhaPropriaQueVencePrimeiro(lojaId, loja.ml_user_id);
   if (!ativa) {
     throw new Error(
       "Essa loja não tem uma Promoção Geral em andamento agora no Mercado Livre — crie uma campanha primeiro."

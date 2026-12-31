@@ -401,20 +401,6 @@ export async function conferirListaDePromocoes(lojaId: number, mlUserId: number 
   return saida;
 }
 
-// Campanhas próprias (SELLER_CAMPAIGN) da loja que estão rodando ou programadas.
-export async function listarCampanhasProprias(lojaId: number, mlUserId: number): Promise<CampanhaPropriaMl[]> {
-  const promocoes = await listarPromocoesDaConta(lojaId, mlUserId);
-  return promocoes
-    .filter((p) => p.type === "SELLER_CAMPAIGN" && (p.status === "started" || p.status === "pending") && p.id)
-    .map((p) => ({
-      promotionId: p.id as string,
-      nome: p.name ?? "Campanha própria",
-      status: p.status,
-      inicio: p.start_date ?? null,
-      fim: p.finish_date ?? null,
-    }));
-}
-
 export interface ItemNaCampanhaMl {
   itemId: string;
   // "started" (com o desconto no ar), "pending" (programado) ou "candidate"
@@ -934,21 +920,6 @@ export interface CampanhaExpirandoDaLoja {
   promotionId: string;
   nome: string;
   finishDate: string;
-}
-
-// Lista todas as promoções da conta direto (sem amostrar anúncios) e devolve a
-// campanha própria (SELLER_CAMPAIGN) em andamento que vence mais cedo.
-export async function obterCampanhaAtivaDaLoja(lojaId: number, mlUserId: number): Promise<CampanhaExpirandoDaLoja | null> {
-  const promocoes = await listarPromocoesDaConta(lojaId, mlUserId);
-
-  let maisProxima: CampanhaExpirandoDaLoja | null = null;
-  for (const p of promocoes) {
-    if (p.type !== "SELLER_CAMPAIGN" || p.status !== "started" || !p.finish_date || !p.id) continue;
-    if (!maisProxima || p.finish_date < maisProxima.finishDate) {
-      maisProxima = { promotionId: p.id, nome: p.name ?? "Campanha própria", finishDate: p.finish_date };
-    }
-  }
-  return maisProxima;
 }
 
 export type AdsStatus = "ads_ativo" | "sem_ads" | "nao_verificado";

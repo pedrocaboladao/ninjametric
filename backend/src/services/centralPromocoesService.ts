@@ -5,7 +5,6 @@ import { listarProdutos } from "./produtosService";
 import { normalizarSku } from "./financeiroService";
 import { calcularMargem } from "./agenteCatalogoService";
 import {
-  listarCampanhasProprias,
   conferirListaDePromocoes,
   listarItensDaCampanha,
   consultarItemNaCampanha,
@@ -20,6 +19,7 @@ import {
   ItemNaCampanhaMl,
   MlItemBasicInfo,
 } from "./mercadoLivreApi";
+import { campanhasPropriasDaLoja } from "./promocoesDaContaService";
 
 // Central de Promoções: abre uma campanha própria da loja como ela está AGORA
 // no Mercado Livre e deixa colocar anúncio, trocar o preço promocional e tirar
@@ -280,7 +280,7 @@ export async function conferirListaDaLoja(lojaId: number): Promise<unknown[]> {
 
 export async function listarCampanhasDaLoja(lojaId: number): Promise<CampanhaDaCentral[]> {
   const loja = await lojaDoMl(lojaId);
-  const campanhas = await listarCampanhasProprias(lojaId, loja.ml_user_id as number);
+  const campanhas = await campanhasPropriasDaLoja(lojaId, loja.ml_user_id as number);
   const { rows } = await pool.query<{ promotion_id: string }>(
     "SELECT DISTINCT promotion_id FROM promocoes_campanhas WHERE loja_id = $1 AND promotion_id = ANY($2)",
     [lojaId, campanhas.map((c) => c.promotionId)]
@@ -544,7 +544,7 @@ async function codigosDeFora(lojaId: number, mlUserId: number, promotionId: stri
     listarItensAtivos(lojaId, mlUserId),
     listarItensDaCampanha(lojaId, promotionId, "started"),
     listarItensDaCampanha(lojaId, promotionId, "pending"),
-    listarCampanhasProprias(lojaId, mlUserId),
+    campanhasPropriasDaLoja(lojaId, mlUserId),
   ]);
   const dentro = new Set([...noAr, ...programados].map((i) => i.itemId));
   // Loja com mais de uma campanha própria (Inga e Perpétua, 12/12/2026): o
@@ -823,7 +823,7 @@ async function registrar(
 
 async function campanhaDaLoja(lojaId: number, promotionId: string): Promise<CampanhaPropriaMl> {
   const loja = await lojaDoMl(lojaId);
-  const campanha = (await listarCampanhasProprias(lojaId, loja.ml_user_id as number)).find((c) => c.promotionId === promotionId);
+  const campanha = (await campanhasPropriasDaLoja(lojaId, loja.ml_user_id as number)).find((c) => c.promotionId === promotionId);
   if (!campanha) throw new Error("Essa campanha não está mais rodando nem programada nessa loja. Atualize a tela.");
   return campanha;
 }

@@ -1,7 +1,8 @@
 import axios from "axios";
 import { pool } from "../db/pool";
 import { getValidAccessToken, listLojas } from "./tokenStore";
-import { listarItensAtivos, listarPromocoesDaConta } from "./mercadoLivreApi";
+import { listarItensAtivos } from "./mercadoLivreApi";
+import { promocoesDaConta } from "./promocoesDaContaService";
 import { extrairSkuDoItem, MlAttribute } from "./mercadoLivreItems";
 import { listarProdutos } from "./produtosService";
 import { normalizarSku } from "./financeiroService";
@@ -325,8 +326,8 @@ interface PromocaoDoAnuncio {
 
 async function lerPromocoes(lojaId: number, mlUserId: number | string): Promise<{ porAnuncio: Map<string, PromocaoDoAnuncio>; semLeitura: string[] }> {
   const headers = await autorizacao(lojaId);
-  // Todas as páginas: a lista vem de 50 em 50 (ver listarPromocoesDaConta).
-  const noAr = (await listarPromocoesDaConta(lojaId, mlUserId)).filter((p) => p.status === "started" && p.id);
+  // A lista do Mercado Livre completada com as campanhas que o painel acompanha.
+  const noAr = (await promocoesDaConta(lojaId, mlUserId)).filter((p) => p.status === "started" && p.id);
   const porAnuncio = new Map<string, PromocaoDoAnuncio>();
   const semLeitura: string[] = [];
   await emGrupos(noAr, 3, async (promo) => {
