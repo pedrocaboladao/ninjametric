@@ -349,6 +349,58 @@ export async function listarPromocoesDaConta(lojaId: number, mlUserId: number | 
   return promocoes;
 }
 
+// Conferência, só leitura: a resposta do Mercado Livre pra lista de promoções
+// da conta, pedida de vários jeitos, resumida (quantas vieram, o paging e a
+// contagem por tipo e situação). Existe pra descobrir como esse caminho pagina
+// e filtra; a documentação recusa leitura automática.
+export async function conferirListaDePromocoes(lojaId: number, mlUserId: number | string): Promise<unknown[]> {
+  const accessToken = await getValidAccessToken(lojaId);
+  const resumo = async (rotulo: string, params: Record<string, unknown>) => {
+    try {
+      const { data } = await axios.get<PaginaDePromocoesDaConta>(`${ML_API_BASE}/seller-promotions/users/${mlUserId}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        params: { app_version: "v2", ...params },
+      });
+      const resultados = data.results ?? [];
+      const contagem: Record<string, number> = {};
+      for (const p of resultados) contagem[`${p.type}|${p.status}`] = (contagem[`${p.type}|${p.status}`] ?? 0) + 1;
+      return {
+        rotulo,
+        quantas: resultados.length,
+        paging: data.paging ?? null,
+        outrasChaves: Object.keys(data as object).filter((k) => k !== "results" && k !== "paging"),
+        contagem,
+        primeira: resultados[0] ? `${resultados[0].id ?? "sem id"} ${resultados[0].name ?? ""}` : null,
+        ultima: resultados.length ? `${resultados[resultados.length - 1].id ?? "sem id"} ${resultados[resultados.length - 1].name ?? ""}` : null,
+        exemplo: resultados[0] ?? null,
+      };
+    } catch (err) {
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+      const corpo = axios.isAxiosError(err) ? JSON.stringify(err.response?.data ?? null).slice(0, 300) : String(err);
+      return { rotulo, erro: status ?? "sem resposta", corpo };
+    }
+  };
+  const saida: unknown[] = [];
+  const primeira = (await resumo("como o painel pede", {})) as { paging?: { searchAfter?: string } | null; quantas?: number };
+  saida.push(primeira);
+  const cursor = primeira.paging?.searchAfter;
+  const n = primeira.quantas ?? 50;
+  const jeitos: Array<[string, Record<string, unknown>]> = [
+    ["offset", { offset: n }],
+    ["offset + limit", { offset: n, limit: 50 }],
+    ["limit 200", { limit: 200 }],
+    ["promotion_type SELLER_CAMPAIGN", { promotion_type: "SELLER_CAMPAIGN" }],
+    ["type SELLER_CAMPAIGN", { type: "SELLER_CAMPAIGN" }],
+    ["status started", { status: "started" }],
+    ["sem app_version", { app_version: undefined }],
+  ];
+  if (cursor) {
+    jeitos.unshift(["search_after", { search_after: cursor }], ["searchAfter", { searchAfter: cursor }]);
+  }
+  for (const [rotulo, params] of jeitos) saida.push(await resumo(rotulo, params));
+  return saida;
+}
+
 // Campanhas próprias (SELLER_CAMPAIGN) da loja que estão rodando ou programadas.
 export async function listarCampanhasProprias(lojaId: number, mlUserId: number): Promise<CampanhaPropriaMl[]> {
   const promocoes = await listarPromocoesDaConta(lojaId, mlUserId);

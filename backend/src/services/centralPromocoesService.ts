@@ -6,6 +6,7 @@ import { normalizarSku } from "./financeiroService";
 import { calcularMargem } from "./agenteCatalogoService";
 import {
   listarCampanhasProprias,
+  conferirListaDePromocoes,
   listarItensDaCampanha,
   consultarItemNaCampanha,
   modificarItemCampanha,
@@ -269,6 +270,12 @@ function montarLinha(
     precoMaximo: naCampanha?.precoMaximo ?? null,
     precoSugerido: naCampanha?.precoSugerido ?? null,
   };
+}
+
+// Conferência da lista de promoções da conta como o Mercado Livre devolve.
+export async function conferirListaDaLoja(lojaId: number): Promise<unknown[]> {
+  const loja = await lojaDoMl(lojaId);
+  return conferirListaDePromocoes(lojaId, loja.ml_user_id as number);
 }
 
 export async function listarCampanhasDaLoja(lojaId: number): Promise<CampanhaDaCentral[]> {

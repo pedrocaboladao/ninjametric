@@ -2,6 +2,7 @@ import { Router, Request, Response } from "express";
 import { temAcessoLoja, lojasEfetivas } from "../services/usuariosService";
 import {
   listarCampanhasDaLoja,
+  conferirListaDaLoja,
   abrirCampanha,
   procurarAnuncios,
   aquecerSkusDaLoja,
@@ -38,6 +39,12 @@ centralPromocoesRouter.get("/campanhas", async (req, res) => {
   const lojaId = lojaPermitida(req, res, req.query.lojaId);
   if (lojaId === null) return;
   try {
+    // ?cru=1 (só admin): a lista de promoções como o Mercado Livre devolve,
+    // resumida. Só leitura; serve pra conferir por que uma campanha não aparece.
+    if (req.query.cru === "1" && req.usuario!.admin) {
+      res.json(await conferirListaDaLoja(lojaId));
+      return;
+    }
     res.json(await listarCampanhasDaLoja(lojaId));
   } catch (err) {
     falhou(res, err, "Falha ao listar as campanhas da loja.");
